@@ -103,6 +103,8 @@ const MIGRATIONS: &[&str] = &[
         imported_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     "#,
+    // 6: inventory no longer flags missing genre/ReplayGain (import fixes them).
+    "DELETE FROM flag WHERE code IN ('no_genre', 'no_replaygain') AND resolved_at IS NULL;",
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

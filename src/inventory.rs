@@ -178,12 +178,8 @@ fn insert_disc(cfg: &Config, tx: &Transaction, rel_dir: &str, n: usize, disc: &D
             detail: format!("ignored {} duplicate file(s): {}", names.len(), names.join("; ")),
         });
     }
-    if disc.files.iter().all(|f| f.tag("GENRE").is_none()) {
-        flags.push(Flag { code: "no_genre", blocking: false, detail: "no GENRE tag".into() });
-    }
-    if disc.files.iter().any(|f| f.format == "flac" && f.tag("REPLAYGAIN_TRACK_GAIN").is_none()) {
-        flags.push(Flag { code: "no_replaygain", blocking: false, detail: "missing REPLAYGAIN_TRACK_GAIN".into() });
-    }
+    // Missing genre and ReplayGain are not flagged here: import fills them in, and flags
+    // `no_genre` only if MusicBrainz has none either.
     for f in flags {
         tx.execute(
             "INSERT INTO flag (disc_id, code, blocking, detail) VALUES (?, ?, ?, ?)",

@@ -26,11 +26,16 @@ const MANAGED_TAGS: &[&str] = &[
     "MEDIA", "LABEL", "CATALOGNUMBER", "BARCODE", "RELEASECOUNTRY", "ISRC", "MUSICBRAINZ_ALBUMID",
     "MUSICBRAINZ_RELEASEGROUPID", "MUSICBRAINZ_TRACKID", "MUSICBRAINZ_RELEASETRACKID",
     "MUSICBRAINZ_ARTISTID", "MUSICBRAINZ_ALBUMARTISTID", "MUSICBRAINZ_DISCID", "MUSICBRAINZ_WORKID",
+    // Other Picard tags a previous tagging pass may have left; stale under a new release.
+    "ARTISTS", "RELEASESTATUS", "RELEASETYPE", "ORIGINALYEAR", "SCRIPT", "ASIN",
+    "MUSICBRAINZ_ALBUMSTATUS", "MUSICBRAINZ_ALBUMTYPE",
 ];
 
 pub struct Options {
     pub dry_run: bool,
     pub limit: Option<usize>,
+    /// Only discs from these source folders.
+    pub folders: Option<Vec<String>>,
 }
 
 #[derive(Default, Debug)]
@@ -56,7 +61,10 @@ struct Job {
 
 pub fn run(cfg: &Config, conn: &mut Connection, mb: &mut Mb, opts: &Options) -> Result<Summary> {
     let mut summary = Summary::default();
-    let jobs = jobs(conn)?;
+    let mut jobs = jobs(conn)?;
+    if let Some(only) = &opts.folders {
+        jobs.retain(|j| only.contains(&j.label));
+    }
     eprintln!("{} discs to import", jobs.len());
     let cover_agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(60)))
@@ -99,8 +107,8 @@ pub fn run(cfg: &Config, conn: &mut Connection, mb: &mut Mb, opts: &Options) -> 
     Ok(summary)
 }
 
-/// Plans first (best evidence first, so it wins any Disc ID collision), then unplanned
-/// discs that at least have a Disc ID. Already-imported plans/discs are skipped.
+/// Plans first (best evidence first, so it wins any Disc ID collision), then discs that
+/// identify flagged but that at least have a Disc ID. Already-imported plans/discs are skipped.
 fn jobs(conn: &Connection) -> Result<Vec<Job>> {
     let mut out = Vec::new();
     let mut stmt = conn.prepare(
@@ -123,6 +131,9 @@ fn jobs(conn: &Connection) -> Result<Vec<Job>> {
     let mut stmt = conn.prepare(
         "SELECT d.id, d.discid, d.folder FROM source_disc d
          WHERE d.discid IS NOT NULL
+           -- identify looked at it and couldn't decide: import with the rip's own tags
+           AND EXISTS (SELECT 1 FROM flag f WHERE f.disc_id = d.id AND f.resolved_at IS NULL
+                       AND f.code IN ('not_in_musicbrainz', 'weak_match', 'ambiguous', 'id_mismatch'))
            AND NOT EXISTS (SELECT 1 FROM plan_track pt JOIN source_track t ON t.path = pt.path WHERE t.disc_id = d.id)
            AND NOT EXISTS (SELECT 1 FROM import i WHERE i.disc_id = d.id AND i.plan_id IS NULL)
          ORDER BY d.folder, d.disc_in_folder",
@@ -222,6 +233,15 @@ fn write_disc(
         summary.replaygain += 1;
         log_fix(conn, job, "replaygain", &format!("computed ReplayGain 2.0 (album {:.2} dB)", g.album_gain))?;
     }
+    if let Some(d) = job.disc_id {
+        let tag = metaflac::Tag::read_from_path(&written[0].2)?;
+        if tag.get_vorbis("GENRE").is_none_or(|mut v| v.next().is_none()) {
+            conn.execute(
+                "INSERT INTO flag (disc_id, code, blocking, detail) VALUES (?, 'no_genre', 0, 'no genre in the files or MusicBrainz')",
+                [d],
+            )?;
+        }
+    }
     let cover = dest.join("cover.jpg");
     if !cover.exists() {
         if fetch_cover(cover_agent, release, &cover)? || extract_embedded(&written[0].1, &cover)? {
@@ -299,6 +319,14 @@ fn release_tags(rel: &Value, medium_idx: Option<usize>, pos: u32, discid: Option
     t.insert("ORIGINALDATE", s(&rel["release-group"]["first-release-date"]));
     t.insert("RELEASECOUNTRY", s(&rel["country"]));
     t.insert("BARCODE", s(&rel["barcode"]));
+    t.insert("ASIN", s(&rel["asin"]));
+    t.insert("RELEASESTATUS", rel["status"].as_str().map(|x| vec![x.to_lowercase()]).unwrap_or_default());
+    t.insert("RELEASETYPE", rel["release-group"]["primary-type"].as_str().map(|x| vec![x.to_lowercase()]).unwrap_or_default());
+    t.insert("SCRIPT", s(&rel["text-representation"]["script"]));
+    t.insert(
+        "ORIGINALYEAR",
+        rel["release-group"]["first-release-date"].as_str().filter(|d| d.len() >= 4).map(|d| vec![d[..4].to_string()]).unwrap_or_default(),
+    );
     if let Some(li) = rel["label-info"].as_array().and_then(|a| a.first()) {
         t.insert("LABEL", s(&li["label"]["name"]));
         t.insert("CATALOGNUMBER", s(&li["catalog-number"]));
@@ -317,6 +345,12 @@ fn release_tags(rel: &Value, medium_idx: Option<usize>, pos: u32, discid: Option
             let credited = if tr["artist-credit"].is_array() { tr } else { rec };
             t.insert("ARTIST", one(matching::artist_credit(credited)));
             t.insert("ARTISTSORT", one(sort(credited)));
+            t.insert(
+                "ARTISTS",
+                credited["artist-credit"].as_array().map_or(Vec::new(), |a| {
+                    a.iter().filter_map(|c| c["artist"]["name"].as_str().map(str::to_string)).collect()
+                }),
+            );
             t.insert("MUSICBRAINZ_ARTISTID", ids(credited));
             t.insert("MUSICBRAINZ_RELEASETRACKID", s(&tr["id"]));
             t.insert("MUSICBRAINZ_TRACKID", s(&rec["id"]));

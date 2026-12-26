@@ -46,6 +46,9 @@ enum Command {
         /// Stop after this many discs.
         #[arg(long)]
         limit: Option<usize>,
+        /// Only folders listed in this file (one path per line, relative to KHZ_SOURCE).
+        #[arg(long)]
+        folders: Option<std::path::PathBuf>,
     },
     /// Show counts per stage and per flag.
     Status,
@@ -83,10 +86,7 @@ fn main() -> Result<()> {
             status(&conn)?;
         }
         Command::Identify { limit, folders, redo } => {
-            let folders = match folders {
-                Some(p) => Some(std::fs::read_to_string(p)?.lines().map(str::to_string).filter(|l| !l.is_empty()).collect()),
-                None => None,
-            };
+            let folders = read_folders(folders)?;
             let mut mb = mb::Mb::new();
             let s = identify::run(&mut conn, &mut mb, &identify::Options { limit, folders, redo })?;
             for (k, n) in &s.outcomes {
@@ -99,9 +99,10 @@ fn main() -> Result<()> {
             );
             println!("{} MusicBrainz requests ({} throttled), {} cache hits", mb.requests, mb.throttled, mb.cache_hits);
         }
-        Command::Import { dry_run, limit } => {
+        Command::Import { dry_run, limit, folders } => {
+            let folders = read_folders(folders)?;
             let mut mb = mb::Mb::new();
-            let s = import::run(&cfg, &mut conn, &mut mb, &import::Options { dry_run, limit })?;
+            let s = import::run(&cfg, &mut conn, &mut mb, &import::Options { dry_run, limit, folders })?;
             println!(
                 "imported {} discs ({} with original tags), {} duplicates skipped, ReplayGain computed for {}, {} covers, {} without cover",
                 s.imported, s.kept_tags, s.duplicates, s.replaygain, s.covers, s.no_cover
@@ -111,6 +112,13 @@ fn main() -> Result<()> {
         Command::Flags { code, all } => flags(&conn, code.as_deref(), all)?,
     }
     Ok(())
+}
+
+fn read_folders(path: Option<std::path::PathBuf>) -> Result<Option<Vec<String>>> {
+    Ok(match path {
+        Some(p) => Some(std::fs::read_to_string(p)?.lines().map(str::to_string).filter(|l| !l.is_empty()).collect()),
+        None => None,
+    })
 }
 
 fn status(conn: &Connection) -> Result<()> {
