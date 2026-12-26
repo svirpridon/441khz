@@ -1,6 +1,10 @@
 mod config;
 mod db;
+mod identify;
 mod inventory;
+mod matching;
+mod mb;
+mod repair;
 mod source;
 mod toc;
 
@@ -20,6 +24,18 @@ struct Cli {
 enum Command {
     /// Walk the source rips, split folders into discs, compute TOCs and Disc IDs. No network.
     Inventory,
+    /// Decide each disc's MusicBrainz release, or flag it. Resumable; responses are cached.
+    Identify {
+        /// Stop after this many discs.
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Only folders listed in this file (one path per line, relative to KHZ_SOURCE).
+        #[arg(long)]
+        folders: Option<std::path::PathBuf>,
+        /// Re-decide discs that already have an automatic plan.
+        #[arg(long)]
+        redo: bool,
+    },
     /// Show counts per stage and per flag.
     Status,
     /// List open flags.
@@ -55,6 +71,23 @@ fn main() -> Result<()> {
             );
             status(&conn)?;
         }
+        Command::Identify { limit, folders, redo } => {
+            let folders = match folders {
+                Some(p) => Some(std::fs::read_to_string(p)?.lines().map(str::to_string).filter(|l| !l.is_empty()).collect()),
+                None => None,
+            };
+            let mut mb = mb::Mb::new();
+            let s = identify::run(&mut conn, &mut mb, &identify::Options { limit, folders, redo })?;
+            for (k, n) in &s.outcomes {
+                println!("{k:<30} {n:>5}");
+            }
+            let r = repair::run(&mut conn, &mut mb)?;
+            println!(
+                "repair: {} of {} groups regrouped into {} plans; {} files placed, {} left flagged",
+                r.repaired_groups, r.groups, r.plans, r.files_placed, r.files_left
+            );
+            println!("{} MusicBrainz requests ({} throttled), {} cache hits", mb.requests, mb.throttled, mb.cache_hits);
+        }
         Command::Status => status(&conn)?,
         Command::Flags { code, all } => flags(&conn, code.as_deref(), all)?,
     }
@@ -72,6 +105,14 @@ fn status(conn: &Connection) -> Result<()> {
         one("SELECT count(*) FROM source_disc WHERE toc_source = 'samples'")?,
     );
     println!("  with existing MB album ID: {}", one("SELECT count(*) FROM source_disc WHERE mb_album_id IS NOT NULL")?);
+    println!(
+        "planned discs: {} ({})",
+        one("SELECT count(DISTINCT disc_id) FROM plan")?,
+        conn.prepare("SELECT via || ' ' || count(*) FROM plan GROUP BY via ORDER BY count(*) DESC")?
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .join(", ")
+    );
     println!("open flags (discs):");
     let mut stmt = conn.prepare(
         "SELECT code, blocking, count(DISTINCT disc_id) FROM flag WHERE resolved_at IS NULL

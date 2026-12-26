@@ -53,6 +53,45 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX source_track_md5 ON source_track(audio_md5);
     UPDATE source_folder SET fingerprint = '';
     "#,
+    // 3: MusicBrainz response cache and identification plans.
+    r#"
+    CREATE TABLE mb_cache (
+        url        TEXT PRIMARY KEY,
+        status     INTEGER NOT NULL,         -- HTTP status (200, 404, ...)
+        body       TEXT,
+        fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    -- A plan says which source files make up one library disc and what release/medium
+    -- they are. Most plans cover one inventory disc; Repair plans may regroup files.
+    CREATE TABLE plan (
+        id          INTEGER PRIMARY KEY,
+        disc_id     INTEGER REFERENCES source_disc(id) ON DELETE CASCADE,
+        release_id  TEXT,                    -- MusicBrainz release MBID (NULL: keep tags)
+        medium      INTEGER,                 -- 1-based medium position in the release
+        discid      TEXT,                    -- Disc ID of the assembled files, if a CD
+        via         TEXT NOT NULL,           -- existing | exact | fuzzy | repair | human | tags
+        score       REAL,
+        created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX plan_disc ON plan(disc_id);
+    CREATE TABLE plan_track (
+        plan_id   INTEGER NOT NULL REFERENCES plan(id) ON DELETE CASCADE,
+        position  INTEGER NOT NULL,          -- track position on the medium
+        path      TEXT NOT NULL,             -- source file, relative to KHZ_SOURCE
+        PRIMARY KEY (plan_id, position)
+    );
+    "#,
+    // 4: log of automatic fixes, shown (and undoable) on the Review page.
+    r#"
+    CREATE TABLE autofix (
+        id         INTEGER PRIMARY KEY,
+        disc_id    INTEGER REFERENCES source_disc(id) ON DELETE CASCADE,
+        kind       TEXT NOT NULL,            -- regrouped | duplicate_disc | replaygain | ...
+        detail     TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        undone_at  TEXT
+    );
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

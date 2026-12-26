@@ -1,0 +1,9 @@
+# podman-compose run --rm khz inventory
+services:
+  khz:
+    build: .
+    image: localhost/441khz:dev
+    volumes:
+      # Source rips and library share one btrfs mount so imports can reflink.
+      - ${KHZ_MUSIC:-/srv/music}:/music
+      - ${KHZ_DATA_DIR:-./data}:/data
