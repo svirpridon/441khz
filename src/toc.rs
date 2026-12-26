@@ -119,6 +119,7 @@ impl Toc {
     }
 
     /// Length of each track in sectors.
+    #[cfg(test)]
     pub fn track_sectors(&self) -> Vec<u32> {
         let mut ends: Vec<u32> = self.offsets[1..].to_vec();
         ends.push(self.leadout);

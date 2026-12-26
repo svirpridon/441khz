@@ -302,3 +302,56 @@ fn record(conn: &mut Connection, g: &Group, rel: &Value, assembled: &[Assembled]
     tx.commit()?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(path: &str, title: &str, sectors: u64) -> File {
+        File { disc_id: 1, path: path.into(), samples: sectors * 588, title: Some(title.into()), mb_album_id: None }
+    }
+
+    /// A two-disc release whose media carry the Disc IDs our files rebuild to.
+    fn release(d1: &[(&str, u64)], d2: &[(&str, u64)]) -> Value {
+        let medium = |pos: u32, tracks: &[(&str, u64)]| {
+            let sectors: Vec<u64> = tracks.iter().map(|t| t.1).collect();
+            let discid = Toc::from_sample_counts(&sectors.iter().map(|s| s * 588).collect::<Vec<_>>()).unwrap().discid();
+            serde_json::json!({
+                "position": pos, "format": "CD", "discs": [{"id": discid}],
+                "tracks": tracks.iter().map(|(t, s)| serde_json::json!({"title": t, "length": s * 1000 / 75})).collect::<Vec<_>>()
+            })
+        };
+        serde_json::json!({"id": "rel", "title": "Two Discs", "media": [medium(1, d1), medium(2, d2)]})
+    }
+
+    #[test]
+    fn splits_two_discs_mixed_in_one_folder() {
+        let d1 = [("Alpha", 15000), ("Bravo", 16000)];
+        let d2 = [("Charlie", 17000), ("Delta", 18000)];
+        let rel = release(&d1, &d2);
+        // Both discs numbered 1-NN, interleaved in the folder.
+        let files = vec![
+            file("1-01 Alpha.flac", "Alpha", 15000),
+            file("1-01 Charlie.flac", "Charlie", 17000),
+            file("1-02 Bravo.flac", "Bravo", 16000),
+            file("1-02 Delta.flac", "Delta", 18000),
+        ];
+        let a = assemble(&rel, &files);
+        assert_eq!(a.len(), 2);
+        assert!(a.iter().all(|m| m.complete && m.discid.is_some()));
+        assert_eq!(a[1].files, vec![(1, "1-01 Charlie.flac".into()), (2, "1-02 Delta.flac".into())]);
+    }
+
+    #[test]
+    fn partial_disc_needs_strong_titles_and_lengths() {
+        let rel = release(&[("Alpha", 15000), ("Bravo", 16000)], &[("Charlie", 17000), ("Delta", 18000)]);
+        let a = assemble(&rel, &[file("x.flac", "Bravo", 16000)]);
+        assert_eq!(a.len(), 1);
+        assert!(!a[0].complete);
+        assert_eq!(a[0].files, vec![(2, "x.flac".into())]);
+        // Right title, wrong length (> 1 s off): not placed.
+        assert!(assemble(&rel, &[file("x.flac", "Bravo", 16200)]).is_empty());
+        // Right length, unrelated title: not placed.
+        assert!(assemble(&rel, &[file("x.flac", "Zulu Tango", 16000)]).is_empty());
+    }
+}

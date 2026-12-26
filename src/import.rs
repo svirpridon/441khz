@@ -1,0 +1,428 @@
+//! `khz import`: carry out plans. Reflink source files into the library layout, write
+//! Picard-compatible tags, fetch cover art, fill in missing ReplayGain. Discs that have a
+//! Disc ID but no plan (flagged) are imported with their original tags.
+//!
+//! The source is only ever read. Every write is checked to be under KHZ_LIBRARY, and a
+//! failed reflink stops the run rather than falling back to a full copy.
+
+use crate::config::Config;
+use crate::matching;
+use crate::mb::Mb;
+use crate::replaygain;
+use anyhow::{Context, Result, bail};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+const RELEASE_INC: &str =
+    "recordings+artist-credits+release-groups+discids+labels+isrcs+genres+recording-level-rels+work-rels";
+
+/// Tags we own: removed and rewritten on every identified import. Everything else
+/// (ReplayGain, comments, lyrics, ...) is kept.
+const MANAGED_TAGS: &[&str] = &[
+    "ALBUM", "ALBUMARTIST", "ALBUMARTISTSORT", "ARTIST", "ARTISTSORT", "TITLE", "TRACKNUMBER",
+    "TRACKTOTAL", "TOTALTRACKS", "DISCNUMBER", "DISCTOTAL", "TOTALDISCS", "DATE", "ORIGINALDATE",
+    "MEDIA", "LABEL", "CATALOGNUMBER", "BARCODE", "RELEASECOUNTRY", "ISRC", "MUSICBRAINZ_ALBUMID",
+    "MUSICBRAINZ_RELEASEGROUPID", "MUSICBRAINZ_TRACKID", "MUSICBRAINZ_RELEASETRACKID",
+    "MUSICBRAINZ_ARTISTID", "MUSICBRAINZ_ALBUMARTISTID", "MUSICBRAINZ_DISCID", "MUSICBRAINZ_WORKID",
+];
+
+pub struct Options {
+    pub dry_run: bool,
+    pub limit: Option<usize>,
+}
+
+#[derive(Default, Debug)]
+pub struct Summary {
+    pub imported: usize,
+    pub kept_tags: usize,
+    pub duplicates: usize,
+    pub replaygain: usize,
+    pub covers: usize,
+    pub no_cover: usize,
+}
+
+/// One library disc to write.
+struct Job {
+    plan_id: Option<i64>,
+    disc_id: Option<i64>,
+    release_id: Option<String>,
+    medium: Option<u32>,
+    discid: Option<String>,
+    files: Vec<(u32, String)>, // (position, source path relative to KHZ_SOURCE)
+    label: String,
+}
+
+pub fn run(cfg: &Config, conn: &mut Connection, mb: &mut Mb, opts: &Options) -> Result<Summary> {
+    let mut summary = Summary::default();
+    let jobs = jobs(conn)?;
+    eprintln!("{} discs to import", jobs.len());
+    let cover_agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(60)))
+        .http_status_as_error(false)
+        .user_agent(concat!("441khz/", env!("CARGO_PKG_VERSION"), " (self-hosted music library)"))
+        .build()
+        .into();
+    for job in jobs.into_iter().take(opts.limit.unwrap_or(usize::MAX)) {
+        let release = match &job.release_id {
+            Some(id) => mb.get(conn, &format!("release/{id}?inc={RELEASE_INC}"))?,
+            None => None,
+        };
+        let folder = library_folder(&job, release.as_ref());
+        let dest = cfg.library.join(&folder);
+        let taken: Option<String> =
+            conn.query_row("SELECT source FROM import WHERE folder = ?", [&folder], |r| r.get(0)).optional()?;
+        if let Some(other) = taken {
+            summary.duplicates += 1;
+            note_duplicate(conn, &job, &folder, &other, opts.dry_run)?;
+            continue;
+        }
+        if opts.dry_run {
+            println!("{} → {folder} ({} files{})", job.label, job.files.len(), if release.is_some() { "" } else { ", original tags" });
+            continue;
+        }
+        write_disc(cfg, conn, &job, release.as_ref(), &dest, &cover_agent, &mut summary)
+            .with_context(|| format!("importing {} into {folder}", job.label))?;
+        conn.execute(
+            "INSERT INTO import (folder, plan_id, disc_id, source) VALUES (?, ?, ?, ?)",
+            params![folder, job.plan_id, job.disc_id, job.label],
+        )?;
+        summary.imported += 1;
+        if release.is_none() {
+            summary.kept_tags += 1;
+        }
+        if summary.imported % 25 == 0 {
+            eprintln!("  imported {}", summary.imported);
+        }
+    }
+    Ok(summary)
+}
+
+/// Plans first (best evidence first, so it wins any Disc ID collision), then unplanned
+/// discs that at least have a Disc ID. Already-imported plans/discs are skipped.
+fn jobs(conn: &Connection) -> Result<Vec<Job>> {
+    let mut out = Vec::new();
+    let mut stmt = conn.prepare(
+        "SELECT p.id, p.disc_id, p.release_id, p.medium, p.discid, coalesce(d.folder, '?') FROM plan p
+         LEFT JOIN source_disc d ON d.id = p.disc_id
+         WHERE NOT EXISTS (SELECT 1 FROM import i WHERE i.plan_id = p.id)
+         ORDER BY CASE p.via WHEN 'human' THEN 0 WHEN 'existing' THEN 1 WHEN 'exact' THEN 2
+                  WHEN 'repair' THEN 3 ELSE 4 END, p.score DESC, d.folder",
+    )?;
+    let plans: Vec<(i64, Option<i64>, Option<String>, Option<u32>, Option<String>, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (plan_id, disc_id, release_id, medium, discid, folder) in plans {
+        let files = conn
+            .prepare("SELECT position, path FROM plan_track WHERE plan_id = ? ORDER BY position")?
+            .query_map([plan_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        out.push(Job { plan_id: Some(plan_id), disc_id, release_id, medium, discid, files, label: folder });
+    }
+    let mut stmt = conn.prepare(
+        "SELECT d.id, d.discid, d.folder FROM source_disc d
+         WHERE d.discid IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM plan_track pt JOIN source_track t ON t.path = pt.path WHERE t.disc_id = d.id)
+           AND NOT EXISTS (SELECT 1 FROM import i WHERE i.disc_id = d.id AND i.plan_id IS NULL)
+         ORDER BY d.folder, d.disc_in_folder",
+    )?;
+    let unplanned: Vec<(i64, String, String)> =
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+    for (disc_id, discid, folder) in unplanned {
+        let files = conn
+            .prepare("SELECT position, path FROM source_track WHERE disc_id = ? ORDER BY position")?
+            .query_map([disc_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        out.push(Job {
+            plan_id: None,
+            disc_id: Some(disc_id),
+            release_id: None,
+            medium: None,
+            discid: Some(discid),
+            files,
+            label: folder,
+        });
+    }
+    Ok(out)
+}
+
+/// `cd/<discid>` for CDs with a Disc ID; otherwise `<media>/<release>-d<N>`.
+fn library_folder(job: &Job, release: Option<&Value>) -> String {
+    let format = release
+        .and_then(|r| matching::mediums(r).into_iter().find(|m| Some(m.position) == job.medium))
+        .and_then(|m| m.format.map(str::to_string));
+    let media = media_dir(format.as_deref());
+    match (&job.discid, media) {
+        (Some(discid), "cd") => format!("cd/{discid}"),
+        _ => match (&job.release_id, job.medium) {
+            (Some(r), Some(m)) => format!("{media}/{r}-d{m}"),
+            _ => format!("{media}/{}", job.discid.clone().unwrap_or_else(|| "unknown".into())),
+        },
+    }
+}
+
+fn media_dir(format: Option<&str>) -> &'static str {
+    let f = format.unwrap_or("CD").to_lowercase();
+    if f.contains("vinyl") || f.contains("\"") {
+        "vinyl"
+    } else if f.contains("cassette") || f.contains("tape") {
+        "tape"
+    } else if f.contains("digital") {
+        "digital"
+    } else {
+        "cd"
+    }
+}
+
+fn write_disc(
+    cfg: &Config,
+    conn: &Connection,
+    job: &Job,
+    release: Option<&Value>,
+    dest: &Path,
+    cover_agent: &ureq::Agent,
+    summary: &mut Summary,
+) -> Result<()> {
+    if !dest.starts_with(&cfg.library) {
+        bail!("refusing to write outside the library: {}", dest.display());
+    }
+    std::fs::create_dir_all(dest)?;
+    let mut written = Vec::new();
+    for (pos, src_rel) in &job.files {
+        let src = cfg.source.join(src_rel);
+        let ext = crate::source::extension(&src).unwrap_or_else(|| "flac".into());
+        let out = dest.join(format!("{pos:02}.{ext}"));
+        if !out.exists() {
+            reflink_copy::reflink(&src, &out).with_context(|| {
+                format!("reflink {} → {} (library must be on the same btrfs filesystem)", src.display(), out.display())
+            })?;
+        }
+        written.push((*pos, src, out));
+    }
+    if let Some(rel) = release {
+        let medium = matching::mediums(rel).into_iter().position(|m| Some(m.position) == job.medium);
+        for (pos, _, out) in &written {
+            let tags = release_tags(rel, medium, *pos, job.discid.as_deref());
+            rewrite_tags(out, &tags)?;
+        }
+    }
+    if needs_replaygain(&written)? {
+        let paths: Vec<&PathBuf> = written.iter().map(|w| &w.1).collect();
+        let g = replaygain::measure_album(&paths)?;
+        for ((_, _, out), t) in written.iter().zip(&g.tracks) {
+            let mut tags = BTreeMap::new();
+            tags.insert("REPLAYGAIN_TRACK_GAIN", vec![replaygain::format_gain(t.track_gain)]);
+            tags.insert("REPLAYGAIN_TRACK_PEAK", vec![replaygain::format_peak(t.track_peak)]);
+            tags.insert("REPLAYGAIN_ALBUM_GAIN", vec![replaygain::format_gain(g.album_gain)]);
+            tags.insert("REPLAYGAIN_ALBUM_PEAK", vec![replaygain::format_peak(g.album_peak)]);
+            tags.insert("REPLAYGAIN_REFERENCE_LOUDNESS", vec![format!("{:.2} LUFS", replaygain::REFERENCE_LUFS)]);
+            rewrite_tags(out, &tags)?;
+        }
+        summary.replaygain += 1;
+        log_fix(conn, job, "replaygain", &format!("computed ReplayGain 2.0 (album {:.2} dB)", g.album_gain))?;
+    }
+    let cover = dest.join("cover.jpg");
+    if !cover.exists() {
+        if fetch_cover(cover_agent, release, &cover)? || extract_embedded(&written[0].1, &cover)? {
+            summary.covers += 1;
+        } else {
+            summary.no_cover += 1;
+            if let Some(d) = job.disc_id {
+                conn.execute(
+                    "INSERT INTO flag (disc_id, code, blocking, detail) VALUES (?, 'no_cover', 0, 'no cover in the Cover Art Archive or the files')",
+                    [d],
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn needs_replaygain(written: &[(u32, PathBuf, PathBuf)]) -> Result<bool> {
+    for (_, _, out) in written {
+        if crate::source::extension(out).as_deref() != Some("flac") {
+            return Ok(false); // only FLAC is decoded in process
+        }
+        let tag = metaflac::Tag::read_from_path(out)?;
+        let has = |k: &str| tag.get_vorbis(k).is_some_and(|mut v| v.next().is_some());
+        if !has("REPLAYGAIN_TRACK_GAIN") || !has("REPLAYGAIN_ALBUM_GAIN") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Replace the given keys (case-insensitively) on a library file.
+fn rewrite_tags(path: &Path, tags: &BTreeMap<&str, Vec<String>>) -> Result<()> {
+    let mut tag = metaflac::Tag::read_from_path(path)?;
+    let vc = tag.vorbis_comments_mut();
+    let existing: Vec<String> = vc.comments.keys().cloned().collect();
+    for k in existing {
+        if tags.contains_key(k.to_uppercase().as_str()) {
+            vc.comments.remove(&k);
+        }
+    }
+    for (k, v) in tags {
+        if !v.is_empty() {
+            vc.comments.insert(k.to_string(), v.clone());
+        }
+    }
+    tag.save().with_context(|| format!("writing tags to {}", path.display()))?;
+    Ok(())
+}
+
+/// Picard-compatible tags for one track. Managed keys with no value are written empty,
+/// which removes them (stale values from the source rip must not survive).
+fn release_tags(rel: &Value, medium_idx: Option<usize>, pos: u32, discid: Option<&str>) -> BTreeMap<&'static str, Vec<String>> {
+    let mut t: BTreeMap<&'static str, Vec<String>> = MANAGED_TAGS.iter().map(|k| (*k, Vec::new())).collect();
+    let s = |v: &Value| v.as_str().filter(|x| !x.is_empty()).map(|x| vec![x.to_string()]).unwrap_or_default();
+    let ids = |v: &Value| -> Vec<String> {
+        v["artist-credit"].as_array().map_or(Vec::new(), |a| a.iter().filter_map(|c| c["artist"]["id"].as_str().map(str::to_string)).collect())
+    };
+    let sort = |v: &Value| -> String {
+        v["artist-credit"].as_array().map_or(String::new(), |a| {
+            a.iter()
+                .map(|c| format!("{}{}", c["artist"]["sort-name"].as_str().unwrap_or(""), c["joinphrase"].as_str().unwrap_or("")))
+                .collect()
+        })
+    };
+    let one = |x: String| if x.is_empty() { Vec::new() } else { vec![x] };
+    let media = rel["media"].as_array().cloned().unwrap_or_default();
+    t.insert("ALBUM", s(&rel["title"]));
+    t.insert("ALBUMARTIST", one(matching::artist_credit(rel)));
+    t.insert("ALBUMARTISTSORT", one(sort(rel)));
+    t.insert("MUSICBRAINZ_ALBUMARTISTID", ids(rel));
+    t.insert("MUSICBRAINZ_ALBUMID", s(&rel["id"]));
+    t.insert("MUSICBRAINZ_RELEASEGROUPID", s(&rel["release-group"]["id"]));
+    t.insert("DATE", s(&rel["date"]));
+    t.insert("ORIGINALDATE", s(&rel["release-group"]["first-release-date"]));
+    t.insert("RELEASECOUNTRY", s(&rel["country"]));
+    t.insert("BARCODE", s(&rel["barcode"]));
+    if let Some(li) = rel["label-info"].as_array().and_then(|a| a.first()) {
+        t.insert("LABEL", s(&li["label"]["name"]));
+        t.insert("CATALOGNUMBER", s(&li["catalog-number"]));
+    }
+    t.insert("DISCTOTAL", vec![media.len().to_string()]);
+    t.insert("MUSICBRAINZ_DISCID", discid.map(|d| vec![d.to_string()]).unwrap_or_default());
+    if let Some(m) = medium_idx.and_then(|i| media.get(i)) {
+        t.insert("MEDIA", s(&m["format"]));
+        t.insert("DISCNUMBER", vec![m["position"].as_u64().unwrap_or(medium_idx.unwrap() as u64 + 1).to_string()]);
+        let tracks = m["tracks"].as_array().cloned().unwrap_or_default();
+        t.insert("TRACKTOTAL", vec![tracks.len().to_string()]);
+        if let Some(tr) = tracks.get(pos as usize - 1) {
+            let rec = &tr["recording"];
+            t.insert("TITLE", s(&tr["title"]));
+            t.insert("TRACKNUMBER", vec![pos.to_string()]);
+            let credited = if tr["artist-credit"].is_array() { tr } else { rec };
+            t.insert("ARTIST", one(matching::artist_credit(credited)));
+            t.insert("ARTISTSORT", one(sort(credited)));
+            t.insert("MUSICBRAINZ_ARTISTID", ids(credited));
+            t.insert("MUSICBRAINZ_RELEASETRACKID", s(&tr["id"]));
+            t.insert("MUSICBRAINZ_TRACKID", s(&rec["id"]));
+            t.insert("ISRC", rec["isrcs"].as_array().map_or(Vec::new(), |a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()));
+            t.insert(
+                "MUSICBRAINZ_WORKID",
+                rec["relations"].as_array().map_or(Vec::new(), |rels| {
+                    rels.iter()
+                        .filter(|r| r["type"].as_str() == Some("performance"))
+                        .filter_map(|r| r["work"]["id"].as_str().map(str::to_string))
+                        .collect()
+                }),
+            );
+        }
+    }
+    let genres = top_genres(&rel["genres"]).or_else(|| top_genres(&rel["release-group"]["genres"]));
+    match genres {
+        Some(g) => {
+            t.insert("GENRE", g);
+        }
+        None => {} // keep the rip's own GENRE, if any
+    }
+    t
+}
+
+fn top_genres(v: &Value) -> Option<Vec<String>> {
+    let mut g: Vec<(&str, u64)> =
+        v.as_array()?.iter().filter_map(|x| Some((x["name"].as_str()?, x["count"].as_u64().unwrap_or(0)))).collect();
+    g.sort_by(|a, b| b.1.cmp(&a.1));
+    let names: Vec<String> = g.iter().take(3).map(|x| x.0.to_string()).collect();
+    (!names.is_empty()).then_some(names)
+}
+
+fn fetch_cover(agent: &ureq::Agent, release: Option<&Value>, out: &Path) -> Result<bool> {
+    let Some(rel) = release else { return Ok(false) };
+    let mut urls = Vec::new();
+    if let Some(id) = rel["id"].as_str() {
+        urls.push(format!("https://coverartarchive.org/release/{id}/front-1200"));
+    }
+    if let Some(rg) = rel["release-group"]["id"].as_str() {
+        urls.push(format!("https://coverartarchive.org/release-group/{rg}/front-1200"));
+    }
+    for url in urls {
+        let mut resp = match agent.get(&url).call() {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("  cover art: {e}");
+                continue;
+            }
+        };
+        if resp.status() == 200 {
+            let bytes = resp.body_mut().with_config().limit(20 * 1024 * 1024).read_to_vec()?;
+            std::fs::write(out, bytes)?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn extract_embedded(src: &Path, out: &Path) -> Result<bool> {
+    if crate::source::extension(src).as_deref() != Some("flac") {
+        return Ok(false);
+    }
+    let tag = metaflac::Tag::read_from_path(src)?;
+    let pic = tag
+        .pictures()
+        .find(|p| p.picture_type == metaflac::block::PictureType::CoverFront)
+        .or_else(|| tag.pictures().next());
+    match pic {
+        Some(p) if p.mime_type.contains("jpeg") || p.mime_type.contains("jpg") => {
+            std::fs::write(out, &p.data)?;
+            Ok(true)
+        }
+        Some(p) => {
+            // Keep the format honest: write cover.<ext> next to where cover.jpg would be.
+            let ext = p.mime_type.rsplit('/').next().unwrap_or("img");
+            std::fs::write(out.with_extension(ext), &p.data)?;
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+fn note_duplicate(conn: &Connection, job: &Job, folder: &str, kept: &str, dry_run: bool) -> Result<()> {
+    let msg = format!("same disc as {kept} (already imported to {folder}); this copy ignored");
+    if dry_run {
+        println!("{} → duplicate of {kept}", job.label);
+        return Ok(());
+    }
+    log_fix(conn, job, "duplicate_disc", &msg)?;
+    if let Some(d) = job.disc_id {
+        conn.execute(
+            "UPDATE flag SET resolved_at = datetime('now') WHERE code = 'duplicate_disc' AND resolved_at IS NULL
+             AND disc_id IN (SELECT id FROM source_disc WHERE discid = (SELECT discid FROM source_disc WHERE id = ?))",
+            [d],
+        )?;
+        // Remember that this source disc is handled, so re-runs don't revisit it.
+        conn.execute(
+            "INSERT INTO import (folder, plan_id, disc_id, source) VALUES (?, ?, ?, ?)",
+            params![format!("duplicate:{}:{}", d, job.plan_id.unwrap_or(0)), job.plan_id, d, job.label],
+        )?;
+    }
+    Ok(())
+}
+
+fn log_fix(conn: &Connection, job: &Job, kind: &str, detail: &str) -> Result<()> {
+    conn.execute("INSERT INTO autofix (disc_id, kind, detail) VALUES (?, ?, ?)", params![job.disc_id, kind, detail])?;
+    Ok(())
+}

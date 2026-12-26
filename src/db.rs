@@ -92,6 +92,17 @@ const MIGRATIONS: &[&str] = &[
         undone_at  TEXT
     );
     "#,
+    // 5: what has been written to the library (one row per library folder, plus
+    // "duplicate:" rows for source discs skipped as copies of an imported disc).
+    r#"
+    CREATE TABLE import (
+        folder      TEXT PRIMARY KEY,        -- relative to KHZ_LIBRARY
+        plan_id     INTEGER REFERENCES plan(id) ON DELETE SET NULL,
+        disc_id     INTEGER REFERENCES source_disc(id) ON DELETE SET NULL,
+        source      TEXT NOT NULL,           -- source folder, for humans
+        imported_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

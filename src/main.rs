@@ -1,10 +1,12 @@
 mod config;
 mod db;
 mod identify;
+mod import;
 mod inventory;
 mod matching;
 mod mb;
 mod repair;
+mod replaygain;
 mod source;
 mod toc;
 
@@ -35,6 +37,15 @@ enum Command {
         /// Re-decide discs that already have an automatic plan.
         #[arg(long)]
         redo: bool,
+    },
+    /// Write planned discs into the library: reflink, tags, cover art, ReplayGain.
+    Import {
+        /// Show what would be written without touching the library.
+        #[arg(long)]
+        dry_run: bool,
+        /// Stop after this many discs.
+        #[arg(long)]
+        limit: Option<usize>,
     },
     /// Show counts per stage and per flag.
     Status,
@@ -87,6 +98,14 @@ fn main() -> Result<()> {
                 r.repaired_groups, r.groups, r.plans, r.files_placed, r.files_left
             );
             println!("{} MusicBrainz requests ({} throttled), {} cache hits", mb.requests, mb.throttled, mb.cache_hits);
+        }
+        Command::Import { dry_run, limit } => {
+            let mut mb = mb::Mb::new();
+            let s = import::run(&cfg, &mut conn, &mut mb, &import::Options { dry_run, limit })?;
+            println!(
+                "imported {} discs ({} with original tags), {} duplicates skipped, ReplayGain computed for {}, {} covers, {} without cover",
+                s.imported, s.kept_tags, s.duplicates, s.replaygain, s.covers, s.no_cover
+            );
         }
         Command::Status => status(&conn)?,
         Command::Flags { code, all } => flags(&conn, code.as_deref(), all)?,
