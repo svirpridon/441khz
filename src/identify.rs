@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// Flag codes this stage owns (cleared and recomputed on every decision).
-const CODES: &[&str] = &["not_in_musicbrainz", "weak_match", "ambiguous", "id_mismatch"];
+pub const CODES: &[&str] = &["not_in_musicbrainz", "weak_match", "ambiguous", "id_mismatch"];
 const EXACT_MIN_SCORE: f64 = 0.8;
 const EXACT_MARGIN: f64 = 0.1;
 /// Fuzzy (TOC-similar) hits are accepted when lengths and tags agree enough together:

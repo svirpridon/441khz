@@ -80,11 +80,11 @@ fn audio_folders(root: &Path, library: &Path) -> Result<Vec<(PathBuf, Vec<(PathB
     Ok(out)
 }
 
-fn rel(root: &Path, p: &Path) -> String {
+pub fn rel(root: &Path, p: &Path) -> String {
     p.strip_prefix(root).unwrap_or(p).to_string_lossy().into_owned()
 }
 
-fn fingerprint(files: &[(PathBuf, std::fs::Metadata)]) -> String {
+pub fn fingerprint(files: &[(PathBuf, std::fs::Metadata)]) -> String {
     let mut h = Sha1::new();
     for (p, m) in files {
         let mtime = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());

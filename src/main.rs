@@ -3,10 +3,12 @@ mod db;
 mod identify;
 mod import;
 mod inventory;
+mod manual;
 mod matching;
 mod mb;
 mod repair;
 mod replaygain;
+mod scan;
 mod source;
 mod toc;
 
@@ -49,6 +51,25 @@ enum Command {
         /// Only folders listed in this file (one path per line, relative to KHZ_SOURCE).
         #[arg(long)]
         folders: Option<std::path::PathBuf>,
+    },
+    /// Pin a source disc to a MusicBrainz release (the human decision); `import` applies it.
+    Match {
+        /// Source disc number (as `khz flags` shows it, e.g. 12), source folder, or library folder (cd/<discid>).
+        disc: String,
+        /// MusicBrainz release URL or MBID.
+        release: String,
+        /// Medium (disc) of the release; needed when several have the same track count.
+        #[arg(long)]
+        medium: Option<u32>,
+        /// Which disc of a multi-disc source folder.
+        #[arg(long = "disc")]
+        disc_in_folder: Option<u32>,
+    },
+    /// Rebuild the library index from library files and splits.json; check it against imports.
+    Scan {
+        /// Re-read every folder, not just changed ones.
+        #[arg(long)]
+        full: bool,
     },
     /// Show counts per stage and per flag.
     Status,
@@ -108,6 +129,50 @@ fn main() -> Result<()> {
                 s.imported, s.kept_tags, s.duplicates, s.replaygain, s.covers, s.no_cover
             );
         }
+        Command::Match { disc, release, medium, disc_in_folder } => {
+            let mut mb = mb::Mb::new();
+            let m = manual::run(&cfg, &mut conn, &mut mb, &disc, disc_in_folder, &release, medium)?;
+            println!("#{} {} → {}, medium {} of {} ({})", m.disc_id, m.folder, m.release, m.medium, m.media_count, m.format);
+            match m.max_diff_ms {
+                Some(d) if d > 5000 => println!("warning: a track differs from MusicBrainz by {:.1} s", d as f64 / 1000.0),
+                Some(d) => println!("track lengths agree within {:.1} s", d as f64 / 1000.0),
+                None => {}
+            }
+            println!("recorded; run `khz import` to write it");
+        }
+        Command::Scan { full } => {
+            let s = scan::run(&cfg, &mut conn, full)?;
+            let one = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0));
+            println!(
+                "{} library folders ({} re-read, {} removed); index: {} discs, {} tracks, {} files split into {} segments",
+                s.folders_seen,
+                s.folders_scanned,
+                s.folders_removed,
+                one("SELECT count(*) FROM disc")?,
+                one("SELECT count(*) FROM track")?,
+                one("SELECT count(DISTINCT folder || '/' || position) FROM track WHERE segment IS NOT NULL")?,
+                one("SELECT count(*) FROM track WHERE segment IS NOT NULL")?,
+            );
+            for b in &s.bad_splits {
+                println!("ignored split: {b}");
+            }
+            let c = scan::check(&conn)?;
+            let show = |what: &str, v: &[String]| {
+                if !v.is_empty() {
+                    println!("{what}: {}", v.len());
+                    for x in v.iter().take(10) {
+                        println!("  {x}");
+                    }
+                }
+            };
+            show("imported but missing from the library", &c.missing);
+            show("in the library but not imported by khz", &c.not_imported);
+            show("release differs from the plan", &c.wrong_release);
+            show("track count differs from the plan", &c.wrong_count);
+            if c.missing.is_empty() && c.wrong_release.is_empty() && c.wrong_count.is_empty() {
+                println!("index agrees with the import records");
+            }
+        }
         Command::Status => status(&conn)?,
         Command::Flags { code, all } => flags(&conn, code.as_deref(), all)?,
     }
@@ -155,7 +220,7 @@ fn status(conn: &Connection) -> Result<()> {
 
 fn flags(conn: &Connection, code: Option<&str>, all: bool) -> Result<()> {
     let mut stmt = conn.prepare(
-        "SELECT f.code, d.folder, d.disc_in_folder, f.detail FROM flag f JOIN source_disc d ON d.id = f.disc_id
+        "SELECT f.code, d.folder, d.id, f.detail FROM flag f JOIN source_disc d ON d.id = f.disc_id
          WHERE f.resolved_at IS NULL AND (?1 IS NULL OR f.code = ?1) AND (?2 OR f.blocking)
          ORDER BY f.blocking DESC, f.code, d.folder, d.disc_in_folder",
     )?;
@@ -163,8 +228,8 @@ fn flags(conn: &Connection, code: Option<&str>, all: bool) -> Result<()> {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?))
     })?;
     for row in rows {
-        let (code, folder, disc, detail) = row?;
-        println!("{code:<15} {folder} [disc {disc}]\n                {detail}");
+        let (code, folder, id, detail) = row?;
+        println!("{code:<15} #{id} {folder}\n                {detail}");
     }
     Ok(())
 }

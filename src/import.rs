@@ -15,7 +15,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-const RELEASE_INC: &str =
+pub const RELEASE_INC: &str =
     "recordings+artist-credits+release-groups+discids+labels+isrcs+genres+recording-level-rels+work-rels";
 
 /// Tags we own: removed and rewritten on every identified import. Everything else
@@ -57,6 +57,9 @@ struct Job {
     discid: Option<String>,
     files: Vec<(u32, String)>, // (position, source path relative to KHZ_SOURCE)
     label: String,
+    /// Earlier imports of this disc whose plan is gone (a `khz match` replaced it, or it
+    /// was imported with its own tags). This job rewrites or moves them.
+    replaces: Vec<String>,
 }
 
 pub fn run(cfg: &Config, conn: &mut Connection, mb: &mut Mb, opts: &Options) -> Result<Summary> {
@@ -79,6 +82,13 @@ pub fn run(cfg: &Config, conn: &mut Connection, mb: &mut Mb, opts: &Options) -> 
         };
         let folder = library_folder(&job, release.as_ref());
         let dest = cfg.library.join(&folder);
+        if !job.replaces.is_empty() {
+            if opts.dry_run {
+                println!("{} → {folder} (replacing {})", job.label, job.replaces.join(", "));
+                continue;
+            }
+            replace_earlier(cfg, conn, &job, &dest)?;
+        }
         let taken: Option<String> =
             conn.query_row("SELECT source FROM import WHERE folder = ?", [&folder], |r| r.get(0)).optional()?;
         if let Some(other) = taken {
@@ -126,7 +136,11 @@ fn jobs(conn: &Connection) -> Result<Vec<Job>> {
             .prepare("SELECT position, path FROM plan_track WHERE plan_id = ? ORDER BY position")?
             .query_map([plan_id], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
-        out.push(Job { plan_id: Some(plan_id), disc_id, release_id, medium, discid, files, label: folder });
+        let replaces = conn
+            .prepare("SELECT folder FROM import WHERE disc_id = ? AND plan_id IS NULL ORDER BY folder")?
+            .query_map([disc_id], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        out.push(Job { plan_id: Some(plan_id), disc_id, release_id, medium, discid, files, label: folder, replaces });
     }
     let mut stmt = conn.prepare(
         "SELECT d.id, d.discid, d.folder FROM source_disc d
@@ -153,6 +167,7 @@ fn jobs(conn: &Connection) -> Result<Vec<Job>> {
             discid: Some(discid),
             files,
             label: folder,
+            replaces: Vec::new(),
         });
     }
     Ok(out)
@@ -256,6 +271,38 @@ fn write_disc(
             }
         }
     }
+    Ok(())
+}
+
+/// Make way for a re-decided disc: forget its earlier import rows, move an earlier
+/// library folder to the new location (same files, new name), and drop the old cover so
+/// the new release's is fetched. Tags are rewritten by the import itself.
+fn replace_earlier(cfg: &Config, conn: &Connection, job: &Job, dest: &Path) -> Result<()> {
+    for old in &job.replaces {
+        if !old.starts_with("duplicate:") {
+            let from = cfg.library.join(old);
+            if !from.starts_with(&cfg.library) || !dest.starts_with(&cfg.library) {
+                bail!("refusing to move outside the library: {} → {}", from.display(), dest.display());
+            }
+            if from != dest && from.exists() && !dest.exists() {
+                std::fs::create_dir_all(dest.parent().unwrap_or(&cfg.library))?;
+                std::fs::rename(&from, dest)?;
+            }
+            if dest.exists() {
+                for e in std::fs::read_dir(dest)? {
+                    let p = e?.path();
+                    if p.file_stem().is_some_and(|s| s == "cover") {
+                        std::fs::remove_file(p)?;
+                    }
+                }
+            }
+        }
+        conn.execute("DELETE FROM import WHERE folder = ?", [old])?;
+    }
+    conn.execute(
+        "DELETE FROM flag WHERE disc_id = ? AND code IN ('no_cover', 'no_genre') AND resolved_at IS NULL",
+        [job.disc_id],
+    )?;
     Ok(())
 }
 

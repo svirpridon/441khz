@@ -105,6 +105,42 @@ const MIGRATIONS: &[&str] = &[
     "#,
     // 6: inventory no longer flags missing genre/ReplayGain (import fixes them).
     "DELETE FROM flag WHERE code IN ('no_genre', 'no_replaygain') AND resolved_at IS NULL;",
+    // 7: the library index, rebuilt from library files and splits.json by `khz scan`.
+    r#"
+    CREATE TABLE disc (
+        folder           TEXT PRIMARY KEY,   -- relative to KHZ_LIBRARY, e.g. cd/<discid>
+        media            TEXT NOT NULL,      -- cd | vinyl | tape | digital
+        discid           TEXT,
+        release_id       TEXT,
+        release_group_id TEXT,
+        medium           INTEGER,
+        album            TEXT,
+        albumartist      TEXT,
+        date             TEXT,
+        cover            TEXT,               -- cover image file name, if any
+        fingerprint      TEXT NOT NULL,      -- file names, sizes, mtimes
+        scanned_at       TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    -- One row per playable track: a whole file, or one segment of a split file (D12).
+    CREATE TABLE track (
+        id           TEXT PRIMARY KEY,       -- <folder>/<NN>, or <folder>/<NN>.<segment>
+        folder       TEXT NOT NULL REFERENCES disc(folder) ON DELETE CASCADE,
+        position     INTEGER NOT NULL,       -- track number on the disc (file NN)
+        segment      INTEGER,                -- 1-based segment of a split file; NULL = whole file
+        file         TEXT NOT NULL,          -- relative to KHZ_LIBRARY
+        start_sample INTEGER,                -- NULL = start of file
+        end_sample   INTEGER,                -- NULL = end of file
+        samples      INTEGER,                -- length of this track in samples
+        sample_rate  INTEGER,
+        title        TEXT,
+        artist       TEXT,
+        recording_id TEXT,
+        work_id      TEXT,
+        tags         TEXT NOT NULL           -- JSON {KEY: [values]} of the file
+    );
+    CREATE INDEX track_folder ON track(folder, position, segment);
+    CREATE INDEX track_recording ON track(recording_id);
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {
@@ -112,7 +148,7 @@ pub fn open(path: &Path) -> Result<Connection> {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
     let mut conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
-    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
+    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=10000;")?;
     migrate(&mut conn)?;
     Ok(conn)
 }
