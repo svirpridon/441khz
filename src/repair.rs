@@ -63,7 +63,16 @@ pub fn run(conn: &mut Connection, mb: &mut Mb) -> Result<Summary> {
     summary.groups = groups.len();
     eprintln!("repairing {} groups", groups.len());
     for g in groups {
-        let Some((release, assembled)) = best_assembly(conn, mb, &g)? else {
+        let found = match best_assembly(conn, mb, &g) {
+            Ok(f) => f,
+            Err(e) => {
+                // Left flagged; the next run retries it.
+                eprintln!("  skipped {} for now: {e:#}", g.album);
+                summary.files_left += g.files.len();
+                continue;
+            }
+        };
+        let Some((release, assembled)) = found else {
             eprintln!("  no verified regrouping: {} ({} files)", g.album, g.files.len());
             summary.files_left += g.files.len();
             continue;

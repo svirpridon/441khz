@@ -66,8 +66,15 @@ pub fn run(conn: &mut Connection, mb: &mut Mb, opts: &Options) -> Result<Summary
     let discs = pending(conn, opts)?;
     eprintln!("identifying {} discs", discs.len());
     for (i, disc) in discs.iter().enumerate() {
-        let outcome = decide(conn, mb, disc)?;
-        let key = record(conn, disc, outcome)?;
+        // A MusicBrainz failure (e.g. still throttled after every retry) skips the disc;
+        // it stays pending and the next run retries it.
+        let key = match decide(conn, mb, disc) {
+            Ok(outcome) => record(conn, disc, outcome)?,
+            Err(e) => {
+                eprintln!("  skipped {} for now: {e:#}", disc.folder);
+                "skipped:musicbrainz_error".to_string()
+            }
+        };
         *summary.outcomes.entry(key).or_default() += 1;
         if (i + 1) % 25 == 0 {
             eprintln!("  {}/{} ({} requests, {} cached)", i + 1, discs.len(), mb.requests, mb.cache_hits);
