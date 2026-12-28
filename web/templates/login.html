@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · 441khz</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="login-page">
+<main id="main" class="login">
+  <h1 class="brand">441<span>khz</span></h1>
+  <form method="post" action="/login">
+    <input type="hidden" name="next" value="{{ next }}">
+    <label>Name <input name="name" autocomplete="username" required autofocus value="{{ name or '' }}"></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+    {% if error %}<p class="error" role="alert">That name and password don't match.</p>{% endif %}
+    <button type="submit">Sign in</button>
+  </form>
+</main>
+</body>
+</html>

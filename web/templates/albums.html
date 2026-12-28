@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Albums · 441khz{% endblock %}
+{% block main %}
+<div class="bar">
+  <h1>Albums <span class="count">{{ albums|length }}</span></h1>
+  <nav class="sort" aria-label="Sort">
+    {% for k, label in [("artist", "Artist"), ("title", "Title"), ("year", "Year"), ("added", "Recently added")] %}
+    <a href="/?sort={{ k }}"{% if sort == k %} aria-current="true"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+</div>
+<ul class="grid">
+  {% for a in albums %}
+  <li>
+    <a href="/album/{{ a.key }}" class="card">
+      {% if a.cover %}<img src="{{ a.cover }}" alt="" loading="lazy" width="160" height="160">{% else %}<div class="nocover" aria-hidden="true">{{ a.album[:1] }}</div>{% endif %}
+      <span class="t">{{ a.album }}</span>
+      <span class="a">{{ a.artist }}{% if a.year %} · {{ a.year }}{% endif %}{% if a.discs > 1 %} · {{ a.discs }} discs{% endif %}</span>
+    </a>
+  </li>
+  {% else %}
+  <li class="empty">The library index is empty. Run <code>khz scan</code>.</li>
+  {% endfor %}
+</ul>
+{% endblock %}

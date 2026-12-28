@@ -11,6 +11,7 @@ mod replaygain;
 mod scan;
 mod source;
 mod toc;
+mod web;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -71,6 +72,15 @@ enum Command {
         #[arg(long)]
         full: bool,
     },
+    /// Run the web UI.
+    Serve {
+        /// Address to listen on.
+        #[arg(long, env = "KHZ_LISTEN", default_value = "0.0.0.0:4410")]
+        listen: String,
+    },
+    /// Manage web logins.
+    #[command(subcommand)]
+    User(UserCommand),
     /// Show counts per stage and per flag.
     Status,
     /// List open flags.
@@ -81,6 +91,17 @@ enum Command {
         /// Include advisory flags (no_genre, no_replaygain).
         #[arg(long)]
         all: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum UserCommand {
+    /// Create a user, or reset their password. Reads the password from stdin.
+    Add {
+        name: String,
+        /// Make the user an admin.
+        #[arg(long)]
+        admin: bool,
     },
 }
 
@@ -173,10 +194,37 @@ fn main() -> Result<()> {
                 println!("index agrees with the import records");
             }
         }
+        Command::Serve { listen } => {
+            drop(conn);
+            tokio::runtime::Runtime::new()?.block_on(web::serve(cfg, &listen))?;
+        }
+        Command::User(UserCommand::Add { name, admin }) => {
+            let password = read_password()?;
+            let created = web::set_password(&conn, &name, &password, admin.then_some(true))?;
+            println!("{} {name}", if created { "created" } else { "password reset for" });
+        }
         Command::Status => status(&conn)?,
         Command::Flags { code, all } => flags(&conn, code.as_deref(), all)?,
     }
     Ok(())
+}
+
+/// One line from stdin; echo is turned off when it's a terminal.
+fn read_password() -> Result<String> {
+    use std::io::IsTerminal;
+    let tty = std::io::stdin().is_terminal();
+    if tty {
+        eprint!("Password: ");
+        let _ = std::process::Command::new("stty").arg("-echo").status();
+    }
+    let mut line = String::new();
+    let read = std::io::stdin().read_line(&mut line);
+    if tty {
+        let _ = std::process::Command::new("stty").arg("echo").status();
+        eprintln!();
+    }
+    read?;
+    Ok(line.trim_end_matches(['\r', '\n']).to_string())
 }
 
 fn read_folders(path: Option<std::path::PathBuf>) -> Result<Option<Vec<String>>> {

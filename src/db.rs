@@ -141,6 +141,22 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX track_folder ON track(folder, position, segment);
     CREATE INDEX track_recording ON track(recording_id);
     "#,
+    // 8: web logins. Phase 3 adds more users without changing this.
+    r#"
+    CREATE TABLE user (
+        id            INTEGER PRIMARY KEY,
+        name          TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,         -- argon2 PHC string
+        admin         INTEGER NOT NULL DEFAULT 0,
+        created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE session (
+        token      TEXT PRIMARY KEY,         -- random, 256 bits, hex
+        user_id    INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        last_seen  TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {
@@ -150,6 +166,13 @@ pub fn open(path: &Path) -> Result<Connection> {
     let mut conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
     conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=10000;")?;
     migrate(&mut conn)?;
+    Ok(conn)
+}
+
+/// Open an already-migrated database (the server, per request).
+pub fn connect(path: &Path) -> Result<Connection> {
+    let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
+    conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=10000;")?;
     Ok(conn)
 }
 

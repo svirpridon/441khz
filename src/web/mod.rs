@@ -1,0 +1,116 @@
+//! `khz serve`: the web UI and JSON API. Server-rendered pages (minijinja + HTMX) with one
+//! persistent player; templates and static files are compiled into the binary.
+
+mod auth;
+mod library;
+mod stream;
+
+pub use auth::set_password;
+
+use crate::config::Config;
+use crate::db;
+use anyhow::Result;
+use axum::Router;
+use axum::extract::Path;
+use axum::http::{StatusCode, header};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{get, post};
+use minijinja::Environment;
+use rusqlite::Connection;
+use std::sync::Arc;
+
+pub struct App {
+    pub cfg: Config,
+    env: Environment<'static>,
+}
+
+pub type Shared = Arc<App>;
+
+impl App {
+    /// A connection per request: SQLite opens in microseconds, and WAL lets readers run
+    /// alongside a writer.
+    pub fn db(&self) -> Result<Connection> {
+        db::connect(&self.cfg.db_path())
+    }
+
+    pub fn render(&self, name: &str, ctx: minijinja::Value) -> Result<Html<String>, AppError> {
+        Ok(Html(self.env.get_template(name)?.render(ctx)?))
+    }
+}
+
+pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
+    db::open(&cfg.db_path())?; // apply migrations once, up front
+    let app = Arc::new(App { cfg, env: templates()? });
+    let router = Router::new()
+        .route("/", get(library::albums))
+        .route("/album/{*key}", get(library::album))
+        .route("/cover/{*folder}", get(library::cover))
+        .route("/thumb/{*folder}", get(library::thumb))
+        .route("/stream/{*id}", get(stream::stream))
+        .route("/login", get(auth::login_page).post(auth::login))
+        .route("/logout", post(auth::logout))
+        .route("/static/{name}", get(static_file))
+        .with_state(app);
+    let listener = tokio::net::TcpListener::bind(listen).await?;
+    eprintln!("441khz listening on http://{listen}");
+    axum::serve(listener, router).with_graceful_shutdown(shutdown()).await?;
+    Ok(())
+}
+
+async fn shutdown() {
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+macro_rules! templates {
+    ($env:ident, $($name:literal),*) => {
+        $( $env.add_template($name, include_str!(concat!("../../web/templates/", $name)))?; )*
+    };
+}
+
+fn templates() -> Result<Environment<'static>> {
+    let mut env = Environment::new();
+    templates!(env, "base.html", "login.html", "albums.html", "album.html");
+    env.add_filter("dur", |secs: f64| {
+        let s = secs.round() as u64;
+        if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+    });
+    Ok(env)
+}
+
+async fn static_file(Path(name): Path<String>) -> Response {
+    let (body, mime): (&'static str, &str) = match name.as_str() {
+        "htmx.min.js" => (include_str!("../../web/static/htmx.min.js"), "text/javascript"),
+        "player.js" => (include_str!("../../web/static/player.js"), "text/javascript"),
+        "app.css" => (include_str!("../../web/static/app.css"), "text/css"),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "no-cache")], body).into_response()
+}
+
+/// Any error becomes a 500 with the message; details go to the log.
+pub struct AppError(anyhow::Error);
+
+impl<E: Into<anyhow::Error>> From<E> for AppError {
+    fn from(e: E) -> Self {
+        AppError(e.into())
+    }
+}
+
+impl IntoResponse for AppError {
+    fn into_response(self) -> Response {
+        eprintln!("error: {:#}", self.0);
+        (StatusCode::INTERNAL_SERVER_ERROR, format!("Something went wrong: {:#}", self.0)).into_response()
+    }
+}
+
+pub fn not_found() -> Response {
+    (StatusCode::NOT_FOUND, "Not found").into_response()
+}
+
+/// 32 random bytes as hex, from the kernel.
+pub fn random_token() -> Result<String> {
+    use std::io::Read;
+    let mut b = [0u8; 32];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
+    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+}

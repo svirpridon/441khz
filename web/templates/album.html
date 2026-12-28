@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · 441khz{% endblock %}
+{% block main %}
+<article class="album" data-tracks='{{ queue|tojson }}'>
+  <header class="album-head">
+    {% if cover %}<img src="{{ cover }}" alt="Cover of {{ title }}" class="album-cover">{% else %}<div class="album-cover nocover" aria-hidden="true">{{ title[:1] }}</div>{% endif %}
+    <div>
+      <h1>{{ title }}</h1>
+      <p class="artist">{{ artist }}</p>
+      <p class="meta">{% if date %}{{ date }} · {% endif %}{{ queue|length }} tracks · {{ total|dur }}</p>
+      <p class="actions">
+        <button type="button" data-act="play-all" class="primary">&#9654; Play</button>
+        <button type="button" data-act="queue-all">Add to queue</button>
+      </p>
+    </div>
+  </header>
+  {% set ns = namespace(i=0) %}
+  {% for d in discs %}
+  <section class="disc">
+    {% if multi %}<h2>Disc {{ d.medium or loop.index }}</h2>{% endif %}
+    <ol class="tracks">
+      {% for t in d.tracks %}
+      <li class="{% if t.segment %}seg{% endif %}">
+        <button type="button" class="row" data-act="play-from" data-i="{{ ns.i }}" data-id="{{ t.id }}">
+          <span class="n">{% if t.segment and t.segment > 1 %}{{ t.position }}.{{ t.segment }}{% else %}{{ t.position }}{% endif %}</span>
+          <span class="tt">{{ t.title or "(untitled)" }}{% if t.artist and t.artist != artist %}<span class="ta"> · {{ t.artist }}</span>{% endif %}</span>
+          <span class="d">{{ t.seconds|dur }}</span>
+        </button>
+        <button type="button" class="add" data-act="queue-one" data-i="{{ ns.i }}" aria-label="Add {{ t.title }} to queue">+</button>
+      </li>
+      {% set ns.i = ns.i + 1 %}
+      {% endfor %}
+    </ol>
+  </section>
+  {% endfor %}
+</article>
+{% endblock %}

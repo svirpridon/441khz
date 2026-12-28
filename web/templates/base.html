@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}441khz{% endblock %}</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/htmx.min.js"></script>
+<script src="/static/player.js" defer></script>
+</head>
+<body hx-boost="true" hx-target="#main" hx-select="#main" hx-swap="outerHTML show:window:top">
+<header class="top">
+  <a href="/" class="brand">441<span>khz</span></a>
+  <nav>
+    <a href="/">Albums</a>
+  </nav>
+  <form method="post" action="/logout" hx-boost="false" class="signout">
+    <span class="who">{{ user.name }}</span>
+    <button type="submit" class="link">Sign out</button>
+  </form>
+</header>
+<main id="main">
+{% block main %}{% endblock %}
+</main>
+<footer id="player" class="player" aria-label="Player">
+  <img id="p-cover" class="p-cover" alt="" hidden>
+  <div class="p-meta">
+    <div id="p-title" class="p-title">Nothing playing</div>
+    <div id="p-sub" class="p-sub"></div>
+  </div>
+  <div class="p-ctl">
+    <button id="p-prev" type="button" aria-label="Previous track"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+    <button id="p-play" type="button" aria-label="Play" class="p-play"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M7 4v16l13-8z"/></svg></button>
+    <button id="p-next" type="button" aria-label="Next track"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
+  </div>
+  <div class="p-seek">
+    <span id="p-pos">0:00</span>
+    <input id="p-bar" type="range" min="0" max="1000" value="0" aria-label="Seek">
+    <span id="p-dur">0:00</span>
+  </div>
+  <button id="p-qbtn" type="button" class="link" aria-expanded="false" aria-controls="p-queue">Queue</button>
+  <ol id="p-queue" class="p-queue" hidden></ol>
+  <audio id="p-audio" preload="auto"></audio>
+</footer>
+</body>
+</html>
