@@ -98,7 +98,9 @@ fn library_folders(library: &Path) -> Result<Vec<(PathBuf, Vec<(PathBuf, std::fs
         let Ok(entries) = std::fs::read_dir(library.join(media)) else { continue };
         for e in entries {
             let e = e?;
-            if !e.file_type()?.is_dir() || e.file_name().to_string_lossy().starts_with('.') {
+            // No skipping dot-names: a Disc ID can start with "." (MusicBrainz's base64
+            // uses it for "+"), so ~1 CD folder in 64 is hidden by Unix convention.
+            if !e.file_type()?.is_dir() {
                 continue;
             }
             let mut files = Vec::new();
