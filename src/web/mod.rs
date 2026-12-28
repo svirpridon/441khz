@@ -77,6 +77,7 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/cover/{*folder}", get(library::cover))
         .route("/thumb/{*folder}", get(library::thumb))
         .route("/stream/{*id}", get(stream::stream))
+        .route("/healthz", get(healthz))
         .route("/login", get(auth::login_page).post(auth::login))
         .route("/logout", post(auth::logout))
         .route("/static/{name}", get(static_file))
@@ -87,8 +88,31 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
     Ok(())
 }
 
+/// Ctrl-C, or SIGTERM from `podman stop` (as PID 1 in a container, a signal without a
+/// handler is ignored and the container would be killed after a timeout).
 async fn shutdown() {
-    let _ = tokio::signal::ctrl_c().await;
+    let term = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut s) => {
+                s.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = term => {}
+    }
+    eprintln!("441khz shutting down");
+}
+
+/// For the container health check and the reverse proxy: no login, no database work
+/// beyond opening it.
+async fn healthz(axum::extract::State(app): axum::extract::State<Shared>) -> Response {
+    match app.db().and_then(|c| Ok(c.query_row("SELECT 1", [], |r| r.get::<_, i64>(0))?)) {
+        Ok(_) => (StatusCode::OK, "ok\n").into_response(),
+        Err(e) => (StatusCode::SERVICE_UNAVAILABLE, format!("database: {e:#}\n")).into_response(),
+    }
 }
 
 macro_rules! templates {

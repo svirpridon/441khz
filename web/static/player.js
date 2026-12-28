@@ -48,10 +48,17 @@
     show(); save();
   }
   const play = (i) => load(i);
+  // Removing the src alone doesn't stop a browser that already buffered audio.
+  function stop() {
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+    cur = -1;
+  }
   function remove(i) {
     queue.splice(i, 1);
     if (i < cur) cur--;
-    else if (i === cur) { if (cur < queue.length) load(cur, 0, !audio.paused); else { audio.removeAttribute("src"); cur = -1; } }
+    else if (i === cur) { if (cur < queue.length) load(cur, 0, !audio.paused); else stop(); }
     show(); save();
   }
 
@@ -65,7 +72,7 @@
     box.hidden = !box.hidden;
     $("p-qbtn").setAttribute("aria-expanded", String(!box.hidden));
   };
-  $("p-qclear").onclick = () => { queue = []; cur = -1; audio.pause(); audio.removeAttribute("src"); show(); save(); };
+  $("p-qclear").onclick = () => { queue = []; stop(); show(); save(); };
   $("p-qsave").onclick = () => savePlaylist(queue.map((q) => q.id));
 
   function toast(text, bad) {

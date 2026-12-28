@@ -1,9 +1,17 @@
-# podman-compose run --rm khz inventory
+# The web server:      podman-compose up -d
+# Any CLI command:     podman-compose run --rm khz <command>   (e.g. status, scan, import)
+# A login:             podman-compose run --rm khz user add <name> --admin
+# See docs/deploy.md.
 services:
   khz:
     build: .
     image: localhost/441khz:dev
+    restart: unless-stopped
+    # Host networking: Sonos speakers are found by SSDP multicast on the LAN (Phase 5),
+    # which a bridged container can't see. The server listens on KHZ_LISTEN.
+    network_mode: host
     environment:
+      KHZ_LISTEN: ${KHZ_LISTEN:-0.0.0.0:4410}
       # MusicBrainz asks every client for a contact. Defaults to the project URL; set an
       # email or URL here to be the contact yourself.
       KHZ_MB_CONTACT: ${KHZ_MB_CONTACT:-}
@@ -11,3 +19,8 @@ services:
       # Source rips and library share one btrfs mount so imports can reflink.
       - ${KHZ_MUSIC:-/srv/music}:/music
       - ${KHZ_DATA_DIR:-./data}:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:4410/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
