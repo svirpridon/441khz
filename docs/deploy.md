@@ -1,0 +1,93 @@
+# Running 441khz
+
+One container (`localhost/441khz:dev`), built from this repo, started with
+podman-compose. It runs the web server by default and every CLI command on demand.
+
+## Start, stop, update
+
+```sh
+podman-compose build            # after pulling new code
+podman-compose up -d            # web server on KHZ_LISTEN (default 0.0.0.0:4410)
+podman-compose down             # stop it
+podman logs -f 441khz_khz_1     # its log
+```
+
+`restart: unless-stopped` restarts it if it crashes. With rootless podman it only comes
+back **after a reboot** when the user's podman restart service runs at boot:
+
+```sh
+loginctl enable-linger $USER                     # user services run without a login
+systemctl --user enable --now podman-restart.service
+```
+
+## Settings (environment, or a `.env` next to `compose.yaml`)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `KHZ_MUSIC` | `/srv/music` | Host folder holding the rips and `library/`; mounted at `/music`. Rips and library must be on one btrfs filesystem (reflinks). |
+| `KHZ_DATA_DIR` | `./data` | Host folder for the database and the thumbnail cache; mounted at `/data`. Back it up: it holds logins, collections, decisions and (from Phase 3) listening history. |
+| `KHZ_LISTEN` | `0.0.0.0:4410` | Where the server listens. Use `127.0.0.1:4410` if Traefik runs on this host, so nothing reaches it except through Traefik. |
+| `KHZ_MB_CONTACT` | project URL | MusicBrainz contact (email or URL) in the User-Agent. |
+
+The database stores paths relative to the music folder and the library, so the same
+`data/` works from the container (`/music`) and from a host binary (`/srv/music`).
+
+## Logins
+
+```sh
+podman-compose run --rm khz user add <name> --admin   # prompts for the password
+podman-compose run --rm khz user add <name>           # a non-admin; re-run to reset a password
+```
+
+Later: Authelia in front (see PLAN.md, Users and visibility).
+
+## CLI commands next to the running server
+
+```sh
+podman-compose run --rm khz status
+podman-compose run --rm khz inventory        # after adding rips
+podman-compose run --rm khz identify
+podman-compose run --rm khz import
+podman-compose run --rm khz scan             # after changing library files by hand
+podman-compose run --rm khz flags --code weak_match
+```
+
+They share the database with the server (SQLite WAL; a 10 s busy timeout) and one
+MusicBrainz request clock. Avoid running `import` while you're also acting on the
+Review page: both write library folders, and only the server's own actions are
+serialized with each other.
+
+## Traefik (production)
+
+Plain HTTP between Traefik and 441khz; Traefik terminates TLS (D10). The server reads
+`X-Forwarded-Proto` to mark the login cookie `Secure`. A file-provider snippet for
+Traefik v3 (adjust the entry point, cert resolver and LAN ranges):
+
+```yaml
+http:
+  routers:
+    khz:
+      rule: Host(`music.example.com`)
+      entryPoints: [websecure]
+      service: khz
+      middlewares: [khz-lan-only]
+      tls:
+        certResolver: letsencrypt
+  middlewares:
+    khz-lan-only:
+      ipAllowList:
+        sourceRange: ["192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12"]  # + the VPN's range
+  services:
+    khz:
+      loadBalancer:
+        servers:
+          - url: http://127.0.0.1:4410        # or the host's LAN address
+        healthCheck:
+          path: /healthz
+          interval: 30s
+```
+
+Everything is LAN/VPN-only for now. Phase 5 adds a second router for `/smapi` without
+the allow-list, because Sonos reaches it from its cloud; that path has its own auth.
+
+`/healthz` answers without a login: `ok` when the database opens, 503 otherwise.
