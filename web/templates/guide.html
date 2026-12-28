@@ -40,7 +40,7 @@
           <button name="decision" value="later" data-key="l">Later <kbd>L</kbd></button>
         </form>
         <button type="button" data-act="play-all" id="g-play">&#9654; Play <kbd>Space</kbd></button>
-        <span class="hint g-keys">N: next track</span>
+        <span class="hint g-keys">N / P: next / previous track</span>
         {% if prev %}<a href="/guide/{{ coll.id }}?album={{ prev|q }}{% if from %}&amp;from={{ from }}{% endif %}" class="button" data-key="u">Back <kbd>U</kbd></a>{% endif %}
       </div>
       <ol class="g-tracks">
@@ -76,7 +76,7 @@
 </div>
 <script>
   // Y / A / X / L / U click the buttons marked data-key. Space plays this album, or
-  // pauses/resumes once it's the one playing; N is the next track. One listener per session.
+  // pauses/resumes once it's the one playing; N / P are the next / previous track. One listener per session.
   if (!window.__khzGuideKeys) {
     window.__khzGuideKeys = true;
     document.addEventListener("keydown", (e) => {
@@ -92,6 +92,7 @@
         return;
       }
       if (key === "n" && p) { e.preventDefault(); p.next(); return; }
+      if (key === "p" && p) { e.preventDefault(); p.prev(); return; }
       const b = g.querySelector(`[data-key="${CSS.escape(key)}"]`);
       if (b) { e.preventDefault(); b.click(); }
     });
