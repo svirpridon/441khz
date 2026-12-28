@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}441khz{% endblock %}</title>
 <link rel="stylesheet" href="/static/app.css">
+<!-- No page snapshots: Back re-fetches the page, so edits (a new cover, a split) show. -->
+<meta name="htmx-config" content='{"historyCacheSize": 0, "refreshOnHistoryMiss": false}'>
 <script src="/static/htmx.min.js"></script>
 <script src="/static/player.js" defer></script>
 </head>

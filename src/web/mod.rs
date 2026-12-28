@@ -82,11 +82,23 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/login", get(auth::login_page).post(auth::login))
         .route("/logout", post(auth::logout))
         .route("/static/{name}", get(static_file))
+        .layer(axum::middleware::map_response(no_store_html))
         .with_state(app);
     let listener = tokio::net::TcpListener::bind(listen).await?;
     eprintln!("441khz listening on http://{listen}");
     axum::serve(listener, router).with_graceful_shutdown(shutdown()).await?;
     Ok(())
+}
+
+/// Pages always come fresh from the server: with `no-store`, Back/Forward can't show a
+/// stale copy after you changed something (a cover, a split, a collection). Images and
+/// audio keep their own caching; their URLs change when their content does.
+async fn no_store_html(mut r: Response) -> Response {
+    let html = r.headers().get(header::CONTENT_TYPE).is_some_and(|v| v.as_bytes().starts_with(b"text/html"));
+    if html && !r.headers().contains_key(header::CACHE_CONTROL) {
+        r.headers_mut().insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    }
+    r
 }
 
 /// Ctrl-C, or SIGTERM from `podman stop` (as PID 1 in a container, a signal without a
