@@ -86,6 +86,11 @@ fn unsatisfiable(total: u64) -> Result<Response, AppError> {
     Ok(r)
 }
 
+/// The whole file with Range support, for callers that already checked access.
+pub async fn whole_file_response(path: &std::path::Path, headers: &HeaderMap) -> Result<Response, AppError> {
+    whole_file(path, headers.get(header::RANGE).and_then(|v| v.to_str().ok())).await
+}
+
 async fn whole_file(path: &std::path::Path, range: Option<&str>) -> Result<Response, AppError> {
     let mut file = tokio::fs::File::open(path).await?;
     let total = file.metadata().await?.len();

@@ -161,3 +161,27 @@ button[disabled] { opacity: .5; cursor: progress; }
 .cmp .num { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
 .cmp tr.off td { color: var(--accent); }
 .fixes { padding-left: 1.2rem; } .fixes .when { color: var(--muted); font-size: .85rem; }
+
+.tracks .cut { color: var(--muted); text-decoration: none; width: 2.2rem; height: 2.2rem; display: grid; place-items: center; border-radius: 50%; opacity: 0; }
+.tracks li:hover .cut, .tracks .cut:focus { opacity: 1; }
+.tracks .cut:hover { background: var(--hover); color: var(--fg); }
+.s-title { margin: 0 0 .3rem; font-size: 1.6rem; }
+.splitter { max-width: 1000px; }
+.s-transport { display: flex; gap: .5rem; align-items: center; margin: 1rem 0 .6rem; flex-wrap: wrap; }
+.s-transport button:not(.primary), .s-sel button, .s-segs td button { background: none; border: 1px solid var(--line); border-radius: 6px; padding: .35em .8em; }
+.s-time { font-variant-numeric: tabular-nums; font-size: 1.2rem; min-width: 6.5rem; text-align: center; }
+.s-bar { position: relative; height: 56px; background: var(--hover); border-radius: 6px; cursor: pointer; overflow: hidden; }
+.s-blocks { position: absolute; inset: 0; }
+.s-block { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--accent) 22%, var(--card)); border-right: 1px solid var(--bg);
+  font-size: .82rem; padding: .3rem .5rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.s-block.alt { background: color-mix(in srgb, var(--accent) 38%, var(--card)); }
+.s-cut { position: absolute; left: -6px; top: 0; bottom: 0; width: 12px; border: 0; background: transparent; cursor: pointer; padding: 0; }
+.s-cut::after { content: ""; position: absolute; left: 5px; top: 0; bottom: 0; width: 2px; background: var(--fg); }
+.s-cut.sel::after { background: var(--accent); width: 4px; left: 4px; }
+.s-head { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--fg); pointer-events: none; box-shadow: 0 0 0 1px var(--bg); }
+.s-sel { display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; margin: .7rem 0; }
+.s-segs input { font: inherit; width: 100%; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: 5px; background: var(--card); color: var(--fg); }
+.s-segs tr.sel td { background: var(--hover); }
+.s-save { margin-top: 1rem; }
+#s-msg.ok { color: #3a8f5a; } #s-msg.bad { color: var(--accent); }
+.s-sel[hidden] { display: none; }

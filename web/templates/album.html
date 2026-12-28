@@ -27,6 +27,7 @@
           <span class="tt">{{ t.title or "(untitled)" }}{% if t.artist and t.artist != artist %}<span class="ta"> · {{ t.artist }}</span>{% endif %}</span>
           <span class="d">{{ t.seconds|dur }}</span>
         </button>
+        {% if user.admin and (not t.segment or t.segment == 1) %}<a class="cut" href="/split/{{ t.id }}" title="Split this track" aria-label="Split {{ t.title }}">&#9986;</a>{% elif user.admin %}<span class="cut" aria-hidden="true"></span>{% endif %}
         <button type="button" class="add" data-act="queue-one" data-i="{{ ns.i }}" aria-label="Add {{ t.title }} to queue">+</button>
       </li>
       {% set ns.i = ns.i + 1 %}

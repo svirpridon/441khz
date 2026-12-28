@@ -4,6 +4,7 @@
 mod auth;
 mod library;
 mod review;
+mod split;
 mod stream;
 
 pub use auth::set_password;
@@ -50,6 +51,9 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/artists", get(library::artists))
         .route("/genres", get(library::genres))
         .route("/search", get(library::search))
+        .route("/split/{*id}", get(split::page))
+        .route("/file/{*file}", get(split::file))
+        .route("/api/split/{*file}", post(split::save))
         .route("/review", get(review::list))
         .route("/review/{id}", get(review::disc))
         .route("/review/{id}/match", post(review::do_match))
@@ -80,7 +84,7 @@ macro_rules! templates {
 
 fn templates() -> Result<Environment<'static>> {
     let mut env = Environment::new();
-    templates!(env, "base.html", "login.html", "albums.html", "album.html", "artists.html", "genres.html", "search.html", "review.html", "review_disc.html");
+    templates!(env, "base.html", "login.html", "albums.html", "album.html", "artists.html", "genres.html", "search.html", "review.html", "review_disc.html", "split.html");
     env.add_filter("q", |s: String| library::encode(&s));
     env.add_filter("dur", |secs: f64| {
         let s = secs.round() as u64;
@@ -93,6 +97,7 @@ async fn static_file(Path(name): Path<String>) -> Response {
     let (body, mime): (&'static str, &str) = match name.as_str() {
         "htmx.min.js" => (include_str!("../../web/static/htmx.min.js"), "text/javascript"),
         "player.js" => (include_str!("../../web/static/player.js"), "text/javascript"),
+        "split.js" => (include_str!("../../web/static/split.js"), "text/javascript"),
         "app.css" => (include_str!("../../web/static/app.css"), "text/css"),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };

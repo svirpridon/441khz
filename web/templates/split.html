@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Split {{ title }} · 441khz{% endblock %}
+{% block main %}
+<p class="crumb"><a href="/album/{{ album_key }}">{{ album }}</a></p>
+<h1 class="s-title">Split “{{ title or "(untitled)" }}”</h1>
+<p class="hint">Track {{ position }} · {{ seconds|dur }}. Play it, stop where a new track should begin, and press <strong>Cut here</strong>.
+  Each piece becomes its own track with its own title. The audio file is never changed.</p>
+<div id="splitter" class="splitter" data-split='{{ data|tojson }}'>
+  <audio id="s-audio" preload="auto"></audio>
+  <div class="s-transport">
+    <button type="button" id="s-play" class="primary">Play</button>
+    <span id="s-time" class="s-time">0:00.00</span>
+    <button type="button" id="s-back">−5 s</button>
+    <button type="button" id="s-fwd">+5 s</button>
+    <button type="button" id="s-cut" class="primary">Cut here</button>
+  </div>
+  <div id="s-bar" class="s-bar" aria-label="Timeline: click to move the playhead"><div id="s-blocks" class="s-blocks"></div><div id="s-head" class="s-head"></div></div>
+  <div id="s-sel" class="s-sel" hidden>
+    Cut at <strong id="s-sel-t"></strong>
+    <button type="button" data-nudge="-1">−1 s</button>
+    <button type="button" data-nudge="-0.1">−0.1 s</button>
+    <button type="button" data-nudge="0.1">+0.1 s</button>
+    <button type="button" data-nudge="1">+1 s</button>
+    <button type="button" id="s-around">&#9654; Around the cut</button>
+    <button type="button" id="s-del">Remove cut</button>
+  </div>
+  <table class="cmp s-segs">
+    <thead><tr><th>#</th><th>Starts</th><th>Length</th><th>Title</th><th>MusicBrainz recording (optional)</th><th></th></tr></thead>
+    <tbody id="s-rows"></tbody>
+  </table>
+  <p class="s-save"><button type="button" id="s-save" class="primary">Save</button> <span id="s-msg" role="status"></span></p>
+  <p class="hint">Keys: space plays and pauses, C cuts at the playhead, ← and → move 5 s.</p>
+</div>
+<script src="/static/split.js"></script>
+{% endblock %}
