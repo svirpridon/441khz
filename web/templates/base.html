@@ -21,6 +21,10 @@
     <a href="/playlists">Playlists</a>
     {% if user.admin %}<a href="/review">Review</a>{% endif %}
   </nav>
+  {% block guidepill %}{% set gh = guide_hint(user.id) %}{% if gh %}
+  <span class="guide-pill"><a href="{{ gh.url }}" title="Continue the guided builder">&#9654; Building {{ gh.name }} · {{ gh.left }} left{% if gh.new %} · {{ gh.new }} new{% endif %}</a>
+    <form method="post" action="/guide-stop" hx-confirm="Stop building {{ gh.name }}? Your answers are kept; you can start again any time."><button type="submit" aria-label="Stop the guided builder">&#215;</button></form></span>
+  {% endif %}{% endblock %}
   <form method="get" action="/search" class="search" role="search">
     <input type="search" name="q" placeholder="Search" aria-label="Search albums, artists and tracks" value="{{ q or '' }}">
   </form>

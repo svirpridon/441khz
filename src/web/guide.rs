@@ -21,8 +21,9 @@ fn pool_sql(from: Option<i64>) -> String {
         None => "WHERE ?2 IS NULL",
     };
     format!(
-        "SELECT coalesce(d.release_id, d.folder) AS k, coalesce(min(d.discid), min(d.folder)) AS ord
-         FROM disc d {filter} GROUP BY k"
+        "SELECT coalesce(d.release_id, d.folder) AS k, coalesce(min(d.discid), min(d.folder)) AS ord,
+                min(i.imported_at) AS added
+         FROM disc d LEFT JOIN import i ON i.folder = d.folder {filter} GROUP BY k"
     )
 }
 
@@ -33,35 +34,40 @@ struct Counts {
     rejected: i64,
     later: i64,
     left: i64,
+    /// Undecided albums imported after the session started.
+    new: i64,
 }
 
-fn counts(conn: &Connection, into: i64, from: Option<i64>) -> anyhow::Result<Counts> {
+fn counts(conn: &Connection, into: i64, from: Option<i64>, since: Option<&str>) -> anyhow::Result<Counts> {
     let sql = format!(
         "WITH pool AS ({}) SELECT count(*),
            sum(k IN (SELECT album_key FROM collection_album WHERE collection_id = ?1)),
            sum(k IN (SELECT album_key FROM collection_review WHERE collection_id = ?1 AND decision = 'no')),
-           sum(k IN (SELECT album_key FROM collection_review WHERE collection_id = ?1 AND decision = 'later'))
+           sum(k IN (SELECT album_key FROM collection_review WHERE collection_id = ?1 AND decision = 'later')),
+           sum(added > ?3 AND k NOT IN (SELECT album_key FROM collection_album WHERE collection_id = ?1)
+                          AND k NOT IN (SELECT album_key FROM collection_review WHERE collection_id = ?1))
          FROM pool",
         pool_sql(from)
     );
-    let (total, added, rejected, later): (i64, Option<i64>, Option<i64>, Option<i64>) =
-        conn.query_row(&sql, params![into, from], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+    let (total, added, rejected, later, new): (i64, Option<i64>, Option<i64>, Option<i64>, Option<i64>) =
+        conn.query_row(&sql, params![into, from, since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
     let (added, rejected, later) = (added.unwrap_or(0), rejected.unwrap_or(0), later.unwrap_or(0));
-    Ok(Counts { total, added, rejected, later, left: total - added - rejected - later })
+    Ok(Counts { total, added, rejected, later, left: total - added - rejected - later, new: new.unwrap_or(0) })
 }
 
-/// The next album to ask about: undecided ones in shuffled order, then "later" ones,
-/// oldest first.
-fn next(conn: &Connection, into: i64, from: Option<i64>) -> anyhow::Result<Option<String>> {
+/// The next album to ask about: albums imported since the session started, then the rest
+/// of the undecided ones in shuffled order, then "later" ones, oldest first. Nothing is
+/// precomputed, so albums that arrive mid-session simply join in.
+fn next(conn: &Connection, into: i64, from: Option<i64>, since: Option<&str>) -> anyhow::Result<Option<String>> {
     let sql = format!(
         "WITH pool AS ({}) SELECT p.k FROM pool p
          LEFT JOIN collection_review r ON r.collection_id = ?1 AND r.album_key = p.k
          WHERE p.k NOT IN (SELECT album_key FROM collection_album WHERE collection_id = ?1)
            AND (r.decision IS NULL OR r.decision = 'later')
-         ORDER BY r.decision IS NOT NULL, r.decided_at, p.ord LIMIT 1",
+         ORDER BY r.decision IS NOT NULL, coalesce(p.added > ?3, 0) DESC, r.decided_at, p.ord LIMIT 1",
         pool_sql(from)
     );
-    Ok(conn.query_row(&sql, params![into, from], |r| r.get(0)).optional()?)
+    Ok(conn.query_row(&sql, params![into, from, since], |r| r.get(0)).optional()?)
 }
 
 #[derive(Serialize)]
@@ -76,6 +82,8 @@ struct Album {
     genres: Vec<String>,
     /// in | no | later | undecided (for the target collection)
     status: String,
+    /// Imported after the guide session started.
+    new: bool,
 }
 
 fn status(conn: &Connection, into: i64, key: &str) -> anyhow::Result<String> {
@@ -90,7 +98,7 @@ fn status(conn: &Connection, into: i64, key: &str) -> anyhow::Result<String> {
         .unwrap_or_else(|| "undecided".into()))
 }
 
-fn album(conn: &Connection, into: i64, key: &str) -> anyhow::Result<Option<Album>> {
+fn album(conn: &Connection, into: i64, key: &str, since: Option<&str>) -> anyhow::Result<Option<Album>> {
     let head: Option<(String, String, String, i64, Option<String>)> = conn
         .query_row(
             "SELECT coalesce(min(album), min(folder)), coalesce(min(albumartist), ''), coalesce(min(date), ''), count(*),
@@ -119,11 +127,17 @@ fn album(conn: &Connection, into: i64, key: &str) -> anyhow::Result<Option<Album
         cover: cover.map(|c| format!("/cover/{c}")),
         genres,
         status: status(conn, into, key)?,
+        new: conn.query_row(
+            "SELECT coalesce(min(i.imported_at) > ?2, 0) FROM import i JOIN disc x ON x.folder = i.folder
+             WHERE coalesce(x.release_id, x.folder) = ?1",
+            params![key, since],
+            |r| r.get(0),
+        )?,
     }))
 }
 
 /// The artist's other albums, and other editions of this one (same release group).
-fn related(conn: &Connection, into: i64, a: &Album) -> anyhow::Result<Vec<Album>> {
+fn related(conn: &Connection, into: i64, a: &Album, since: Option<&str>) -> anyhow::Result<Vec<Album>> {
     let keys: Vec<String> = conn
         .prepare(
             "SELECT DISTINCT coalesce(d.release_id, d.folder) FROM disc d
@@ -137,7 +151,7 @@ fn related(conn: &Connection, into: i64, a: &Album) -> anyhow::Result<Vec<Album>
         .collect::<rusqlite::Result<_>>()?;
     let mut out = Vec::new();
     for k in keys {
-        if let Some(x) = album(conn, into, &k)? {
+        if let Some(x) = album(conn, into, &k, since)? {
             out.push(x);
         }
     }
@@ -164,16 +178,18 @@ pub async fn page(State(app): State<Shared>, user: User, Path(into): Path<i64>, 
         None => None,
     };
     let from = source.as_ref().map(|s| s.id);
+    let since = touch_session(&conn, user.id, into, from)?;
+    let since = Some(since.as_str());
     let key = match q.album.clone() {
         Some(k) => Some(k),
-        None => next(&conn, into, from)?,
+        None => next(&conn, into, from, since)?,
     };
     let current = match &key {
-        Some(k) => album(&conn, into, k)?,
+        Some(k) => album(&conn, into, k, since)?,
         None => None,
     };
     let rel = match &current {
-        Some(a) => related(&conn, into, a)?,
+        Some(a) => related(&conn, into, a, since)?,
         None => Vec::new(),
     };
     let queue = match &current {
@@ -183,7 +199,7 @@ pub async fn page(State(app): State<Shared>, user: User, Path(into): Path<i64>, 
     let sources: Vec<lists::Coll> = lists::collections(&conn, &user)?.into_iter().filter(|c| c.id != into).collect();
     let ctx = minijinja::context! {
         user => Serde(&user), coll => Serde(&coll), source => Serde(&source), sources => Serde(&sources),
-        counts => Serde(&counts(&conn, into, from)?), album => Serde(&current), related => Serde(&rel),
+        counts => Serde(&counts(&conn, into, from, since)?), album => Serde(&current), related => Serde(&rel),
         queue => Serde(&queue), prev => q.prev, msg => q.msg, from,
     };
     Ok(app.render("guide.html", ctx)?.into_response())
@@ -221,8 +237,8 @@ pub async fn decide(State(app): State<Shared>, user: User, Path(into): Path<i64>
         // you already marked "not mine": that was a deliberate answer.
         "yes_all" => {
             let mut keys = vec![f.album.clone()];
-            if let Some(a) = album(&conn, into, &f.album)? {
-                keys.extend(related(&conn, into, &a)?.into_iter().filter(|r| r.status != "no").map(|r| r.key));
+            if let Some(a) = album(&conn, into, &f.album, None)? {
+                keys.extend(related(&conn, into, &a, None)?.into_iter().filter(|r| r.status != "no").map(|r| r.key));
             }
             for k in &keys {
                 conn.execute("INSERT OR IGNORE INTO collection_album (collection_id, album_key) VALUES (?, ?)", params![into, k])?;
@@ -244,4 +260,45 @@ pub async fn decide(State(app): State<Shared>, user: User, Path(into): Path<i64>
         None => q.push(format!("prev={}", encode(&f.album))),
     }
     Ok(Redirect::to(&format!("/guide/{into}?{}", q.join("&"))).into_response())
+}
+
+/// Record that this user is building `into` (from `from`). Switching collection or source
+/// starts a new session; returning to the same one keeps its start. Returns the start.
+fn touch_session(conn: &Connection, user: i64, into: i64, from: Option<i64>) -> anyhow::Result<String> {
+    conn.execute(
+        "INSERT INTO guide_session (user_id, collection_id, from_id) VALUES (?1, ?2, ?3)
+         ON CONFLICT (user_id) DO UPDATE SET
+           started_at = CASE WHEN collection_id = ?2 AND from_id IS ?3 THEN started_at ELSE datetime('now') END,
+           collection_id = ?2, from_id = ?3, updated_at = datetime('now')",
+        params![user, into, from],
+    )?;
+    Ok(conn.query_row("SELECT started_at FROM guide_session WHERE user_id = ?", [user], |r| r.get(0))?)
+}
+
+/// For the header's "continue building" pill: the user's session, if it still has albums
+/// to decide.
+pub fn hint(conn: &Connection, user: i64) -> anyhow::Result<Option<serde_json::Value>> {
+    let s: Option<(i64, Option<i64>, String, String)> = conn
+        .query_row(
+            "SELECT g.collection_id, g.from_id, c.name, g.started_at FROM guide_session g
+             JOIN collection c ON c.id = g.collection_id WHERE g.user_id = ?",
+            [user],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let Some((into, from, name, since)) = s else { return Ok(None) };
+    let c = counts(conn, into, from, Some(&since))?;
+    if c.left + c.later == 0 {
+        return Ok(None);
+    }
+    let url = match from {
+        Some(f) => format!("/guide/{into}?from={f}"),
+        None => format!("/guide/{into}"),
+    };
+    Ok(Some(serde_json::json!({ "name": name, "url": url, "left": c.left + c.later, "new": c.new })))
+}
+
+pub async fn stop(State(app): State<Shared>, user: User) -> Result<Response, AppError> {
+    app.db()?.execute("DELETE FROM guide_session WHERE user_id = ?", [user.id])?;
+    Ok(Redirect::to("/collections").into_response())
 }

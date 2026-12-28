@@ -208,6 +208,17 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (collection_id, album_key)
     );
     "#,
+    // 14: each user's guided-builder session, for "continue building" in the header and to
+    // put albums imported after it started first.
+    r#"
+    CREATE TABLE guide_session (
+        user_id       INTEGER PRIMARY KEY REFERENCES user(id) ON DELETE CASCADE,
+        collection_id INTEGER NOT NULL REFERENCES collection(id) ON DELETE CASCADE,
+        from_id       INTEGER REFERENCES collection(id) ON DELETE SET NULL,
+        started_at    TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

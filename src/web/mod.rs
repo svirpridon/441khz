@@ -47,7 +47,14 @@ impl App {
 
 pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
     db::open(&cfg.db_path())?; // apply migrations once, up front
-    let app = Arc::new(App { cfg, env: templates()?, writer: std::sync::Mutex::new(()) });
+    let mut env = templates()?;
+    // The header's "continue building" pill, looked up when a page renders.
+    let db_path = cfg.db_path();
+    env.add_function("guide_hint", move |user: i64| -> minijinja::Value {
+        let hint = db::connect(&db_path).ok().and_then(|c| guide::hint(&c, user).ok().flatten());
+        hint.map(|h| minijinja::Value::from(minijinja::value::Serde(h))).unwrap_or(minijinja::Value::from(()))
+    });
+    let app = Arc::new(App { cfg, env, writer: std::sync::Mutex::new(()) });
     let router = Router::new()
         .route("/", get(library::albums))
         .route("/album/{*key}", get(library::album))
@@ -60,6 +67,7 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
             post(edit::cover).layer(axum::extract::DefaultBodyLimit::max(25 * 1024 * 1024)),
         )
         .route("/guide/{id}", get(guide::page).post(guide::decide))
+        .route("/guide-stop", post(guide::stop))
         .route("/collections", get(lists::list).post(lists::create))
         .route("/collections/add", post(lists::add))
         .route("/collections/remove", post(lists::remove))

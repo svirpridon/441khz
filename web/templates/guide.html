@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Building {{ coll.name }} · 441khz{% endblock %}
+{% block guidepill %}{% endblock %}
 {% block main %}
 <div class="guide" id="guide">
   <div class="bar">
@@ -15,7 +16,7 @@
   </div>
   <div class="g-progress" title="{{ counts.added }} added, {{ counts.rejected }} not, {{ counts.later }} later, {{ counts.left }} to go">
     <div class="g-bar"><span class="in" style="width: {{ (counts.added * 100 / (counts.total or 1))|round(2) }}%"></span><span class="no" style="width: {{ (counts.rejected * 100 / (counts.total or 1))|round(2) }}%"></span><span class="later" style="width: {{ (counts.later * 100 / (counts.total or 1))|round(2) }}%"></span></div>
-    <span class="hint">{{ counts.added + counts.rejected }} of {{ counts.total }} decided · {{ counts.added }} added · {{ counts.rejected }} not · {{ counts.later }} later</span>
+    <span class="hint">{{ counts.added + counts.rejected }} of {{ counts.total }} decided · {{ counts.added }} added · {{ counts.rejected }} not · {{ counts.later }} later{% if counts.new %} · <strong>{{ counts.new }} new since you started</strong> (asked first){% endif %}</span>
   </div>
 
   {% if not album %}
@@ -25,7 +26,7 @@
   <article class="g-album" data-tracks='{{ queue|tojson }}'>
     {% if album.cover %}<img src="{{ album.cover }}" alt="Cover of {{ album.title }}" class="g-cover">{% else %}<div class="g-cover nocover" aria-hidden="true">{{ album.title[:1] }}</div>{% endif %}
     <div class="g-info">
-      <h2><a href="/album/{{ album.key }}">{{ album.title }}</a></h2>
+      <h2>{% if album.new %}<span class="badge new">New</span> {% endif %}<a href="/album/{{ album.key }}">{{ album.title }}</a></h2>
       <p class="artist">{{ album.artist }}</p>
       <p class="meta">{% if album.date %}{{ album.date[:4] }} · {% endif %}{{ queue|length }} tracks{% if album.discs > 1 %} · {{ album.discs }} discs{% endif %}
         {% if album.status != "undecided" %} · <strong>{% if album.status == "in" %}in {{ coll.name }}{% elif album.status == "no" %}not for {{ coll.name }}{% else %}put off{% endif %}</strong>{% endif %}</p>
