@@ -10,7 +10,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 /// Flag codes this stage owns (cleared and recomputed on every decision).
-pub const CODES: &[&str] = &["not_in_musicbrainz", "weak_match", "ambiguous", "id_mismatch"];
+pub const CODES: &[&str] = &["not_in_musicbrainz", "weak_match", "ambiguous", "id_mismatch", "other_pressing"];
 const EXACT_MIN_SCORE: f64 = 0.8;
 const EXACT_MARGIN: f64 = 0.1;
 /// Fuzzy (TOC-similar) hits are accepted when lengths and tags agree enough together:
@@ -18,6 +18,10 @@ const EXACT_MARGIN: f64 = 0.1;
 /// by fuzzy matching score around 0.2.
 const FUZZY_RULES: &[(u64, f64)] = &[(1000, 0.7), (2000, 0.85), (5000, 0.95)];
 const EXISTING_TOLERANCE_MS: u64 = 2000;
+/// "Same album, another pressing": every title, the album and the artist agree, but the
+/// timing belongs to a pressing MusicBrainz doesn't list. Accepted with an advisory flag.
+const PRESSING_MIN_SCORE: f64 = 0.99;
+const PRESSING_MAX_DIFF_MS: u64 = 20_000;
 
 #[derive(Default, Debug)]
 pub struct Summary {
@@ -47,6 +51,9 @@ struct Candidate {
     exact: bool,
     score: Option<f64>,
     max_diff_ms: Option<u64>,
+    /// Tracks more than 2 s off: (track number, MusicBrainz minus ours, in ms).
+    off: Vec<(usize, i64)>,
+    title: String,
     label: String,
 }
 
@@ -55,10 +62,14 @@ impl Candidate {
         let (Some(diff), Some(score)) = (self.max_diff_ms, self.score) else { return false };
         FUZZY_RULES.iter().any(|&(tol, min)| diff <= tol && score >= min)
     }
+
+    fn pressing_ok(&self) -> bool {
+        self.score.is_some_and(|s| s >= PRESSING_MIN_SCORE) && self.max_diff_ms.is_some_and(|d| d <= PRESSING_MAX_DIFF_MS)
+    }
 }
 
 enum Outcome {
-    Accept { release_id: String, medium: u32, via: &'static str, score: Option<f64> },
+    Accept { release_id: String, medium: u32, via: &'static str, score: Option<f64>, note: Option<(&'static str, String)> },
     Flag { code: &'static str, detail: String },
 }
 
@@ -190,6 +201,23 @@ fn decide(conn: &Connection, mb: &mut Mb, d: &Disc) -> Result<Outcome> {
     if let Some(top) = best(cands.iter().filter(|c| c.fuzzy_ok())) {
         return Ok(accept(top, "fuzzy"));
     }
+    // Same album, another pressing: right release, its timing just isn't listed.
+    if let Some(top) = best(cands.iter().filter(|c| c.pressing_ok())) {
+        let tracks: Vec<String> =
+            top.off.iter().map(|(n, d)| format!("{n} ({:+.1} s)", -(*d as f64) / 1000.0)).collect();
+        let detail = format!(
+            "same album as \"{}\", another pressing: track{} {} differ from every pressing MusicBrainz lists. \
+             Adding this Disc ID to MusicBrainz helps the next person.",
+            top.title,
+            if tracks.len() == 1 { "" } else { "s" },
+            tracks.join(", ")
+        );
+        let mut out = accept(top, "pressing");
+        if let Outcome::Accept { note, .. } = &mut out {
+            *note = Some(("other_pressing", detail));
+        }
+        return Ok(out);
+    }
     // No usable TOC hit: try the tagged release directly.
     if let Some(existing) = &d.mb_album_id {
         if let Some(rel) = mb.get(conn, &format!("release/{existing}?inc=recordings+artist-credits+release-groups+discids"))? {
@@ -246,6 +274,18 @@ fn candidate(local: &Local, m: &Medium, exact: bool) -> Candidate {
         exact,
         score: matching::tag_score(local, m),
         max_diff_ms: matching::max_length_diff(local, m),
+        off: local
+            .lengths_ms
+            .iter()
+            .zip(&m.tracks)
+            .enumerate()
+            .filter_map(|(i, (&ours, t))| {
+                let theirs = t.length_ms? as i64;
+                let d = theirs - ours as i64;
+                (d.abs() > 2000).then_some((i + 1, d))
+            })
+            .collect(),
+        title: rel["title"].as_str().unwrap_or("?").to_string(),
         label,
     }
 }
@@ -274,7 +314,7 @@ fn release_group_of(conn: &Connection, mb: &mut Mb, release: &str) -> Result<Opt
 
 fn accept(c: &Candidate, via: &'static str) -> Outcome {
     let via = if via == "exact" && !c.exact { "fuzzy" } else { via };
-    Outcome::Accept { release_id: c.release_id.clone(), medium: c.medium, via, score: c.score }
+    Outcome::Accept { release_id: c.release_id.clone(), medium: c.medium, via, score: c.score, note: None }
 }
 
 fn list(cands: &[Candidate]) -> String {
@@ -292,7 +332,13 @@ fn record(conn: &mut Connection, d: &Disc, outcome: Outcome) -> Result<String> {
         [d.id],
     )?;
     let key = match outcome {
-        Outcome::Accept { release_id, medium, via, score } => {
+        Outcome::Accept { release_id, medium, via, score, note } => {
+            if let Some((code, detail)) = note {
+                tx.execute(
+                    "INSERT INTO flag (disc_id, code, blocking, detail) VALUES (?, ?, 0, ?)",
+                    params![d.id, code, detail],
+                )?;
+            }
             tx.execute(
                 "INSERT INTO plan (disc_id, release_id, medium, discid, via, score) VALUES (?, ?, ?, ?, ?, ?)",
                 params![d.id, release_id, medium, d.discid, via, score],

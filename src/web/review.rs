@@ -33,6 +33,7 @@ fn about(code: &str) -> &'static str {
         "unaligned" => "A track length isn't a whole number of CD frames, so no Disc ID could be computed.",
         "not_cd" => "Not CD audio (MP3, hi-res, …). Match it to its release, or keep its tags.",
         "duplicate_disc" => "The same CD was ripped more than once; one copy is kept.",
+        "other_pressing" => "Same album as a MusicBrainz release, but some track lengths match no pressing it lists. Tagged from that release; add this Disc ID to MusicBrainz if you can.",
         "damaged_audio" => "A file doesn't decode cleanly. The disc is imported as it is; re-rip it when you can.",
         "no_cover" => "Neither the Cover Art Archive nor the files had a cover.",
         "no_genre" => "Neither MusicBrainz nor the files had a genre.",

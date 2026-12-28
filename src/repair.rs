@@ -17,6 +17,9 @@ const LENGTH_TOLERANCE_MS: u64 = 1000;
 const MIN_TITLE_SIM: f64 = 0.6;
 const PARTIAL_MIN_TITLE_SIM: f64 = 0.8;
 const SEARCH_CANDIDATES: usize = 5;
+/// A partial placement (some of a medium's tracks) needs at least this many tracks…
+const MIN_PARTIAL_TRACKS: usize = 3;
+// …and at least half of the folder's files (checked in `partial_ok`).
 
 #[derive(Debug, Clone)]
 struct File {
@@ -38,6 +41,9 @@ struct Group {
     album: String,
     artist: Option<String>,
     files: Vec<File>,
+    /// The folder itself is the problem (`bad_tracks`: mixed or partial discs). Only then
+    /// may Repair place part of it; a whole CD is placed whole or not at all.
+    structural: bool,
 }
 
 /// One verified medium: which files, in medium track order.
@@ -100,18 +106,18 @@ pub fn run(conn: &mut Connection, mb: &mut Mb) -> Result<Summary> {
 /// are merged with the other folders holding the same album; the rest stand alone.
 fn groups(conn: &Connection) -> Result<Vec<Group>> {
     let mut stmt = conn.prepare(
-        "SELECT d.id, coalesce(d.album, ''), d.artist, f.detail LIKE '%(scattered:%'
+        "SELECT d.id, coalesce(d.album, ''), d.artist, max(f.detail LIKE '%(scattered:%'), max(f.code = 'bad_tracks')
          FROM source_disc d JOIN flag f ON f.disc_id = d.id
          WHERE f.code IN ('bad_tracks', 'weak_match', 'not_in_musicbrainz') AND f.resolved_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM plan_track pt JOIN source_track t ON t.path = pt.path WHERE t.disc_id = d.id)
-         ORDER BY d.folder",
+         GROUP BY d.id ORDER BY d.folder",
     )?;
-    let rows: Vec<(i64, String, Option<String>, bool)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+    let rows: Vec<(i64, String, Option<String>, bool, bool)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let mut scattered: BTreeMap<String, Group> = BTreeMap::new();
     let mut out = Vec::new();
-    for (id, album, artist, is_scattered) in rows {
+    for (id, album, artist, is_scattered, structural) in rows {
         if album.is_empty() {
             continue; // nothing to search with
         }
@@ -122,11 +128,12 @@ fn groups(conn: &Connection) -> Result<Vec<Group>> {
                 album: album.clone(),
                 artist: None, // one artist per folder: search by album only
                 files: Vec::new(),
+                structural: true,
             });
             g.discs.push(id);
             g.files.extend(files);
         } else {
-            out.push(Group { discs: vec![id], album, artist, files });
+            out.push(Group { discs: vec![id], album, artist, files, structural });
         }
     }
     out.extend(scattered.into_values());
@@ -165,13 +172,29 @@ fn best_assembly(conn: &Connection, mb: &mut Mb, g: &Group) -> Result<Option<(Va
         let Some(rel) = mb.get(conn, &format!("release/{id}?inc=recordings+artist-credits+release-groups+discids"))? else {
             continue;
         };
-        let assembled = assemble(&rel, &g.files);
+        let assembled = acceptable(g.structural, g.files.len(), assemble(&rel, &g.files));
         let placed = |a: &[Assembled]| a.iter().map(|x| x.files.len()).sum::<usize>();
         if !assembled.is_empty() && best.as_ref().is_none_or(|(_, b)| placed(&assembled) > placed(b)) {
             best = Some((rel, assembled));
         }
     }
     Ok(best)
+}
+
+/// What Repair may write. A whole CD (no structural flag) only as complete media holding
+/// every one of its files: cutting a real CD into a few "verified" tracks drops the rest
+/// from the library. A partial placement needs `MIN_PARTIAL_TRACKS` and half the medium.
+fn acceptable(structural: bool, group_files: usize, assembled: Vec<Assembled>) -> Vec<Assembled> {
+    if !structural {
+        let placed: usize = assembled.iter().map(|a| a.files.len()).sum();
+        let whole = assembled.iter().all(|a| a.complete) && placed == group_files;
+        return if whole { assembled } else { Vec::new() };
+    }
+    assembled.into_iter().filter(|a| a.complete || partial_ok(a.files.len(), group_files)).collect()
+}
+
+pub fn partial_ok(placed: usize, folder_files: usize) -> bool {
+    placed >= MIN_PARTIAL_TRACKS && placed * 2 >= folder_files
 }
 
 fn search(conn: &Connection, mb: &mut Mb, album: &str, artist: Option<&str>) -> Result<Vec<String>> {
@@ -358,9 +381,76 @@ mod tests {
         assert_eq!(a.len(), 1);
         assert!(!a[0].complete);
         assert_eq!(a[0].files, vec![(2, "x.flac".into())]);
+        assert!(acceptable(false, 1, a).is_empty(), "a whole CD is never placed in part");
+        assert!(!partial_ok(1, 12) && !partial_ok(3, 8) && partial_ok(5, 10));
         // Right title, wrong length (> 1 s off): not placed.
         assert!(assemble(&rel, &[file("x.flac", "Bravo", 16200)]).is_empty());
         // Right length, unrelated title: not placed.
         assert!(assemble(&rel, &[file("x.flac", "Zulu Tango", 16000)]).is_empty());
     }
+}
+
+/// Undo Repair placements that today's rules reject: a whole CD cut into a few tracks, or
+/// a partial placement under the minimum. Removes their library folders (reflinked
+/// copies; the rips are never touched), import rows and plans, and marks the regrouping
+/// undone, so identify / repair / import can redo those discs. Returns the source folders.
+pub fn undo_rejected(cfg: &crate::config::Config, conn: &mut Connection, dry_run: bool) -> Result<Vec<String>> {
+    let plans: Vec<(i64, i64, String, String, f64, i64, i64, bool)> = conn
+        .prepare(
+            "SELECT p.id, p.disc_id, d.folder, p.release_id, p.score,
+                    (SELECT count(*) FROM plan_track pt WHERE pt.plan_id = p.id),
+                    (SELECT count(*) FROM source_track t WHERE t.disc_id = p.disc_id),
+                    EXISTS (SELECT 1 FROM flag f WHERE f.disc_id = p.disc_id AND f.code = 'bad_tracks')
+             FROM plan p JOIN source_disc d ON d.id = p.disc_id WHERE p.via = 'repair'",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut undone = Vec::new();
+    for (plan, disc, source, _release, score, placed, files, structural) in plans {
+        let partial = score < 1.0;
+        let reject = if !structural {
+            partial || placed < files
+        } else if partial {
+            !partial_ok(placed as usize, files as usize)
+        } else {
+            false
+        };
+        if !reject {
+            continue;
+        }
+        if dry_run {
+            println!("would undo: {source} ({placed} of {files} files{})", if partial { ", partial" } else { "" });
+            undone.push(source);
+            continue;
+        }
+        let folders: Vec<String> = conn
+            .prepare("SELECT folder FROM import WHERE plan_id = ? AND folder NOT LIKE 'duplicate:%'")?
+            .query_map([plan], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for f in &folders {
+            let dir = cfg.library.join(f);
+            if !f.contains('/') || !dir.starts_with(&cfg.library) || dir == cfg.library {
+                anyhow::bail!("refusing to remove {}", dir.display());
+            }
+            if dir.exists() {
+                std::fs::remove_dir_all(&dir)?;
+            }
+        }
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM import WHERE plan_id = ?", [plan])?;
+        for f in &folders {
+            tx.execute("DELETE FROM disc WHERE folder = ?", [f])?;
+        }
+        tx.execute("DELETE FROM plan WHERE id = ?", [plan])?;
+        tx.execute(
+            "UPDATE autofix SET undone_at = datetime('now') WHERE disc_id = ? AND kind = 'regrouped' AND undone_at IS NULL",
+            [disc],
+        )?;
+        tx.commit()?;
+        eprintln!("  undid: {source} ({placed} of {files} files{})", if partial { ", partial" } else { "" });
+        undone.push(source);
+    }
+    undone.sort();
+    undone.dedup();
+    Ok(undone)
 }

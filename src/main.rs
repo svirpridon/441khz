@@ -84,6 +84,12 @@ enum Command {
     User(UserCommand),
     /// One-off: rename library folders to the current layout (`diskid-<discid>`), then rescan.
     Relayout,
+    /// Undo Repair placements today's rules reject (a whole CD imported in part), so
+    /// identify / import can redo those discs.
+    RepairUndo {
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Show counts per stage and per flag.
     Status,
     /// List open flags.
@@ -222,6 +228,10 @@ fn main() -> Result<()> {
                 "{} imported but missing, {} not imported by khz, {} release mismatches, {} track-count mismatches",
                 c.missing.len(), c.not_imported.len(), c.wrong_release.len(), c.wrong_count.len()
             );
+        }
+        Command::RepairUndo { dry_run } => {
+            let undone = repair::undo_rejected(&cfg, &mut conn, dry_run)?;
+            println!("{} source folders {}", undone.len(), if dry_run { "would be redone" } else { "to redo: run identify, import, scan" });
         }
         Command::Status => status(&conn)?,
         Command::Flags { code, all } => flags(&conn, code.as_deref(), all)?,
