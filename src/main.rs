@@ -149,6 +149,9 @@ fn main() -> Result<()> {
                 "imported {} discs ({} with original tags), {} duplicates skipped, ReplayGain computed for {}, {} covers, {} without cover",
                 s.imported, s.kept_tags, s.duplicates, s.replaygain, s.covers, s.no_cover
             );
+            if s.damaged > 0 {
+                println!("{} discs have damaged audio (flagged damaged_audio: re-rip them)", s.damaged);
+            }
             if s.skipped > 0 {
                 println!("{} discs skipped because MusicBrainz failed; run import again to retry them", s.skipped);
             }

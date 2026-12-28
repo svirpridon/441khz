@@ -43,7 +43,12 @@ fn measure(path: &Path) -> Result<(EbuR128, f64)> {
     let mut blocks = reader.blocks();
     let mut buffer = Vec::new();
     let mut frames: Vec<i16> = Vec::new();
-    while let Some(block) = blocks.read_next_or_eof(buffer)? {
+    let mut done: u64 = 0;
+    while let Some(block) = blocks.read_next_or_eof(buffer).with_context(|| {
+        let at = done / info.sample_rate as u64;
+        format!("{} is damaged at {}:{:02}", path.display(), at / 60, at % 60)
+    })? {
+        done += block.duration() as u64;
         frames.clear();
         for i in 0..block.duration() {
             for c in 0..channels {

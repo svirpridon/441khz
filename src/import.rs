@@ -48,6 +48,8 @@ pub struct Summary {
     pub no_cover: usize,
     /// MusicBrainz failed for these; the next run retries them.
     pub skipped: usize,
+    /// Imported, but a file doesn't decode cleanly (flagged `damaged_audio`).
+    pub damaged: usize,
 }
 
 /// One library disc to write.
@@ -245,18 +247,33 @@ fn write_disc(
     }
     if needs_replaygain(&written)? {
         let paths: Vec<&PathBuf> = written.iter().map(|w| &w.1).collect();
-        let g = replaygain::measure_album(&paths)?;
-        for ((_, _, out), t) in written.iter().zip(&g.tracks) {
-            let mut tags = BTreeMap::new();
-            tags.insert("REPLAYGAIN_TRACK_GAIN", vec![replaygain::format_gain(t.track_gain)]);
-            tags.insert("REPLAYGAIN_TRACK_PEAK", vec![replaygain::format_peak(t.track_peak)]);
-            tags.insert("REPLAYGAIN_ALBUM_GAIN", vec![replaygain::format_gain(g.album_gain)]);
-            tags.insert("REPLAYGAIN_ALBUM_PEAK", vec![replaygain::format_peak(g.album_peak)]);
-            tags.insert("REPLAYGAIN_REFERENCE_LOUDNESS", vec![format!("{:.2} LUFS", replaygain::REFERENCE_LUFS)]);
-            rewrite_tags(out, &tags)?;
+        match replaygain::measure_album(&paths) {
+            Ok(g) => {
+                for ((_, _, out), t) in written.iter().zip(&g.tracks) {
+                    let mut tags = BTreeMap::new();
+                    tags.insert("REPLAYGAIN_TRACK_GAIN", vec![replaygain::format_gain(t.track_gain)]);
+                    tags.insert("REPLAYGAIN_TRACK_PEAK", vec![replaygain::format_peak(t.track_peak)]);
+                    tags.insert("REPLAYGAIN_ALBUM_GAIN", vec![replaygain::format_gain(g.album_gain)]);
+                    tags.insert("REPLAYGAIN_ALBUM_PEAK", vec![replaygain::format_peak(g.album_peak)]);
+                    tags.insert("REPLAYGAIN_REFERENCE_LOUDNESS", vec![format!("{:.2} LUFS", replaygain::REFERENCE_LUFS)]);
+                    rewrite_tags(out, &tags)?;
+                }
+                summary.replaygain += 1;
+                log_fix(conn, job, "replaygain", &format!("computed ReplayGain 2.0 (album {:.2} dB)", g.album_gain))?;
+            }
+            Err(e) => {
+                // A damaged rip: import it as it is (most of it plays), skip ReplayGain (an
+                // album gain without every track would be wrong), and ask for a re-rip.
+                eprintln!("  damaged audio in {}: {e:#}", job.label);
+                summary.damaged += 1;
+                if let Some(d) = job.disc_id {
+                    conn.execute(
+                        "INSERT INTO flag (disc_id, code, blocking, detail) VALUES (?, 'damaged_audio', 0, ?)",
+                        params![d, format!("{e:#}; re-rip this disc. ReplayGain skipped.")],
+                    )?;
+                }
+            }
         }
-        summary.replaygain += 1;
-        log_fix(conn, job, "replaygain", &format!("computed ReplayGain 2.0 (album {:.2} dB)", g.album_gain))?;
     }
     if let Some(d) = job.disc_id {
         let tag = metaflac::Tag::read_from_path(&written[0].2)?;
