@@ -301,3 +301,7 @@ kbd { font: inherit; font-size: .75em; border: 1px solid currentColor; border-ra
 .guide-pill form { display: inline; } .guide-pill button { background: none; border: 0; color: var(--muted); padding: 0 .4rem; }
 .badge.new { font-size: .55em; vertical-align: middle; background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
 @media (max-width: 900px) { .guide-pill a { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; } }
+.users td form { display: inline-flex; gap: .3rem; align-items: center; }
+.users .pw input, .newuser input:not([type=checkbox]) { font: inherit; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: 5px; background: var(--card); color: var(--fg); }
+.newuser { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; margin-bottom: .6rem; }
+.newuser label { color: var(--muted); }

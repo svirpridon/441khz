@@ -9,6 +9,7 @@ mod lists;
 mod review;
 mod split;
 mod stream;
+mod users;
 
 pub use auth::set_password;
 
@@ -88,6 +89,8 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/cover/{*folder}", get(library::cover))
         .route("/thumb/{*folder}", get(library::thumb))
         .route("/stream/{*id}", get(stream::stream))
+        .route("/users", get(users::list).post(users::create))
+        .route("/users/{id}", post(users::manage))
         .route("/healthz", get(healthz))
         .route("/login", get(auth::login_page).post(auth::login))
         .route("/logout", post(auth::logout))
@@ -146,7 +149,7 @@ macro_rules! templates {
 
 fn templates() -> Result<Environment<'static>> {
     let mut env = Environment::new();
-    templates!(env, "base.html", "login.html", "albums.html", "album.html", "artists.html", "genres.html", "search.html", "review.html", "review_disc.html", "split.html", "edit.html", "collections.html", "playlists.html", "playlist.html", "guide.html");
+    templates!(env, "base.html", "login.html", "albums.html", "album.html", "artists.html", "genres.html", "search.html", "review.html", "review_disc.html", "split.html", "edit.html", "collections.html", "playlists.html", "playlist.html", "guide.html", "users.html");
     env.add_filter("q", |s: String| library::encode(&s));
     env.add_filter("dur", |secs: f64| {
         let s = secs.round() as u64;

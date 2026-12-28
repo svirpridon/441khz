@@ -59,6 +59,9 @@ struct Row {
 }
 
 pub async fn list(State(app): State<Shared>, user: User, Query(q): Query<ListQuery>) -> Result<Response, AppError> {
+    if !user.admin {
+        return Ok((axum::http::StatusCode::FORBIDDEN, "Only an admin can do that.").into_response());
+    }
     let conn = app.db()?;
     let counts: Vec<CodeCount> = conn
         .prepare(
@@ -142,6 +145,9 @@ pub struct DiscQuery {
 }
 
 pub async fn disc(State(app): State<Shared>, user: User, Path(id): Path<i64>, Query(q): Query<DiscQuery>) -> Result<Response, AppError> {
+    if !user.admin {
+        return Ok((axum::http::StatusCode::FORBIDDEN, "Only an admin can do that.").into_response());
+    }
     let conn = app.db()?;
     type Head = (String, i64, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
     let head: Option<Head> = conn

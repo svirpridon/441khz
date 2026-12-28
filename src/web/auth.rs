@@ -27,6 +27,11 @@ impl FromRequestParts<Shared> for User {
     async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Result<Self, Response> {
         let user = cookie(&parts.headers, COOKIE).and_then(|token| {
             let conn = app.db().ok()?;
+            // "Last active" for the Users page; at most one write per session per 5 minutes.
+            let _ = conn.execute(
+                "UPDATE session SET last_seen = datetime('now') WHERE token = ? AND last_seen < datetime('now', '-5 minutes')",
+                [token],
+            );
             conn.query_row(
                 "SELECT u.id, u.name, u.admin FROM session s JOIN user u ON u.id = s.user_id WHERE s.token = ?",
                 [token],

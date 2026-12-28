@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Users · 441khz{% endblock %}
+{% block main %}
+<div class="bar"><h1>Users <span class="count">{{ accounts|length }}</span></h1></div>
+{% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
+{% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
+<table class="cmp users">
+  <thead><tr><th>Name</th><th>Role</th><th>Last active</th><th>New password</th><th></th></tr></thead>
+  <tbody>
+  {% for a in accounts %}
+  <tr>
+    <td><strong>{{ a.name }}</strong>{% if a.me %} <span class="hint">(you)</span>{% endif %}</td>
+    <td>
+      <form method="post" action="/users/{{ a.id }}"><input type="hidden" name="action" value="admin">
+        <button type="submit" class="small" title="Toggle admin">{% if a.admin %}admin{% else %}user{% endif %}</button></form>
+    </td>
+    <td class="hint">{{ a.last_seen or "never" }}</td>
+    <td>
+      <form method="post" action="/users/{{ a.id }}" class="pw"><input type="hidden" name="action" value="password">
+        <input type="password" name="password" minlength="8" placeholder="at least 8 characters" autocomplete="new-password" aria-label="New password for {{ a.name }}" required>
+        <button type="submit" class="small">Set</button></form>
+    </td>
+    <td>{% if not a.me %}
+      <form method="post" action="/users/{{ a.id }}" hx-confirm="Delete {{ a.name }}? Their ratings and listening history go with the account; their collections become public.">
+        <input type="hidden" name="action" value="delete"><button type="submit" class="small">Delete</button></form>{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<h2>Add someone</h2>
+<form method="post" action="/users" class="newuser">
+  <input name="name" required placeholder="Name" aria-label="Name" autocomplete="off">
+  <input type="password" name="password" required minlength="8" placeholder="Password (at least 8 characters)" aria-label="Password" autocomplete="new-password">
+  <label><input type="checkbox" name="admin" value="1"> Admin</label>
+  <button type="submit" class="primary">Add</button>
+</form>
+<p class="hint">Everyone can browse, play, rate, and keep their own collections and playlists. Admins also review imports,
+  edit tags and covers, split tracks and manage users.</p>
+{% endblock %}

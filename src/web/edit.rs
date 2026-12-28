@@ -62,6 +62,9 @@ fn first(tags: &BTreeMap<String, Vec<String>>, k: &str) -> String {
 }
 
 pub async fn page(State(app): State<Shared>, user: User, Path(key): Path<String>) -> Result<Response, AppError> {
+    if !user.admin {
+        return Ok((axum::http::StatusCode::FORBIDDEN, "Only an admin can do that.").into_response());
+    }
     let conn = app.db()?;
     let fs = folders(&conn, &key)?;
     if fs.is_empty() {

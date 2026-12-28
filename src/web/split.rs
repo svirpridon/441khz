@@ -62,6 +62,9 @@ fn read_splits(app: &Shared, folder: &str) -> anyhow::Result<Map<String, Value>>
 }
 
 pub async fn page(State(app): State<Shared>, user: User, Path(id): Path<String>) -> Result<Response, AppError> {
+    if !user.admin {
+        return Ok((axum::http::StatusCode::FORBIDDEN, "Only an admin can do that.").into_response());
+    }
     let Some(f) = file_info(&app, &id)? else { return Ok(not_found()) };
     let splits = read_splits(&app, &f.folder)?;
     // Existing segments as written (unknown keys ride along untouched), or one segment

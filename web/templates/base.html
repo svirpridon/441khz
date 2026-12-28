@@ -19,7 +19,7 @@
     <a href="/genres">Genres</a>
     <a href="/collections">Collections</a>
     <a href="/playlists">Playlists</a>
-    {% if user.admin %}<a href="/review">Review</a>{% endif %}
+    {% if user.admin %}<a href="/review">Review</a><a href="/users">Users</a>{% endif %}
   </nav>
   {% block guidepill %}{% set gh = guide_hint(user.id) %}{% if gh %}
   <span class="guide-pill"><a href="{{ gh.url }}" title="Continue the guided builder">&#9654; Building {{ gh.name }} · {{ gh.left }} left{% if gh.new %} · {{ gh.new }} new{% endif %}</a>
