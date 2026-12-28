@@ -1,4 +1,4 @@
-<!doctype html>
+{% from "rate.html" import rate %}<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -48,6 +48,7 @@
     <button id="p-play" type="button" aria-label="Play" class="p-play"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M7 4v16l13-8z"/></svg></button>
     <button id="p-next" type="button" aria-label="Next track"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
   </div>
+  <div id="p-rate" hidden>{{ rate() }}</div>
   <div class="p-seek">
     <span id="p-pos">0:00</span>
     <input id="p-bar" type="range" min="0" max="1000" value="0" aria-label="Seek">

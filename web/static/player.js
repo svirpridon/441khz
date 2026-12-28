@@ -102,10 +102,50 @@
     if (t) document.querySelectorAll(`.tracks [data-id="${CSS.escape(t.id)}"]`).forEach((el) => el.closest("li").classList.add("playing"));
   }
 
+  // ---- 👍/👎. A rating belongs to the recording, so every box showing the same subject
+  // (the player bar, album rows) is repainted together.
+  const rateBar = $("p-rate"), rateBox = rateBar.querySelector(".rate");
+  function paintRate(box, value) {
+    box.dataset.value = String(value);
+    box.querySelectorAll("[data-rate]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.rate) === value)));
+  }
+  const repaint = (subject, value) => document.querySelectorAll(".rate").forEach((b) => { if (b.dataset.subject === subject) paintRate(b, value); });
+  const enc = (id) => id.split("/").map(encodeURIComponent).join("/");
+  async function showRating(t) {
+    rateBar.hidden = !t;
+    rateBox.dataset.subject = "";
+    paintRate(rateBox, 0);
+    if (!t) return;
+    rateBox.dataset.track = t.id;
+    try {
+      const r = await fetch("/api/rating/" + enc(t.id));
+      if (!r.ok || rateBox.dataset.track !== t.id) return; // a missing track, or moved on already
+      const j = await r.json();
+      rateBox.dataset.subject = j.subject;
+      paintRate(rateBox, j.value);
+    } catch (_) { /* offline: the buttons still work when it's back */ }
+  }
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-rate]");
+    const box = b && b.closest(".rate");
+    if (!box || !box.dataset.track) return;
+    const want = Number(b.dataset.rate);
+    const value = Number(box.dataset.value) === want ? 0 : want;
+    try {
+      const r = await fetch("/api/rating/" + enc(box.dataset.track), {
+        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ value }) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const j = await r.json();
+      if (box === rateBox) box.dataset.subject = j.subject;
+      repaint(j.subject, j.value);
+    } catch (_) { toast("Couldn't save that rating; try again.", true); }
+  });
+
   function load(i, at = 0, autoplay = true, how = "other") {
     if (i < 0 || i >= queue.length) return;
     leave(how);
     cur = i; curTrack = queue[i]; started = false;
+    showRating(curTrack);
     audio.src = "/stream/" + queue[i].id.split("/").map(encodeURIComponent).join("/");
     if (at) audio.addEventListener("loadedmetadata", () => { audio.currentTime = at; }, { once: true });
     if (autoplay) audio.play().catch(() => {});
@@ -116,6 +156,7 @@
   function stop() {
     leave("other");
     curTrack = null;
+    showRating(null);
     audio.pause();
     audio.removeAttribute("src");
     audio.load();

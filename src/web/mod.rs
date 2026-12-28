@@ -7,6 +7,7 @@ mod events;
 mod guide;
 mod library;
 mod lists;
+mod ratings;
 mod review;
 mod split;
 mod stream;
@@ -117,6 +118,7 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/thumb/{*folder}", get(library::thumb))
         .route("/stream/{*id}", get(stream::stream))
         .route("/api/events", post(events::post))
+        .route("/api/rating/{*track}", get(ratings::get).put(ratings::put))
         .route("/history", get(events::history))
         .route("/users", get(users::list).post(users::create))
         .route("/users/{id}", post(users::manage))
@@ -211,7 +213,8 @@ fn templates() -> Result<Environment<'static>> {
         "playlist.html",
         "guide.html",
         "users.html",
-        "history.html"
+        "history.html",
+        "rate.html"
     );
     env.add_global("version", crate::version::long());
     env.add_filter("q", |s: String| library::encode(&s));

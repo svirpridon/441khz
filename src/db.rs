@@ -270,6 +270,18 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX event_user_at ON event(user_id, at);
     CREATE INDEX event_recording ON event(recording_id);
     "#,
+    // 17: 👍/👎 per user. `subject` is `rec:<recording MBID>`, so a rating follows the
+    // recording onto every album it appears on, or `track:<file>#<start sample>` for a
+    // track without one. No row = no opinion.
+    r#"
+    CREATE TABLE rating (
+        user_id INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+        subject TEXT NOT NULL,
+        value   INTEGER NOT NULL CHECK (value IN (-1, 1)),
+        at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        PRIMARY KEY (user_id, subject)
+    );
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

@@ -342,6 +342,9 @@ struct Track {
     title: String,
     artist: String,
     seconds: f64,
+    /// What a rating attaches to, and yours (0 = none).
+    subject: String,
+    rating: i64,
 }
 
 /// What the player needs per track; embedded in the page as JSON.
@@ -389,13 +392,15 @@ pub async fn album(
         .prepare(&format!("SELECT d.folder, d.medium FROM disc d WHERE {ALBUM_KEY} = ? ORDER BY d.medium, d.folder"))?
         .query_map([&key], |r| Ok(Disc { folder: r.get(0)?, medium: r.get(1)?, tracks: Vec::new() }))?
         .collect::<rusqlite::Result<_>>()?;
-    let mut stmt = conn.prepare(
-        "SELECT id, position, segment, coalesce(title, ''), coalesce(artist, ''), coalesce(samples, 0), coalesce(sample_rate, 44100)
-         FROM track WHERE folder = ? ORDER BY position, segment",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id, position, segment, coalesce(title, ''), coalesce(artist, ''), coalesce(samples, 0), coalesce(sample_rate, 44100),
+                s, coalesce((SELECT value FROM rating WHERE user_id = ?2 AND subject = s), 0)
+         FROM (SELECT t.*, {} AS s FROM track t WHERE t.folder = ?1) ORDER BY position, segment",
+        super::ratings::SUBJECT
+    ))?;
     for d in &mut discs {
         d.tracks = stmt
-            .query_map(params![d.folder], |r| {
+            .query_map(params![d.folder, user.id], |r| {
                 Ok(Track {
                     id: r.get(0)?,
                     position: r.get(1)?,
@@ -403,6 +408,8 @@ pub async fn album(
                     title: r.get(3)?,
                     artist: r.get(4)?,
                     seconds: r.get::<_, i64>(5)? as f64 / r.get::<_, i64>(6)?.max(1) as f64,
+                    subject: r.get(7)?,
+                    rating: r.get(8)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;

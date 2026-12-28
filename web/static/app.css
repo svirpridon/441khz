@@ -315,3 +315,14 @@ kbd { font: inherit; font-size: .75em; border: 1px solid currentColor; border-ra
 .history .tag { font-size: .8rem; padding: .05em .5em; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
 .history .tag.good { color: #2f7d3b; border-color: currentColor; }
 .history .tag.bad { color: var(--accent); border-color: currentColor; }
+/* 👍/👎: on track rows they appear on hover, but a rating you gave always shows. */
+.rate { display: inline-flex; gap: .1rem; }
+.rate button { display: grid; place-items: center; background: none; border: 0; width: 1.9rem; height: 1.9rem; border-radius: 50%; color: var(--muted); padding: 0; }
+.rate button:hover { background: var(--hover); color: var(--fg); }
+.rate .down svg { transform: rotate(180deg); }
+.rate button[aria-pressed="true"] { color: #2f7d3b; }
+.rate .down[aria-pressed="true"] { color: var(--accent); }
+.tracks .rate button { opacity: 0; }
+.tracks li:hover .rate button, .tracks .rate button:focus-visible, .tracks .rate button[aria-pressed="true"] { opacity: 1; }
+@media (hover: none) { .tracks .rate button { opacity: .45; } }
+#p-rate[hidden] { display: none; }
