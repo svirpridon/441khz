@@ -19,7 +19,8 @@
   };
   const end = (i) => (i + 1 < segs.length ? segs[i + 1].start : D.total);
 
-  function render() {
+  // The timeline only. Typing a title redraws just this, so the input keeps focus.
+  function renderBlocks() {
     const blocks = $("s-blocks");
     blocks.replaceChildren(...segs.map((s, i) => {
       const b = document.createElement("div");
@@ -38,6 +39,10 @@
       }
       return b;
     }));
+  }
+
+  function render() {
+    renderBlocks();
     rows.replaceChildren(...segs.map((s, i) => {
       const tr = document.createElement("tr");
       if (i === sel) tr.className = "sel";
@@ -45,7 +50,7 @@
       const input = (key, ph) => {
         const el = document.createElement("input");
         el.value = s[key] || ""; el.placeholder = ph;
-        el.oninput = () => { s[key] = el.value; dirty = true; renderBlocksOnly(); };
+        el.oninput = () => { s[key] = el.value; dirty = true; renderBlocks(); };
         return el;
       };
       const play = document.createElement("button");
@@ -59,10 +64,6 @@
     const box = $("s-sel");
     box.hidden = sel < 1;
     if (sel >= 1) $("s-sel-t").textContent = fmt(secs(segs[sel].start));
-  }
-  function renderBlocksOnly() {
-    root.querySelectorAll(".s-block").forEach((b, i) => { b.textContent = segs[i].title || ""; b.title = segs[i].title || `(part ${i + 1})`; if (i > 0) { /* keep marker */ } });
-    render();
   }
   function select(i) { sel = i; render(); }
 
