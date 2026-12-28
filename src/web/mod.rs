@@ -3,6 +3,7 @@
 
 mod auth;
 mod edit;
+mod guide;
 mod library;
 mod lists;
 mod review;
@@ -58,6 +59,7 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
             "/cover-upload/{*key}",
             post(edit::cover).layer(axum::extract::DefaultBodyLimit::max(25 * 1024 * 1024)),
         )
+        .route("/guide/{id}", get(guide::page).post(guide::decide))
         .route("/collections", get(lists::list).post(lists::create))
         .route("/collections/add", post(lists::add))
         .route("/collections/remove", post(lists::remove))
@@ -136,7 +138,7 @@ macro_rules! templates {
 
 fn templates() -> Result<Environment<'static>> {
     let mut env = Environment::new();
-    templates!(env, "base.html", "login.html", "albums.html", "album.html", "artists.html", "genres.html", "search.html", "review.html", "review_disc.html", "split.html", "edit.html", "collections.html", "playlists.html", "playlist.html");
+    templates!(env, "base.html", "login.html", "albums.html", "album.html", "artists.html", "genres.html", "search.html", "review.html", "review_disc.html", "split.html", "edit.html", "collections.html", "playlists.html", "playlist.html", "guide.html");
     env.add_filter("q", |s: String| library::encode(&s));
     env.add_filter("dur", |secs: f64| {
         let s = secs.round() as u64;

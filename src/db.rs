@@ -197,6 +197,17 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX collection_album_key ON collection_album(album_key);
     "#,
+    // 13: the guided collection builder's other answers ("not for this collection",
+    // "ask me later"). "Yes" is membership in collection_album.
+    r#"
+    CREATE TABLE collection_review (
+        collection_id INTEGER NOT NULL REFERENCES collection(id) ON DELETE CASCADE,
+        album_key     TEXT NOT NULL,
+        decision      TEXT NOT NULL CHECK (decision IN ('no', 'later')),
+        decided_at    TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (collection_id, album_key)
+    );
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

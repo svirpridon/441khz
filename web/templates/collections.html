@@ -13,6 +13,7 @@
   {% for c in collections %}
   <li><a href="/?in={{ c.id }}"><strong>{{ c.name }}</strong></a>
     <span class="count">{{ c.albums }} album{% if c.albums != 1 %}s{% endif %}</span>
+    {% if c.editable %}<a href="/guide/{{ c.id }}" class="guide-link">guide</a>{% endif %}
     <span class="owner">{% if c.mine %}yours{% elif not c.owner %}public{% else %}{{ c.owner }}'s{% endif %}</span></li>
   {% else %}
   <li class="empty">No collections yet.</li>

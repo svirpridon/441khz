@@ -16,6 +16,7 @@
   <button type="button" class="primary" data-act="play-url">&#9654; Play</button>
   <button type="button" data-act="play-url" data-shuffle="1">Shuffle</button>
   {% if coll.editable %}
+  <a href="/guide/{{ coll.id }}" class="button">Build with the guide</a>
   <details class="manage"><summary>Manage</summary>
     <form method="post" action="/collection/{{ coll.id }}"><input type="hidden" name="action" value="rename">
       <input name="name" value="{{ coll.name }}" aria-label="Collection name"> <button type="submit" class="small">Rename</button></form>

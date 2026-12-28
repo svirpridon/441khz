@@ -261,3 +261,37 @@ a.button:hover { background: var(--hover); }
 .s-segs td:last-child button + button { margin-left: .3rem; }
 .s-segs tr { cursor: default; }
 .s-save button:not(.primary) { background: none; border: 1px solid var(--line); border-radius: 6px; padding: .45em 1.1em; }
+
+kbd { font: inherit; font-size: .75em; border: 1px solid currentColor; border-radius: 3px; padding: 0 .3em; opacity: .7; margin-left: .3em; }
+.guide .bar h1 a { text-decoration: none; color: var(--accent); }
+.g-from select { font: inherit; padding: .25rem .4rem; border: 1px solid var(--line); border-radius: 5px; background: var(--card); color: var(--fg); }
+.g-from label { color: var(--muted); display: inline-flex; gap: .4rem; align-items: center; }
+.g-progress { display: grid; gap: .3rem; margin: -.3rem 0 1.2rem; max-width: 1000px; }
+.g-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--hover); }
+.g-bar .in { background: var(--accent); } .g-bar .no { background: var(--muted); opacity: .6; } .g-bar .later { background: color-mix(in srgb, var(--accent) 40%, var(--hover)); }
+.g-album { display: flex; gap: 1.8rem; align-items: flex-start; flex-wrap: wrap; }
+.g-cover { width: 340px; height: 340px; object-fit: cover; border-radius: 6px; box-shadow: 0 2px 12px rgb(0 0 0 / .25); }
+.g-cover.nocover { font-size: 6rem; }
+.g-info { flex: 1; min-width: 300px; max-width: 700px; }
+.g-info h2 { font-size: 1.9rem; margin: 0 0 .2rem; line-height: 1.15; } .g-info h2 a { text-decoration: none; }
+.g-info .artist { font-size: 1.2rem; margin: 0; } .g-info .meta { color: var(--muted); margin: .3rem 0 .6rem; }
+.chips span { font-size: .82rem; border: 1px solid var(--line); border-radius: 999px; padding: .1rem .6rem; color: var(--muted); }
+.g-decide { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; margin: .8rem 0 1rem; }
+.g-decide form { display: flex; gap: .6rem; }
+.g-decide button { font-size: 1.05rem; padding: .55em 1.2em; border-radius: 6px; }
+.g-decide button:not(.primary) { background: none; border: 1px solid var(--line); }
+.g-tracks { list-style: none; padding: 0; margin: 0; columns: 2 18rem; column-gap: 1.5rem; }
+.g-tracks li { break-inside: avoid; }
+.g-tracks .row { width: 100%; display: flex; justify-content: space-between; gap: .5rem; background: none; border: 0; padding: .3rem .3rem; text-align: left; border-radius: 4px; font-size: .92rem; }
+.g-tracks .row:hover { background: var(--hover); } .g-tracks .d, .g-tracks .ta { color: var(--muted); }
+.g-related { margin-top: 2rem; } .g-related h2 { font-size: 1.1rem; }
+.g-rel { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 1rem; }
+.g-rel li { display: flex; flex-direction: column; gap: .3rem; }
+.g-rel-card { display: flex; flex-direction: column; text-decoration: none; }
+.g-rel-card img, .g-rel-card .nocover { width: 100%; aspect-ratio: 1; height: auto; object-fit: cover; border-radius: 4px; }
+.g-rel-card .t { font-weight: 600; font-size: .88rem; line-height: 1.2; margin-top: .3rem; } .g-rel-card .a { color: var(--muted); font-size: .8rem; }
+.g-rel li.st-in .g-rel-card img, .g-rel li.st-in .nocover { outline: 3px solid var(--accent); outline-offset: 2px; }
+.g-rel li.st-no { opacity: .45; }
+.g-rel-act { display: flex; gap: .25rem; }
+.g-rel-act button.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.guide-link { font-size: .85rem; color: var(--muted); }

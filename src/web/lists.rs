@@ -35,6 +35,16 @@ fn item(r: &rusqlite::Row) -> rusqlite::Result<Item> {
     Ok(Item { id: r.get(0)?, title: r.get(1)?, artist: r.get(2)?, album: r.get(3)?, cover: r.get(4)?, seconds: r.get(5)? })
 }
 
+/// An album's tracks for the player, in disc and track order.
+pub fn album_items(conn: &Connection, key: &str) -> anyhow::Result<Vec<Item>> {
+    Ok(conn
+        .prepare(&format!(
+            "{ITEM_SELECT} WHERE coalesce(d.release_id, d.folder) = ? ORDER BY d.medium, d.folder, t.position, t.segment"
+        ))?
+        .query_map([key], item)?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 fn forbidden() -> Response {
     (StatusCode::FORBIDDEN, "You can't change that.").into_response()
 }
