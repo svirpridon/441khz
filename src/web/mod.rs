@@ -49,11 +49,18 @@ impl App {
 pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
     db::open(&cfg.db_path())?; // apply migrations once, up front
     let mut env = templates()?;
-    // The header's "continue building" pill, looked up when a page renders.
+    // The header's "albums to sort" pill, looked up when a page renders.
     let db_path = cfg.db_path();
-    env.add_function("guide_hint", move |user: i64| -> minijinja::Value {
-        let hint = db::connect(&db_path).ok().and_then(|c| guide::hint(&c, user).ok().flatten());
-        hint.map(|h| minijinja::Value::from(minijinja::value::Serde(h))).unwrap_or(minijinja::Value::from(()))
+    env.add_function("guide_pill", move |user: i64| -> minijinja::Value {
+        let pill = db::connect(&db_path).ok().and_then(|c| {
+            let u = c
+                .query_row("SELECT id, name, admin FROM user WHERE id = ?", [user], |r| {
+                    Ok(auth::User { id: r.get(0)?, name: r.get(1)?, admin: r.get(2)? })
+                })
+                .ok()?;
+            guide::pill(&c, &u).ok().flatten()
+        });
+        pill.map(|h| minijinja::Value::from(minijinja::value::Serde(h))).unwrap_or(minijinja::Value::from(()))
     });
     let app = Arc::new(App { cfg, env, writer: std::sync::Mutex::new(()) });
     let router = Router::new()
@@ -68,7 +75,7 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
             post(edit::cover).layer(axum::extract::DefaultBodyLimit::max(25 * 1024 * 1024)),
         )
         .route("/guide/{id}", get(guide::page).post(guide::decide))
-        .route("/guide-stop", post(guide::stop))
+        .route("/guide/{id}/settings", post(guide::settings))
         .route("/collections", get(lists::list).post(lists::create))
         .route("/collections/add", post(lists::add))
         .route("/collections/remove", post(lists::remove))

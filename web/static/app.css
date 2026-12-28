@@ -305,3 +305,5 @@ kbd { font: inherit; font-size: .75em; border: 1px solid currentColor; border-ra
 .users .pw input, .newuser input:not([type=checkbox]) { font: inherit; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: 5px; background: var(--card); color: var(--fg); }
 .newuser { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; margin-bottom: .6rem; }
 .newuser label { color: var(--muted); }
+.g-manage { margin-left: auto; }
+.g-down a { font-weight: 600; }

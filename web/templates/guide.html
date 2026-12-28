@@ -1,27 +1,41 @@
 {% extends "base.html" %}
-{% block title %}Building {{ coll.name }} · 441khz{% endblock %}
+{% block title %}Building {{ guide.name }} · 441khz{% endblock %}
 {% block guidepill %}{% endblock %}
 {% block main %}
 <div class="guide" id="guide">
   <div class="bar">
-    <h1>Building <a href="/?in={{ coll.id }}">{{ coll.name }}</a></h1>
-    <form method="get" action="/guide/{{ coll.id }}" class="g-from">
+    <h1>Building <a href="/?in={{ guide.id }}">{{ guide.name }}</a></h1>
+    {% if guide.editable %}
+    <form method="post" action="/guide/{{ guide.id }}/settings" class="g-from"
+          hx-confirm="Change where {{ guide.name }} draws from? Your answers are kept; albums already in the new source count as seen.">
+      <input type="hidden" name="action" value="source">
       <label>from
-        <select name="from" onchange="this.form.requestSubmit()">
-          <option value="">the whole library</option>
-          {% for c in sources %}<option value="{{ c.id }}"{% if from == c.id %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
+        <select name="source" onchange="this.form.requestSubmit()">
+          <option value="library"{% if not guide.source_id %} selected{% endif %}>the whole library</option>
+          {% for c in sources %}<option value="{{ c.id }}"{% if guide.source_id == c.id %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
         </select>
       </label>
     </form>
+    <details class="manage g-manage"><summary>Guide</summary>
+      <form method="post" action="/guide/{{ guide.id }}/settings"><input type="hidden" name="action" value="snooze">
+        <button type="submit" class="small">Hide until new albums arrive</button></form>
+      <form method="post" action="/guide/{{ guide.id }}/settings" hx-confirm="Switch off the guide for {{ guide.name }}? Answers are kept."><input type="hidden" name="action" value="off">
+        <button type="submit" class="small">Switch the guide off</button></form>
+    </details>
+    {% else %}<span class="hint">from {{ guide.source_name or "the whole library" }}</span>{% endif %}
   </div>
   <div class="g-progress" title="{{ counts.added }} added, {{ counts.rejected }} not, {{ counts.later }} later, {{ counts.left }} to go">
     <div class="g-bar"><span class="in" style="width: {{ (counts.added * 100 / (counts.total or 1))|round(2) }}%"></span><span class="no" style="width: {{ (counts.rejected * 100 / (counts.total or 1))|round(2) }}%"></span><span class="later" style="width: {{ (counts.later * 100 / (counts.total or 1))|round(2) }}%"></span></div>
-    <span class="hint">{{ counts.added + counts.rejected }} of {{ counts.total }} decided · {{ counts.added }} added · {{ counts.rejected }} not · {{ counts.later }} later{% if counts.new %} · <strong>{{ counts.new }} new since you started</strong> (asked first){% endif %}</span>
+    <span class="hint">{{ counts.added + counts.rejected }} of {{ counts.total }} decided · {{ counts.added }} added · {{ counts.rejected }} not · {{ counts.later }} later{% if counts.new %} · <strong>{{ counts.new }} new</strong> (asked first){% endif %}</span>
   </div>
 
+  {% if downstream %}
+  <p class="note ok g-down">Also new to look at:
+    {% for d in downstream %}<a href="/guide/{{ d.id }}">{{ d.name }} ({{ d.new }})</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+  {% endif %}
   {% if not album %}
-  <p class="empty">That's every album{% if source %} in {{ source.name }}{% endif %}. {{ counts.added }} are in {{ coll.name }}.
-    {% if counts.later %}(Albums you put off come back here first.){% endif %}</p>
+  <p class="empty">All caught up: every album in {{ guide.source_name or "the library" }} has an answer, and {{ counts.added }} are in {{ guide.name }}.
+    New albums will show up here (and in the header) when they arrive.</p>
   {% else %}
   <article class="g-album" data-tracks='{{ queue|tojson }}'>
     {% if album.cover %}<img src="{{ album.cover }}" alt="Cover of {{ album.title }}" class="g-cover">{% else %}<div class="g-cover nocover" aria-hidden="true">{{ album.title[:1] }}</div>{% endif %}
@@ -29,11 +43,11 @@
       <h2>{% if album.new %}<span class="badge new">New</span> {% endif %}<a href="/album/{{ album.key }}">{{ album.title }}</a></h2>
       <p class="artist">{{ album.artist }}</p>
       <p class="meta">{% if album.date %}{{ album.date[:4] }} · {% endif %}{{ queue|length }} tracks{% if album.discs > 1 %} · {{ album.discs }} discs{% endif %}
-        {% if album.status != "undecided" %} · <strong>{% if album.status == "in" %}in {{ coll.name }}{% elif album.status == "no" %}not for {{ coll.name }}{% else %}put off{% endif %}</strong>{% endif %}</p>
+        {% if album.status != "undecided" %} · <strong>{% if album.status == "in" %}in {{ guide.name }}{% elif album.status == "no" %}not for {{ guide.name }}{% else %}put off{% endif %}</strong>{% endif %}</p>
       {% if album.genres %}<p class="chips">{% for g in album.genres %}<span>{{ g }}</span>{% endfor %}</p>{% endif %}
       <div class="g-decide">
-        <form method="post" action="/guide/{{ coll.id }}">
-          <input type="hidden" name="album" value="{{ album.key }}">{% if from %}<input type="hidden" name="from" value="{{ from }}">{% endif %}
+        <form method="post" action="/guide/{{ guide.id }}">
+          <input type="hidden" name="album" value="{{ album.key }}">
           <button name="decision" value="yes" class="primary" data-key="y">Add <kbd>Y</kbd></button>
           {% if related %}<button name="decision" value="yes_all" data-key="a" title="Add this and the related albums below, except ones you marked not mine">Add with related <kbd>A</kbd></button>{% endif %}
           <button name="decision" value="no" data-key="x">Not mine <kbd>X</kbd></button>
@@ -41,7 +55,7 @@
         </form>
         <button type="button" data-act="play-all" id="g-play">&#9654; Play <kbd>Space</kbd></button>
         <span class="hint g-keys">N / P: next / previous track</span>
-        {% if prev %}<a href="/guide/{{ coll.id }}?album={{ prev|q }}{% if from %}&amp;from={{ from }}{% endif %}" class="button" data-key="u">Back <kbd>U</kbd></a>{% endif %}
+        {% if prev %}<a href="/guide/{{ guide.id }}?album={{ prev|q }}" class="button" data-key="u">Back <kbd>U</kbd></a>{% endif %}
       </div>
       <ol class="g-tracks">
         {% for t in queue %}<li><button type="button" class="row" data-act="play-from" data-i="{{ loop.index0 }}" data-id="{{ t.id }}">
@@ -56,13 +70,13 @@
     <ul class="g-rel">
       {% for r in related %}
       <li class="st-{{ r.status }}">
-        <a href="/guide/{{ coll.id }}?album={{ r.key|q }}{% if from %}&amp;from={{ from }}{% endif %}" class="g-rel-card">
+        <a href="/guide/{{ guide.id }}?album={{ r.key|q }}" class="g-rel-card">
           {% if r.thumb %}<img src="{{ r.thumb }}" alt="" loading="lazy" width="120" height="120">{% else %}<div class="nocover" aria-hidden="true">{{ r.title[:1] }}</div>{% endif %}
           <span class="t">{{ r.title }}</span>
           <span class="a">{% if r.date %}{{ r.date[:4] }}{% endif %}{% if r.artist != album.artist %} · {{ r.artist }}{% endif %}</span>
         </a>
-        <form method="post" action="/guide/{{ coll.id }}" class="g-rel-act">
-          <input type="hidden" name="album" value="{{ r.key }}"><input type="hidden" name="stay" value="{{ album.key }}">{% if from %}<input type="hidden" name="from" value="{{ from }}">{% endif %}
+        <form method="post" action="/guide/{{ guide.id }}" class="g-rel-act">
+          <input type="hidden" name="album" value="{{ r.key }}"><input type="hidden" name="stay" value="{{ album.key }}">
           <button name="decision" value="yes" class="small{% if r.status == 'in' %} on{% endif %}" aria-label="Add {{ r.title }}" title="Add">&#10003;</button>
           <button name="decision" value="no" class="small{% if r.status == 'no' %} on{% endif %}" aria-label="Not {{ r.title }}" title="Not mine">&#10005;</button>
           {% if r.status != "undecided" %}<button name="decision" value="clear" class="small" aria-label="Undecide {{ r.title }}" title="Undecide">&#8634;</button>{% endif %}

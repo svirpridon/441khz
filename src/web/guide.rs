@@ -1,6 +1,9 @@
-//! The guided collection builder: one album at a time, in a stable shuffled order (by
-//! Disc ID), with Add / Not mine / Later, and the artist's other albums alongside so a
-//! whole artist can be settled at once. Answers are kept per collection.
+//! Guided collection building. A guide belongs to a collection and has a source: the
+//! whole library, or another collection ("80s" from "My music"). Its work is whatever in
+//! the source has no answer yet, computed fresh every time, so guides are long-lived and
+//! chain by themselves: a new album on the server gives "My music" something to sort;
+//! adding it there gives "80s" something to sort. Albums that arrived in the source after
+//! the guide was set up are "new" and asked first.
 
 use super::auth::User;
 use super::library::encode;
@@ -14,31 +17,75 @@ use minijinja::value::Serde;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-/// Albums of the pool (the whole library, or one collection) with a stable shuffled order.
-fn pool_sql(from: Option<i64>) -> String {
-    let filter = match from {
-        Some(_) => "WHERE coalesce(d.release_id, d.folder) IN (SELECT album_key FROM collection_album WHERE collection_id = ?2)",
-        None => "WHERE ?2 IS NULL",
-    };
-    format!(
-        "SELECT coalesce(d.release_id, d.folder) AS k, coalesce(min(d.discid), min(d.folder)) AS ord,
-                min(i.imported_at) AS added
-         FROM disc d LEFT JOIN import i ON i.folder = d.folder {filter} GROUP BY k"
-    )
+/// A guided collection.
+#[derive(Serialize, Clone)]
+pub struct Guide {
+    pub id: i64,
+    pub name: String,
+    pub guided: bool,
+    /// None: the whole library.
+    pub source_id: Option<i64>,
+    pub source_name: Option<String>,
+    pub since: String,
+    pub snooze: Option<String>,
+    pub editable: bool,
+    pub mine: bool,
+    pub main: bool,
 }
 
-#[derive(Serialize)]
-struct Counts {
-    total: i64,
-    added: i64,
-    rejected: i64,
-    later: i64,
-    left: i64,
-    /// Undecided albums imported after the session started.
-    new: i64,
+fn load(conn: &Connection, user: &User, id: i64) -> anyhow::Result<Option<Guide>> {
+    let Some(c) = lists::collection(conn, user, id)? else { return Ok(None) };
+    let row: (bool, Option<i64>, Option<String>, Option<String>, Option<String>, bool) = conn.query_row(
+        "SELECT c.guided, c.source_id, s.name, c.guide_since, c.guide_snooze, c.main
+         FROM collection c LEFT JOIN collection s ON s.id = c.source_id WHERE c.id = ?",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+    )?;
+    let (guided, source_id, source_name, since, snooze, main) = row;
+    Ok(Some(Guide {
+        id,
+        name: c.name,
+        guided,
+        source_id,
+        source_name,
+        since: since.unwrap_or_else(|| "9999".into()),
+        snooze,
+        editable: c.editable,
+        mine: c.mine,
+        main,
+    }))
 }
 
-fn counts(conn: &Connection, into: i64, from: Option<i64>, since: Option<&str>) -> anyhow::Result<Counts> {
+/// The source's albums with a stable shuffled order (by Disc ID) and when each arrived
+/// there: imported to the server (library), or added to the source collection.
+fn pool_sql(source: Option<i64>) -> &'static str {
+    match source {
+        None => {
+            "SELECT coalesce(d.release_id, d.folder) AS k, coalesce(min(d.discid), min(d.folder)) AS ord,
+                    min(i.imported_at) AS added
+             FROM disc d LEFT JOIN import i ON i.folder = d.folder WHERE ?2 IS NULL GROUP BY k"
+        }
+        Some(_) => {
+            "SELECT coalesce(d.release_id, d.folder) AS k, coalesce(min(d.discid), min(d.folder)) AS ord,
+                    min(ca.added_at) AS added
+             FROM disc d JOIN collection_album ca ON ca.collection_id = ?2 AND ca.album_key = coalesce(d.release_id, d.folder)
+             GROUP BY k"
+        }
+    }
+}
+
+#[derive(Serialize, Clone, Default)]
+pub struct Counts {
+    pub total: i64,
+    pub added: i64,
+    pub rejected: i64,
+    pub later: i64,
+    pub left: i64,
+    /// Undecided albums that arrived in the source after `since`.
+    pub new: i64,
+}
+
+fn counts(conn: &Connection, into: i64, source: Option<i64>, since: &str) -> anyhow::Result<Counts> {
     let sql = format!(
         "WITH pool AS ({}) SELECT count(*),
            sum(k IN (SELECT album_key FROM collection_album WHERE collection_id = ?1)),
@@ -47,27 +94,29 @@ fn counts(conn: &Connection, into: i64, from: Option<i64>, since: Option<&str>) 
            sum(added > ?3 AND k NOT IN (SELECT album_key FROM collection_album WHERE collection_id = ?1)
                           AND k NOT IN (SELECT album_key FROM collection_review WHERE collection_id = ?1))
          FROM pool",
-        pool_sql(from)
+        pool_sql(source)
     );
     let (total, added, rejected, later, new): (i64, Option<i64>, Option<i64>, Option<i64>, Option<i64>) =
-        conn.query_row(&sql, params![into, from, since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
+        conn.query_row(&sql, params![into, source, since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
     let (added, rejected, later) = (added.unwrap_or(0), rejected.unwrap_or(0), later.unwrap_or(0));
     Ok(Counts { total, added, rejected, later, left: total - added - rejected - later, new: new.unwrap_or(0) })
 }
 
-/// The next album to ask about: albums imported since the session started, then the rest
-/// of the undecided ones in shuffled order, then "later" ones, oldest first. Nothing is
-/// precomputed, so albums that arrive mid-session simply join in.
-fn next(conn: &Connection, into: i64, from: Option<i64>, since: Option<&str>) -> anyhow::Result<Option<String>> {
+pub fn guide_counts(conn: &Connection, g: &Guide) -> anyhow::Result<Counts> {
+    counts(conn, g.id, g.source_id, &g.since)
+}
+
+/// New albums first, then the undecided rest in shuffled order, then "later" ones.
+fn next(conn: &Connection, g: &Guide) -> anyhow::Result<Option<String>> {
     let sql = format!(
         "WITH pool AS ({}) SELECT p.k FROM pool p
          LEFT JOIN collection_review r ON r.collection_id = ?1 AND r.album_key = p.k
          WHERE p.k NOT IN (SELECT album_key FROM collection_album WHERE collection_id = ?1)
            AND (r.decision IS NULL OR r.decision = 'later')
          ORDER BY r.decision IS NOT NULL, coalesce(p.added > ?3, 0) DESC, r.decided_at, p.ord LIMIT 1",
-        pool_sql(from)
+        pool_sql(g.source_id)
     );
-    Ok(conn.query_row(&sql, params![into, from, since], |r| r.get(0)).optional()?)
+    Ok(conn.query_row(&sql, params![g.id, g.source_id, g.since], |r| r.get(0)).optional()?)
 }
 
 #[derive(Serialize)]
@@ -80,9 +129,8 @@ struct Album {
     cover: Option<String>,
     thumb: Option<String>,
     genres: Vec<String>,
-    /// in | no | later | undecided (for the target collection)
+    /// in | no | later | undecided (for this collection)
     status: String,
-    /// Imported after the guide session started.
     new: bool,
 }
 
@@ -98,7 +146,7 @@ fn status(conn: &Connection, into: i64, key: &str) -> anyhow::Result<String> {
         .unwrap_or_else(|| "undecided".into()))
 }
 
-fn album(conn: &Connection, into: i64, key: &str, since: Option<&str>) -> anyhow::Result<Option<Album>> {
+fn album(conn: &Connection, g: &Guide, key: &str) -> anyhow::Result<Option<Album>> {
     let head: Option<(String, String, String, i64, Option<String>)> = conn
         .query_row(
             "SELECT coalesce(min(album), min(folder)), coalesce(min(albumartist), ''), coalesce(min(date), ''), count(*),
@@ -117,6 +165,17 @@ fn album(conn: &Connection, into: i64, key: &str, since: Option<&str>) -> anyhow
         )?
         .query_map([key], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    let arrived: Option<String> = match g.source_id {
+        None => conn.query_row(
+            "SELECT min(i.imported_at) FROM import i JOIN disc x ON x.folder = i.folder WHERE coalesce(x.release_id, x.folder) = ?",
+            [key],
+            |r| r.get(0),
+        )?,
+        Some(s) => conn
+            .query_row("SELECT added_at FROM collection_album WHERE collection_id = ? AND album_key = ?", params![s, key], |r| r.get(0))
+            .optional()?,
+    };
+    let status = status(conn, g.id, key)?;
     Ok(Some(Album {
         key: key.to_string(),
         title,
@@ -126,18 +185,13 @@ fn album(conn: &Connection, into: i64, key: &str, since: Option<&str>) -> anyhow
         thumb: cover.as_ref().map(|c| format!("/thumb/{c}")),
         cover: cover.map(|c| format!("/cover/{c}")),
         genres,
-        status: status(conn, into, key)?,
-        new: conn.query_row(
-            "SELECT coalesce(min(i.imported_at) > ?2, 0) FROM import i JOIN disc x ON x.folder = i.folder
-             WHERE coalesce(x.release_id, x.folder) = ?1",
-            params![key, since],
-            |r| r.get(0),
-        )?,
+        new: status == "undecided" && arrived.is_some_and(|a| a > g.since),
+        status,
     }))
 }
 
-/// The artist's other albums, and other editions of this one (same release group).
-fn related(conn: &Connection, into: i64, a: &Album, since: Option<&str>) -> anyhow::Result<Vec<Album>> {
+/// The artist's other albums, and other editions (same release group), within the source.
+fn related(conn: &Connection, g: &Guide, a: &Album) -> anyhow::Result<Vec<Album>> {
     let keys: Vec<String> = conn
         .prepare(
             "SELECT DISTINCT coalesce(d.release_id, d.folder) FROM disc d
@@ -145,62 +199,95 @@ fn related(conn: &Connection, into: i64, a: &Album, since: Option<&str>) -> anyh
                AND ((?2 != '' AND d.albumartist = ?2 COLLATE NOCASE)
                     OR d.release_group_id IN (SELECT release_group_id FROM disc x WHERE coalesce(x.release_id, x.folder) = ?1
                                               AND x.release_group_id IS NOT NULL))
+               AND (?3 IS NULL OR coalesce(d.release_id, d.folder) IN (SELECT album_key FROM collection_album WHERE collection_id = ?3))
              ORDER BY coalesce(d.date, ''), d.album LIMIT 40",
         )?
-        .query_map(params![a.key, a.artist], |r| r.get(0))?
+        .query_map(params![a.key, a.artist, g.source_id], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let mut out = Vec::new();
     for k in keys {
-        if let Some(x) = album(conn, into, &k, since)? {
+        if let Some(x) = album(conn, g, &k)? {
             out.push(x);
         }
     }
     Ok(out)
 }
 
-fn tracks(conn: &Connection, key: &str) -> anyhow::Result<Vec<Item>> {
-    lists::album_items(conn, key)
+/// Guides fed by this collection that have new albums: "80s also has new albums".
+fn downstream(conn: &Connection, user: &User, id: i64) -> anyhow::Result<Vec<(Guide, Counts)>> {
+    let ids: Vec<i64> = conn
+        .prepare("SELECT id FROM collection WHERE guided = 1 AND source_id = ? ORDER BY lower(name)")?
+        .query_map([id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut out = Vec::new();
+    for d in ids {
+        if let Some(g) = load(conn, user, d)?.filter(|g| g.editable) {
+            let c = guide_counts(conn, &g)?;
+            if c.new > 0 {
+                out.push((g, c));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Does `a` feed `b`, directly or through a chain? (Choosing `b` as `a`'s source would loop.)
+fn feeds(conn: &Connection, a: i64, b: i64) -> anyhow::Result<bool> {
+    let mut cur = Some(b);
+    for _ in 0..50 {
+        let Some(c) = cur else { return Ok(false) };
+        if c == a {
+            return Ok(true);
+        }
+        cur = conn.query_row("SELECT source_id FROM collection WHERE id = ?", [c], |r| r.get(0)).optional()?.flatten();
+    }
+    Ok(true)
 }
 
 #[derive(Deserialize)]
 pub struct GuideQuery {
-    from: Option<i64>,
     album: Option<String>,
     prev: Option<String>,
-    msg: Option<String>,
 }
 
-pub async fn page(State(app): State<Shared>, user: User, Path(into): Path<i64>, Query(q): Query<GuideQuery>) -> Result<Response, AppError> {
+pub async fn page(State(app): State<Shared>, user: User, Path(id): Path<i64>, Query(q): Query<GuideQuery>) -> Result<Response, AppError> {
     let conn = app.db()?;
-    let Some(coll) = lists::collection(&conn, &user, into)? else { return Ok(not_found()) };
-    let source = match q.from {
-        Some(f) => lists::collection(&conn, &user, f)?,
-        None => None,
-    };
-    let from = source.as_ref().map(|s| s.id);
-    let since = touch_session(&conn, user.id, into, from)?;
-    let since = Some(since.as_str());
+    let Some(mut g) = load(&conn, &user, id)? else { return Ok(not_found()) };
+    if !g.guided {
+        if !g.editable {
+            return Ok((StatusCode::FORBIDDEN, "You can't change that collection.").into_response());
+        }
+        // First visit: guide it from the whole library; everything already there is "old".
+        conn.execute("UPDATE collection SET guided = 1, guide_since = datetime('now') WHERE id = ?", [id])?;
+        g = load(&conn, &user, id)?.expect("just updated");
+    }
     let key = match q.album.clone() {
         Some(k) => Some(k),
-        None => next(&conn, into, from, since)?,
+        None => next(&conn, &g)?,
     };
     let current = match &key {
-        Some(k) => album(&conn, into, k, since)?,
+        Some(k) => album(&conn, &g, k)?,
         None => None,
     };
     let rel = match &current {
-        Some(a) => related(&conn, into, a, since)?,
+        Some(a) => related(&conn, &g, a)?,
         None => Vec::new(),
     };
-    let queue = match &current {
-        Some(a) => tracks(&conn, &a.key)?,
+    let queue: Vec<Item> = match &current {
+        Some(a) => lists::album_items(&conn, &a.key)?,
         None => Vec::new(),
     };
-    let sources: Vec<lists::Coll> = lists::collections(&conn, &user)?.into_iter().filter(|c| c.id != into).collect();
+    // Possible sources: the library, or any other collection that wouldn't make a loop.
+    let sources: Vec<lists::Coll> =
+        lists::collections(&conn, &user)?.into_iter().filter(|c| c.id != id && !feeds(&conn, id, c.id).unwrap_or(true)).collect();
+    let down: Vec<serde_json::Value> = downstream(&conn, &user, id)?
+        .into_iter()
+        .map(|(d, c)| serde_json::json!({ "id": d.id, "name": d.name, "new": c.new }))
+        .collect();
     let ctx = minijinja::context! {
-        user => Serde(&user), coll => Serde(&coll), source => Serde(&source), sources => Serde(&sources),
-        counts => Serde(&counts(&conn, into, from, since)?), album => Serde(&current), related => Serde(&rel),
-        queue => Serde(&queue), prev => q.prev, msg => q.msg, from,
+        user => Serde(&user), guide => Serde(&g), sources => Serde(&sources),
+        counts => Serde(&guide_counts(&conn, &g)?), album => Serde(&current), related => Serde(&rel),
+        queue => Serde(&queue), prev => q.prev, downstream => Serde(&down),
     };
     Ok(app.render("guide.html", ctx)?.into_response())
 }
@@ -209,96 +296,129 @@ pub async fn page(State(app): State<Shared>, user: User, Path(into): Path<i64>, 
 pub struct DecideForm {
     album: String,
     decision: String,
-    from: Option<i64>,
     /// Stay on this album afterwards (a related album was decided), instead of moving on.
     stay: Option<String>,
 }
 
-pub async fn decide(State(app): State<Shared>, user: User, Path(into): Path<i64>, Form(f): Form<DecideForm>) -> Result<Response, AppError> {
+pub async fn decide(State(app): State<Shared>, user: User, Path(id): Path<i64>, Form(f): Form<DecideForm>) -> Result<Response, AppError> {
     let conn = app.db()?;
-    let Some(coll) = lists::collection(&conn, &user, into)? else { return Ok(not_found()) };
-    if !coll.editable {
+    let Some(g) = load(&conn, &user, id)? else { return Ok(not_found()) };
+    if !g.editable {
         return Ok((StatusCode::FORBIDDEN, "You can't change that collection.").into_response());
     }
+    let add = |k: &str| -> rusqlite::Result<()> {
+        conn.execute("INSERT OR IGNORE INTO collection_album (collection_id, album_key) VALUES (?, ?)", params![id, k])?;
+        conn.execute("DELETE FROM collection_review WHERE collection_id = ? AND album_key = ?", params![id, k])?;
+        Ok(())
+    };
     match f.decision.as_str() {
-        "yes" => {
-            conn.execute("INSERT OR IGNORE INTO collection_album (collection_id, album_key) VALUES (?, ?)", params![into, f.album])?;
-            conn.execute("DELETE FROM collection_review WHERE collection_id = ? AND album_key = ?", params![into, f.album])?;
+        "yes" => add(&f.album)?,
+        // This album and its related ones, except any already marked "not mine".
+        "yes_all" => {
+            add(&f.album)?;
+            if let Some(a) = album(&conn, &g, &f.album)? {
+                for r in related(&conn, &g, &a)?.into_iter().filter(|r| r.status != "no") {
+                    add(&r.key)?;
+                }
+            }
         }
         "no" | "later" => {
-            conn.execute("DELETE FROM collection_album WHERE collection_id = ? AND album_key = ?", params![into, f.album])?;
+            conn.execute("DELETE FROM collection_album WHERE collection_id = ? AND album_key = ?", params![id, f.album])?;
             conn.execute(
                 "INSERT INTO collection_review (collection_id, album_key, decision) VALUES (?1, ?2, ?3)
                  ON CONFLICT (collection_id, album_key) DO UPDATE SET decision = ?3, decided_at = datetime('now')",
-                params![into, f.album, f.decision],
+                params![id, f.album, f.decision],
             )?;
         }
-        // This album and its related ones (the artist's others, other editions), except any
-        // you already marked "not mine": that was a deliberate answer.
-        "yes_all" => {
-            let mut keys = vec![f.album.clone()];
-            if let Some(a) = album(&conn, into, &f.album, None)? {
-                keys.extend(related(&conn, into, &a, None)?.into_iter().filter(|r| r.status != "no").map(|r| r.key));
-            }
-            for k in &keys {
-                conn.execute("INSERT OR IGNORE INTO collection_album (collection_id, album_key) VALUES (?, ?)", params![into, k])?;
-                conn.execute("DELETE FROM collection_review WHERE collection_id = ? AND album_key = ?", params![into, k])?;
-            }
-        }
         "clear" => {
-            conn.execute("DELETE FROM collection_album WHERE collection_id = ? AND album_key = ?", params![into, f.album])?;
-            conn.execute("DELETE FROM collection_review WHERE collection_id = ? AND album_key = ?", params![into, f.album])?;
+            conn.execute("DELETE FROM collection_album WHERE collection_id = ? AND album_key = ?", params![id, f.album])?;
+            conn.execute("DELETE FROM collection_review WHERE collection_id = ? AND album_key = ?", params![id, f.album])?;
         }
         _ => return Ok(StatusCode::BAD_REQUEST.into_response()),
     }
-    let mut q = Vec::new();
-    if let Some(from) = f.from {
-        q.push(format!("from={from}"));
-    }
-    match f.stay.filter(|s| !s.is_empty()) {
-        Some(stay) => q.push(format!("album={}", encode(&stay))),
-        None => q.push(format!("prev={}", encode(&f.album))),
-    }
-    Ok(Redirect::to(&format!("/guide/{into}?{}", q.join("&"))).into_response())
-}
-
-/// Record that this user is building `into` (from `from`). Switching collection or source
-/// starts a new session; returning to the same one keeps its start. Returns the start.
-fn touch_session(conn: &Connection, user: i64, into: i64, from: Option<i64>) -> anyhow::Result<String> {
-    conn.execute(
-        "INSERT INTO guide_session (user_id, collection_id, from_id) VALUES (?1, ?2, ?3)
-         ON CONFLICT (user_id) DO UPDATE SET
-           started_at = CASE WHEN collection_id = ?2 AND from_id IS ?3 THEN started_at ELSE datetime('now') END,
-           collection_id = ?2, from_id = ?3, updated_at = datetime('now')",
-        params![user, into, from],
-    )?;
-    Ok(conn.query_row("SELECT started_at FROM guide_session WHERE user_id = ?", [user], |r| r.get(0))?)
-}
-
-/// For the header's "continue building" pill: the user's session, if it still has albums
-/// to decide.
-pub fn hint(conn: &Connection, user: i64) -> anyhow::Result<Option<serde_json::Value>> {
-    let s: Option<(i64, Option<i64>, String, String)> = conn
-        .query_row(
-            "SELECT g.collection_id, g.from_id, c.name, g.started_at FROM guide_session g
-             JOIN collection c ON c.id = g.collection_id WHERE g.user_id = ?",
-            [user],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )
-        .optional()?;
-    let Some((into, from, name, since)) = s else { return Ok(None) };
-    let c = counts(conn, into, from, Some(&since))?;
-    if c.left + c.later == 0 {
-        return Ok(None);
-    }
-    let url = match from {
-        Some(f) => format!("/guide/{into}?from={f}"),
-        None => format!("/guide/{into}"),
+    let q = match f.stay.filter(|s| !s.is_empty()) {
+        Some(stay) => format!("album={}", encode(&stay)),
+        None => format!("prev={}", encode(&f.album)),
     };
-    Ok(Some(serde_json::json!({ "name": name, "url": url, "left": c.left + c.later, "new": c.new })))
+    Ok(Redirect::to(&format!("/guide/{id}?{q}")).into_response())
 }
 
-pub async fn stop(State(app): State<Shared>, user: User) -> Result<Response, AppError> {
-    app.db()?.execute("DELETE FROM guide_session WHERE user_id = ?", [user.id])?;
-    Ok(Redirect::to("/collections").into_response())
+#[derive(Deserialize)]
+pub struct SettingsForm {
+    action: String,
+    source: Option<String>,
+}
+
+/// Change the source (a fresh baseline for "new"), snooze, or switch the guide off.
+pub async fn settings(State(app): State<Shared>, user: User, Path(id): Path<i64>, Form(f): Form<SettingsForm>) -> Result<Response, AppError> {
+    let conn = app.db()?;
+    let Some(g) = load(&conn, &user, id)? else { return Ok(not_found()) };
+    if !g.editable {
+        return Ok((StatusCode::FORBIDDEN, "You can't change that collection.").into_response());
+    }
+    match f.action.as_str() {
+        "source" => {
+            let source = match f.source.as_deref() {
+                Some("") | Some("library") | None => None,
+                Some(s) => Some(s.parse::<i64>()?),
+            };
+            if let Some(s) = source {
+                if s == id || feeds(&conn, id, s)? || lists::collection(&conn, &user, s)?.is_none() {
+                    return Ok((StatusCode::BAD_REQUEST, "That source would loop back to this collection.").into_response());
+                }
+            }
+            conn.execute(
+                "UPDATE collection SET guided = 1, source_id = ?, guide_since = datetime('now'), guide_snooze = NULL WHERE id = ?",
+                params![source, id],
+            )?;
+            Ok(Redirect::to(&format!("/guide/{id}")).into_response())
+        }
+        "snooze" => {
+            conn.execute("UPDATE collection SET guide_snooze = datetime('now') WHERE id = ?", [id])?;
+            Ok(Redirect::to("/collections").into_response())
+        }
+        "off" => {
+            conn.execute("UPDATE collection SET guided = 0, guide_snooze = NULL WHERE id = ?", [id])?;
+            Ok(Redirect::to(&format!("/?in={id}")).into_response())
+        }
+        _ => Ok(StatusCode::BAD_REQUEST.into_response()),
+    }
+}
+
+/// What a guide has to do, for lists: None when it isn't guided.
+pub fn to_sort(conn: &Connection, user: &User, id: i64) -> anyhow::Result<Option<Counts>> {
+    match load(conn, user, id)? {
+        Some(g) if g.guided => Ok(Some(guide_counts(conn, &g)?)),
+        _ => Ok(None),
+    }
+}
+
+/// For the header: your guides with something to sort, the best one first (new albums,
+/// then the most left). A snoozed guide shows again only when something arrives after the
+/// snooze.
+pub fn pill(conn: &Connection, user: &User) -> anyhow::Result<Option<serde_json::Value>> {
+    let ids: Vec<i64> = conn
+        .prepare("SELECT id FROM collection WHERE guided = 1 AND owner = ? ORDER BY main DESC, lower(name)")?
+        .query_map([user.id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut active: Vec<(Guide, Counts)> = Vec::new();
+    for id in ids {
+        let Some(g) = load(conn, user, id)? else { continue };
+        let c = guide_counts(conn, &g)?;
+        if c.left + c.later == 0 {
+            continue;
+        }
+        if let Some(snooze) = &g.snooze {
+            if counts(conn, g.id, g.source_id, snooze)?.new == 0 {
+                continue;
+            }
+        }
+        active.push((g, c));
+    }
+    active.sort_by_key(|(_, c)| (std::cmp::Reverse(c.new > 0), std::cmp::Reverse(c.left)));
+    let Some((g, c)) = active.first() else { return Ok(None) };
+    Ok(Some(serde_json::json!({
+        "id": g.id, "name": g.name, "url": format!("/guide/{}", g.id), "left": c.left + c.later, "new": c.new,
+        "more": active.len() - 1,
+    })))
 }

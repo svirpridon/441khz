@@ -219,6 +219,33 @@ const MIGRATIONS: &[&str] = &[
         updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
     );
     "#,
+    // 15: guides belong to collections, not sessions. A guided collection has a source
+    // (NULL source_id = the whole library); "new" means arrived in the source after
+    // guide_since; guide_snooze hides it from the header until something newer arrives.
+    // Every user gets a main "My music" collection, guided from the library.
+    r#"
+    ALTER TABLE collection ADD COLUMN guided INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE collection ADD COLUMN source_id INTEGER REFERENCES collection(id) ON DELETE SET NULL;
+    ALTER TABLE collection ADD COLUMN guide_since TEXT;
+    ALTER TABLE collection ADD COLUMN guide_snooze TEXT;
+    ALTER TABLE collection ADD COLUMN main INTEGER NOT NULL DEFAULT 0;
+    UPDATE collection SET guided = 1, guide_since = coalesce(guide_since, created_at),
+           source_id = (SELECT g.from_id FROM guide_session g WHERE g.collection_id = collection.id LIMIT 1)
+     WHERE id IN (SELECT collection_id FROM guide_session);
+    DROP TABLE guide_session;
+    -- A user's main collection: the one they were already guiding from the whole library,
+    -- else one called "my music", else a new "My music" below.
+    UPDATE collection SET main = 1
+     WHERE owner IS NOT NULL AND guided = 1 AND source_id IS NULL
+       AND id = (SELECT min(c.id) FROM collection c WHERE c.owner = collection.owner AND c.guided = 1 AND c.source_id IS NULL);
+    UPDATE collection SET main = 1, guided = 1, guide_since = coalesce(guide_since, created_at)
+     WHERE owner IS NOT NULL AND lower(trim(name)) = 'my music'
+       AND NOT EXISTS (SELECT 1 FROM collection m WHERE m.owner = collection.owner AND m.main = 1)
+       AND id = (SELECT min(c.id) FROM collection c WHERE c.owner = collection.owner AND lower(trim(c.name)) = 'my music');
+    INSERT INTO collection (name, owner, main, guided, guide_since)
+    SELECT 'My music', u.id, 1, 1, datetime('now') FROM user u
+     WHERE NOT EXISTS (SELECT 1 FROM collection c WHERE c.owner = u.id AND c.main = 1);
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

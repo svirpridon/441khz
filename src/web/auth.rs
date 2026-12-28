@@ -153,6 +153,14 @@ pub fn set_password(conn: &Connection, name: &str, password: &str, admin: Option
          ON CONFLICT (name) DO UPDATE SET password_hash = ?2, admin = coalesce(?3, admin)",
         params![name, hash, admin],
     )?;
+    if !existed {
+        // Everyone starts with their own "My music", guided from the whole library.
+        conn.execute(
+            "INSERT INTO collection (name, owner, main, guided, guide_since)
+             SELECT 'My music', id, 1, 1, datetime('now') FROM user WHERE name = ?",
+            [name],
+        )?;
+    }
     if existed {
         // A new password signs out every old session.
         conn.execute("DELETE FROM session WHERE user_id = (SELECT id FROM user WHERE name = ?)", [name])?;

@@ -104,7 +104,14 @@ pub fn collection(conn: &Connection, user: &User, id: i64) -> anyhow::Result<Opt
 pub async fn list(State(app): State<Shared>, user: User) -> Result<Response, AppError> {
     let conn = app.db()?;
     let colls = collections(&conn, &user)?;
-    let ctx = minijinja::context! { user => Serde(&user), collections => Serde(&colls) };
+    // What each guide has left, for the list.
+    let mut sorting = std::collections::BTreeMap::new();
+    for c in &colls {
+        if let Some(n) = super::guide::to_sort(&conn, &user, c.id)? {
+            sorting.insert(c.id.to_string(), n);
+        }
+    }
+    let ctx = minijinja::context! { user => Serde(&user), collections => Serde(&colls), sorting => Serde(&sorting) };
     Ok(app.render("collections.html", ctx)?.into_response())
 }
 
