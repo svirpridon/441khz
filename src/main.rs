@@ -81,6 +81,8 @@ enum Command {
     /// Manage web logins.
     #[command(subcommand)]
     User(UserCommand),
+    /// One-off: rename library folders to the current layout (`diskid-<discid>`), then rescan.
+    Relayout,
     /// Show counts per stage and per flag.
     Status,
     /// List open flags.
@@ -208,6 +210,17 @@ fn main() -> Result<()> {
             let password = read_password()?;
             let created = web::set_password(&conn, &name, &password, admin.then_some(true))?;
             println!("{} {name}", if created { "created" } else { "password reset for" });
+        }
+        Command::Relayout => {
+            let moved = import::relayout(&cfg, &mut conn)?;
+            println!("renamed {moved} library folders; rebuilding the index");
+            let s = scan::run(&cfg, &mut conn, true)?;
+            println!("{} library folders indexed", s.folders_seen);
+            let c = scan::check(&conn)?;
+            println!(
+                "{} imported but missing, {} not imported by khz, {} release mismatches, {} track-count mismatches",
+                c.missing.len(), c.not_imported.len(), c.wrong_release.len(), c.wrong_count.len()
+            );
         }
         Command::Status => status(&conn)?,
         Command::Flags { code, all } => flags(&conn, code.as_deref(), all)?,

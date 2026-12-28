@@ -196,7 +196,11 @@ fn not_cd(conn: &Connection, disc_id: Option<i64>) -> Result<bool> {
     Ok(conn.query_row("SELECT count(*) > 0 FROM flag WHERE disc_id = ? AND code = 'not_cd'", [disc_id], |r| r.get(0))?)
 }
 
-/// `cd/<discid>` for CDs with a Disc ID; otherwise `<media>/<release>-d<N>`.
+/// Disc ID folders are named `diskid-<discid>`: readable, and never hidden (a Disc ID
+/// can start with "." and would otherwise make a dot-folder).
+pub const DISC_PREFIX: &str = "diskid-";
+
+/// `cd/diskid-<discid>` for CDs with a Disc ID; otherwise `<media>/<release>-d<N>`.
 fn library_folder(job: &Job, release: Option<&Value>) -> String {
     let format = release
         .and_then(|r| matching::mediums(r).into_iter().find(|m| Some(m.position) == job.medium))
@@ -206,13 +210,13 @@ fn library_folder(job: &Job, release: Option<&Value>) -> String {
         _ => media_dir(format.as_deref()),
     };
     match (&job.discid, media) {
-        (Some(discid), "cd") => format!("cd/{discid}"),
+        (Some(discid), "cd") => format!("cd/{DISC_PREFIX}{discid}"),
         _ => match (&job.release_id, job.medium) {
             (Some(r), Some(m)) => format!("{media}/{r}-d{m}"),
             // No release and no Disc ID (kept tags on a partial or non-CD disc): a stable
             // name from the source, so a re-run lands in the same place.
             _ => match &job.discid {
-                Some(d) => format!("{media}/{d}"),
+                Some(d) => format!("{media}/{DISC_PREFIX}{d}"),
                 None => format!("{media}/local-{}", local_id(&job.label, job.disc_id)),
             },
         },
@@ -559,4 +563,58 @@ fn note_duplicate(conn: &Connection, job: &Job, folder: &str, kept: &str, dry_ru
 fn log_fix(conn: &Connection, job: &Job, kind: &str, detail: &str) -> Result<()> {
     conn.execute("INSERT INTO autofix (disc_id, kind, detail) VALUES (?, ?, ?)", params![job.disc_id, kind, detail])?;
     Ok(())
+}
+
+/// One-off move to the `diskid-` folder names: rename `<media>/<discid>` library folders
+/// to `<media>/diskid-<discid>` and update the import records. Idempotent; the caller
+/// rescans afterwards. Returns how many folders moved.
+pub fn relayout(cfg: &Config, conn: &mut Connection) -> Result<usize> {
+    let rows: Vec<(String, Option<String>)> = conn
+        .prepare(
+            "SELECT i.folder, p.discid FROM import i LEFT JOIN plan p ON p.id = i.plan_id
+             WHERE i.folder NOT LIKE 'duplicate:%'",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut moved = 0;
+    for (folder, _) in rows {
+        let Some(new) = relayout_name(&folder) else { continue };
+        let (from, to) = (cfg.library.join(&folder), cfg.library.join(&new));
+        if !from.starts_with(&cfg.library) || !to.starts_with(&cfg.library) {
+            bail!("refusing to move outside the library: {folder} → {new}");
+        }
+        if to.exists() {
+            bail!("{new} already exists; not moving {folder}");
+        }
+        let tx = conn.transaction()?;
+        tx.execute("UPDATE import SET folder = ? WHERE folder = ?", params![new, folder])?;
+        if from.exists() {
+            std::fs::rename(&from, &to).with_context(|| format!("renaming {folder} → {new}"))?;
+        }
+        tx.commit()?;
+        moved += 1;
+    }
+    Ok(moved)
+}
+
+/// `cd/<28-character Disc ID>` → `cd/diskid-<Disc ID>`; anything else stays.
+fn relayout_name(folder: &str) -> Option<String> {
+    let (media, name) = folder.split_once('/')?;
+    let is_discid = name.len() == 28
+        && name.ends_with('-')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    is_discid.then(|| format!("{media}/{DISC_PREFIX}{name}"))
+}
+
+#[cfg(test)]
+mod relayout_tests {
+    use super::relayout_name;
+
+    #[test]
+    fn only_disc_id_folders_move() {
+        assert_eq!(relayout_name("cd/.5HXM2UHeOGDFxLVi_994rJ04.4-").as_deref(), Some("cd/diskid-.5HXM2UHeOGDFxLVi_994rJ04.4-"));
+        assert_eq!(relayout_name("cd/diskid-.5HXM2UHeOGDFxLVi_994rJ04.4-"), None);
+        assert_eq!(relayout_name("cd/15830285-fccf-4b01-874e-335bf102324a-d1"), None);
+        assert_eq!(relayout_name("digital/local-49a6a196103620bd"), None);
+    }
 }
