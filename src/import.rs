@@ -80,7 +80,7 @@ pub fn run(cfg: &Config, conn: &mut Connection, mb: &mut Mb, opts: &Options) -> 
     let cover_agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(60)))
         .http_status_as_error(false)
-        .user_agent(concat!("441khz/", env!("CARGO_PKG_VERSION"), " (self-hosted music library)"))
+        .user_agent(crate::mb::user_agent())
         .build()
         .into();
     for job in jobs.into_iter().take(opts.limit.unwrap_or(usize::MAX)) {

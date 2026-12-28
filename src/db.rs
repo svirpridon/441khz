@@ -171,6 +171,15 @@ const MIGRATIONS: &[&str] = &[
     "#,
     // 10: how a flag was closed (matched | kept_tags | ignored), for the Review page.
     "ALTER TABLE flag ADD COLUMN resolution TEXT;",
+    // 11: one MusicBrainz request clock for every process sharing this database (CLI,
+    // container, web server). MusicBrainz limits per IP, not per process.
+    r#"
+    CREATE TABLE mb_clock (
+        id      INTEGER PRIMARY KEY CHECK (id = 1),
+        next_at REAL NOT NULL                -- unix seconds: earliest time for the next request
+    );
+    INSERT INTO mb_clock (id, next_at) VALUES (1, 0);
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

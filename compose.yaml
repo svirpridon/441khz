@@ -3,6 +3,9 @@ services:
   khz:
     build: .
     image: localhost/441khz:dev
+    environment:
+      # MusicBrainz asks every client to identify a contact: an email or URL.
+      KHZ_MB_CONTACT: ${KHZ_MB_CONTACT:-}
     volumes:
       # Source rips and library share one btrfs mount so imports can reflink.
       - ${KHZ_MUSIC:-/srv/music}:/music

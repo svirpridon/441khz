@@ -4,10 +4,11 @@
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const DEFAULT_BASE: &str = "https://musicbrainz.org/ws/2/";
-const SPACING: Duration = Duration::from_millis(1500);
+/// The rule is 1 request per second on average per IP; we stay well under it.
+const SPACING: f64 = 1.5;
 /// MusicBrainz answers 503 when it is busy overall ("x-ratelimit-zone: global"), not
 /// only when we are too fast; it says how long to wait in Retry-After.
 const MAX_TRIES: u32 = 12;
@@ -16,7 +17,6 @@ pub struct Mb {
     agent: ureq::Agent,
     /// `KHZ_MB_URL` (e.g. a local MusicBrainz mirror), default musicbrainz.org.
     base: String,
-    last: Option<Instant>,
     pub requests: usize,
     pub cache_hits: usize,
     pub throttled: usize,
@@ -24,17 +24,27 @@ pub struct Mb {
     offline: bool,
 }
 
+/// MusicBrainz wants a way to reach whoever runs the client: "app/version ( contact )".
+/// The contact comes from `KHZ_MB_CONTACT` (an email or URL); it's never filled in for you.
+pub fn user_agent() -> String {
+    let contact = std::env::var("KHZ_MB_CONTACT").ok().filter(|c| !c.trim().is_empty());
+    match contact {
+        Some(c) => format!("441khz/{} ( {} )", env!("CARGO_PKG_VERSION"), c.trim()),
+        None => format!("441khz/{} ( self-hosted music library; set KHZ_MB_CONTACT )", env!("CARGO_PKG_VERSION")),
+    }
+}
+
 impl Mb {
     pub fn new() -> Mb {
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(30)))
             .http_status_as_error(false)
-            .user_agent(concat!("441khz/", env!("CARGO_PKG_VERSION"), " (self-hosted music library)"))
+            .user_agent(user_agent())
             .build()
             .into();
         let base = std::env::var("KHZ_MB_URL").unwrap_or_else(|_| DEFAULT_BASE.into());
         let base = if base.ends_with('/') { base } else { format!("{base}/") };
-        Mb { agent, base, last: None, requests: 0, cache_hits: 0, throttled: 0, offline: false }
+        Mb { agent, base, requests: 0, cache_hits: 0, throttled: 0, offline: false }
     }
 
     /// A client that never touches the network: cached responses or nothing.
@@ -57,7 +67,7 @@ impl Mb {
         if self.offline {
             return Ok(None);
         }
-        let (status, body) = self.fetch(&url)?;
+        let (status, body) = self.fetch(conn, &url)?;
         if !matches!(status, 200 | 400 | 404) {
             bail!("GET {url}: HTTP {status}"); // transient server trouble: don't cache
         }
@@ -68,15 +78,9 @@ impl Mb {
         parse(status, Some(&body), &url)
     }
 
-    fn fetch(&mut self, url: &str) -> Result<(i64, String)> {
+    fn fetch(&mut self, conn: &Connection, url: &str) -> Result<(i64, String)> {
         for attempt in 0..MAX_TRIES {
-            if let Some(last) = self.last {
-                let since = last.elapsed();
-                if since < SPACING {
-                    std::thread::sleep(SPACING - since);
-                }
-            }
-            self.last = Some(Instant::now());
+            wait_for_slot(conn, 0.0)?;
             self.requests += 1;
             let mut resp = match self.agent.get(url).call() {
                 Ok(r) => r,
@@ -97,13 +101,45 @@ impl Mb {
                     .and_then(|v| v.trim().parse::<u64>().ok())
                     .unwrap_or(1)
                     .clamp(1, 60);
-                std::thread::sleep(Duration::from_secs(wait));
+                // Every process backs off, not just this one.
+                wait_for_slot(conn, wait as f64)?;
                 continue;
             }
             let body = resp.body_mut().read_to_string().with_context(|| format!("reading {url}"))?;
             return Ok((status, body));
         }
         bail!("GET {url}: still throttled after {MAX_TRIES} tries")
+    }
+}
+
+fn unix_now() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
+}
+
+/// Reserve the next request slot on the shared clock and sleep until it. `extra` pushes
+/// the clock further out first (a 503's Retry-After). The reservation is one write
+/// transaction, so two processes can never take the same slot.
+fn wait_for_slot(conn: &Connection, extra: f64) -> Result<()> {
+    conn.execute_batch("BEGIN IMMEDIATE")?;
+    let reserve = || -> Result<f64> {
+        let next: f64 = conn.query_row("SELECT next_at FROM mb_clock WHERE id = 1", [], |r| r.get(0))?;
+        let now = unix_now();
+        let slot = next.max(now + extra);
+        conn.execute("UPDATE mb_clock SET next_at = ? WHERE id = 1", [slot + SPACING])?;
+        Ok(slot - now)
+    };
+    match reserve() {
+        Ok(wait) => {
+            conn.execute_batch("COMMIT")?;
+            if wait > 0.0 {
+                std::thread::sleep(Duration::from_secs_f64(wait.min(120.0)));
+            }
+            Ok(())
+        }
+        Err(e) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            Err(e)
+        }
     }
 }
 
