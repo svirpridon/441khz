@@ -377,8 +377,13 @@ fn needs_replaygain(written: &[(u32, PathBuf, PathBuf)]) -> Result<bool> {
     Ok(false)
 }
 
-/// Replace the given keys (case-insensitively) on a library file.
-fn rewrite_tags(path: &Path, tags: &BTreeMap<&str, Vec<String>>) -> Result<()> {
+/// Replace the given keys (case-insensitively, Vorbis-comment names) on a library file.
+/// An empty list removes the key. FLAC is written with metaflac; other formats through
+/// lofty, which maps the names to their own tag fields.
+pub fn rewrite_tags(path: &Path, tags: &BTreeMap<&str, Vec<String>>) -> Result<()> {
+    if crate::source::extension(path).as_deref() != Some("flac") {
+        return rewrite_other(path, tags);
+    }
     let mut tag = metaflac::Tag::read_from_path(path)?;
     let vc = tag.vorbis_comments_mut();
     let existing: Vec<String> = vc.comments.keys().cloned().collect();
@@ -393,6 +398,27 @@ fn rewrite_tags(path: &Path, tags: &BTreeMap<&str, Vec<String>>) -> Result<()> {
         }
     }
     tag.save().with_context(|| format!("writing tags to {}", path.display()))?;
+    Ok(())
+}
+
+fn rewrite_other(path: &Path, tags: &BTreeMap<&str, Vec<String>>) -> Result<()> {
+    use lofty::config::WriteOptions;
+    use lofty::prelude::*;
+    use lofty::tag::{ItemKey, ItemValue, Tag, TagItem, TagType};
+    let mut f = lofty::read_from_path(path).with_context(|| format!("reading tags of {}", path.display()))?;
+    if f.primary_tag_mut().is_none() {
+        let t = f.primary_tag_type();
+        f.insert_tag(Tag::new(t));
+    }
+    let tag = f.primary_tag_mut().expect("just inserted");
+    for (k, vals) in tags {
+        let Some(key) = ItemKey::from_key(TagType::VorbisComments, k) else { continue };
+        tag.remove_key(key.clone());
+        for v in vals {
+            tag.push(TagItem::new(key.clone(), ItemValue::Text(v.clone())));
+        }
+    }
+    f.save_to_path(path, WriteOptions::default()).with_context(|| format!("writing tags to {}", path.display()))?;
     Ok(())
 }
 

@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ album }} · 441khz{% endblock %}
+{% block main %}
+<p class="crumb"><a href="/album/{{ key }}">{{ album or "Album" }}</a></p>
+<h1 class="s-title">Edit tags &amp; cover</h1>
+{% if identified %}<p class="hint">These tags came from MusicBrainz. Your edits go into the files; matching the disc to a different
+  release later would replace them. Fixing the data on MusicBrainz itself helps everyone.</p>{% endif %}
+
+<section class="edit-cover">
+  {% if cover %}<img src="{{ cover }}" alt="Current cover" class="edit-thumb">{% else %}<div class="edit-thumb nocover" aria-hidden="true">?</div>{% endif %}
+  <form method="post" action="/cover-upload/{{ key }}" enctype="multipart/form-data" hx-boost="false">
+    <label>New cover <input type="file" name="cover" accept="image/jpeg,image/png,image/webp" required></label>
+    <button type="submit">Upload</button>
+    <p class="hint">JPEG, PNG or WebP, up to 20 MB. Replaces the cover of every disc in this album.</p>
+  </form>
+</section>
+
+<form method="post" action="/edit/{{ key }}" class="edit-form" hx-disabled-elt="find button[type=submit]">
+  <div class="edit-grid">
+    <label>Album <input name="album" value="{{ album }}"></label>
+    <label>Album artist <input name="albumartist" value="{{ albumartist }}"></label>
+    <label>Date <input name="date" value="{{ date }}" placeholder="YYYY or YYYY-MM-DD"></label>
+    <label>Genres <input name="genre" value="{{ genre }}" placeholder="separate with ;"></label>
+  </div>
+  {% for d in discs %}
+  {% if multi %}<h2>Disc {{ d.medium or loop.index }}</h2>{% endif %}
+  <table class="cmp edit-tracks">
+    <thead><tr><th>#</th><th>Title</th><th>Artist</th></tr></thead>
+    <tbody>
+    {% for t in d.tracks %}
+    <tr>
+      <td>{{ t.position }}</td>
+      {% if t.split %}
+      <td colspan="2" class="hint">Split into parts; their titles are set in the <a href="/split/{{ t.id }}">split editor</a>.</td>
+      {% else %}
+      <td><input name="title:{{ t.file }}" value="{{ t.title }}" aria-label="Title of track {{ t.position }}"></td>
+      <td><input name="artist:{{ t.file }}" value="{{ t.artist }}" aria-label="Artist of track {{ t.position }}"></td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endfor %}
+  <p class="s-save"><button type="submit" class="primary">Save tags</button> <a href="/album/{{ key }}">Cancel</a></p>
+</form>
+{% endblock %}

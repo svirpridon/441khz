@@ -12,9 +12,12 @@
       <p class="actions">
         <button type="button" data-act="play-all" class="primary">&#9654; Play</button>
         <button type="button" data-act="queue-all">Add to queue</button>
+        {% if user.admin %}<a href="/edit/{{ key }}" class="button">Edit tags &amp; cover</a>{% endif %}
       </p>
     </div>
   </header>
+  {% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
+  {% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
   {% set ns = namespace(i=0) %}
   {% for d in discs %}
   <section class="disc">

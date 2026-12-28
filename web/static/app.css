@@ -185,3 +185,16 @@ button[disabled] { opacity: .5; cursor: progress; }
 .s-save { margin-top: 1rem; }
 #s-msg.ok { color: #3a8f5a; } #s-msg.bad { color: var(--accent); }
 .s-sel[hidden] { display: none; }
+
+a.button { display: inline-block; text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: .45em 1.1em; }
+a.button:hover { background: var(--hover); }
+.edit-cover { display: flex; gap: 1.2rem; align-items: center; margin: 1rem 0 1.5rem; flex-wrap: wrap; }
+.edit-thumb { width: 120px; height: 120px; object-fit: cover; border-radius: 4px; }
+.edit-cover form { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+.edit-cover .hint { flex-basis: 100%; margin: 0; }
+.edit-cover button, .edit-form a { background: none; border: 1px solid var(--line); border-radius: 6px; padding: .4em 1em; color: inherit; }
+.edit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: .8rem 1.2rem; max-width: 1000px; margin-bottom: 1rem; }
+.edit-grid label { display: flex; flex-direction: column; gap: .25rem; color: var(--muted); font-size: .88rem; }
+.edit-grid input, .edit-tracks input { font: inherit; padding: .35rem .55rem; border: 1px solid var(--line); border-radius: 5px; background: var(--card); color: var(--fg); width: 100%; }
+.edit-tracks td:first-child { width: 2.5rem; color: var(--muted); }
+.edit-form h2 { font-size: 1rem; color: var(--muted); margin: 1.2rem 0 .2rem; }

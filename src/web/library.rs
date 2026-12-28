@@ -270,7 +270,13 @@ struct QueueItem<'a> {
     seconds: f64,
 }
 
-pub async fn album(State(app): State<Shared>, user: User, Path(key): Path<String>) -> Result<Response, AppError> {
+#[derive(Deserialize)]
+pub struct Flash {
+    msg: Option<String>,
+    err: Option<String>,
+}
+
+pub async fn album(State(app): State<Shared>, user: User, Path(key): Path<String>, Query(flash): Query<Flash>) -> Result<Response, AppError> {
     let conn = app.db()?;
     let head: Option<(String, String, String, Option<String>)> = conn
         .query_row(
@@ -330,7 +336,7 @@ pub async fn album(State(app): State<Shared>, user: User, Path(key): Path<String
         .collect::<rusqlite::Result<_>>()?;
     let total: f64 = all.iter().map(|t| t.seconds).sum();
     let multi = discs.len() > 1;
-    let ctx = minijinja::context! { user => Serde(&user), key, title => &title, artist, date, cover => &cover, discs => Serde(&discs), queue => Serde(&queue), total, multi, genres };
+    let ctx = minijinja::context! { user => Serde(&user), key, title => &title, artist, date, cover => &cover, discs => Serde(&discs), queue => Serde(&queue), total, multi, genres, msg => flash.msg, err => flash.err };
     Ok(app.render("album.html", ctx)?.into_response())
 }
 

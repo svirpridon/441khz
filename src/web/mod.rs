@@ -2,6 +2,7 @@
 //! persistent player; templates and static files are compiled into the binary.
 
 mod auth;
+mod edit;
 mod library;
 mod review;
 mod split;
@@ -51,6 +52,11 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/artists", get(library::artists))
         .route("/genres", get(library::genres))
         .route("/search", get(library::search))
+        .route("/edit/{*key}", get(edit::page).post(edit::save))
+        .route(
+            "/cover-upload/{*key}",
+            post(edit::cover).layer(axum::extract::DefaultBodyLimit::max(25 * 1024 * 1024)),
+        )
         .route("/split/{*id}", get(split::page))
         .route("/file/{*file}", get(split::file))
         .route("/api/split/{*file}", post(split::save))
@@ -84,7 +90,7 @@ macro_rules! templates {
 
 fn templates() -> Result<Environment<'static>> {
     let mut env = Environment::new();
-    templates!(env, "base.html", "login.html", "albums.html", "album.html", "artists.html", "genres.html", "search.html", "review.html", "review_disc.html", "split.html");
+    templates!(env, "base.html", "login.html", "albums.html", "album.html", "artists.html", "genres.html", "search.html", "review.html", "review_disc.html", "split.html", "edit.html");
     env.add_filter("q", |s: String| library::encode(&s));
     env.add_filter("dur", |secs: f64| {
         let s = secs.round() as u64;
