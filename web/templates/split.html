@@ -33,7 +33,11 @@
     <thead><tr><th>#</th><th>Starts</th><th>Length</th><th>Title</th><th>MusicBrainz recording (optional)</th><th></th></tr></thead>
     <tbody id="s-rows"></tbody>
   </table>
-  <p class="s-save"><button type="button" id="s-save" class="primary">Save</button> <span id="s-msg" role="status"></span></p>
+  <p class="s-save"><button type="button" id="s-save" class="primary">Save</button>
+    <button type="button" id="s-restore">Restore the original track</button>
+    <span id="s-msg" role="status"></span></p>
+  <p class="hint">To change a cut: drag its handle on the timeline, type a new start time in the table, or select it
+    (click its handle or row) and nudge or snap it. ✕ removes a cut. Nothing changes until you Save.</p>
   <p class="hint">Keys: space plays and pauses, C cuts at the playhead, ← and → move 5 s.
     The waveform shows loudness; ▾ marks are quiet spots worth a listen (click one to cut there).</p>
 </div>

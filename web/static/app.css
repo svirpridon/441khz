@@ -243,3 +243,21 @@ a.button:hover { background: var(--hover); }
 .s-tick:hover { color: var(--fg); }
 .s-snapline { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; margin: .5rem 0 0; }
 .s-snapline label { display: inline-flex; gap: .4rem; align-items: center; }
+.edit-cover { align-items: flex-start; }
+.cover-ways { display: grid; gap: .6rem; flex: 1; max-width: 760px; }
+.cover-drop { border: 2px dashed var(--line); border-radius: 8px; padding: 1rem; color: var(--muted); cursor: copy; }
+.cover-drop:focus, .cover-drop.over { border-color: var(--accent); color: var(--fg); outline: none; }
+.cover-url, .cover-file { display: flex; gap: .6rem; align-items: flex-end; flex-wrap: wrap; }
+.cover-url label, .cover-file label { display: flex; flex-direction: column; gap: .25rem; color: var(--muted); font-size: .88rem; flex: 1; }
+.cover-url input { font: inherit; padding: .35rem .55rem; border: 1px solid var(--line); border-radius: 5px; background: var(--card); color: var(--fg); }
+.s-cut { touch-action: none; cursor: ew-resize; width: 16px; left: -8px; }
+.s-cut::after { left: 7px; }
+.s-cut.sel::after { left: 6px; }
+.s-cut::before { content: ""; position: absolute; left: 2px; top: 0; width: 12px; height: 14px; border-radius: 0 0 4px 4px; background: var(--fg); }
+.s-cut.sel::before { background: var(--accent); }
+.s-segs .s-start { width: 6.5rem; text-align: right; font-variant-numeric: tabular-nums; }
+.s-segs .s-start.bad { border-color: var(--accent); }
+.s-segs td:last-child { white-space: nowrap; }
+.s-segs td:last-child button + button { margin-left: .3rem; }
+.s-segs tr { cursor: default; }
+.s-save button:not(.primary) { background: none; border: 1px solid var(--line); border-radius: 6px; padding: .45em 1.1em; }

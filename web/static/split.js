@@ -109,8 +109,10 @@
         const m = document.createElement("button");
         m.type = "button";
         m.className = "s-cut" + (i === sel ? " sel" : "");
-        m.setAttribute("aria-label", `Cut at ${fmt(secs(s.start))}`);
-        m.onclick = (e) => { e.stopPropagation(); select(i); };
+        m.setAttribute("aria-label", `Cut at ${fmt(secs(s.start))}: click to select, drag to move`);
+        m.title = "Click to select; drag to move";
+        m.onclick = (e) => { e.stopPropagation(); };
+        m.onpointerdown = (e) => startDrag(e, i, m);
         b.append(m);
       }
       return b;
@@ -133,9 +135,34 @@
       const play = document.createElement("button");
       play.type = "button"; play.textContent = "▶"; play.setAttribute("aria-label", `Play part ${i + 1}`);
       play.onclick = () => playRange(s.start, end(i));
-      tr.append(td(String(i + 1)), td(fmt(secs(s.start))), td(fmt(secs(end(i) - s.start))),
-        td(input("title", i === 0 ? "Title" : "Title of this part")), td(input("recording", "MBID")), td(play));
+      // The start of every piece but the first is its cut: editable to the hundredth.
+      let start;
+      if (i === 0) {
+        start = td(fmt(0));
+      } else {
+        const el = document.createElement("input");
+        el.className = "s-start"; el.value = fmt(secs(s.start));
+        el.setAttribute("aria-label", `Start of part ${i + 1}`);
+        el.onchange = () => {
+          const at = parseTime(el.value);
+          const lo = segs[i - 1].start + D.frame, hi = end(i) - D.frame;
+          if (at === null || at < lo || at > hi) { el.value = fmt(secs(s.start)); el.classList.add("bad"); return; }
+          s.start = at; dirty = true; sel = i; render();
+        };
+        start = td(el);
+      }
+      const acts = td(play);
+      if (i > 0) {
+        const rm = document.createElement("button");
+        rm.type = "button"; rm.textContent = "✕"; rm.title = "Remove this cut (joins this part to the one before)";
+        rm.setAttribute("aria-label", `Remove the cut before part ${i + 1}`);
+        rm.onclick = (e) => { e.stopPropagation(); removeCut(i); };
+        acts.append(rm);
+      }
+      tr.append(td(String(i + 1)), start, td(fmt(secs(end(i) - s.start))),
+        td(input("title", i === 0 ? "Title" : "Title of this part")), td(input("recording", "MBID")), acts);
       tr.children[1].className = tr.children[2].className = "num";
+      tr.onclick = (e) => { if (i > 0 && !e.target.closest("input, button")) select(i); };
       return tr;
     }));
     const box = $("s-sel");
@@ -143,6 +170,48 @@
     if (sel >= 1) $("s-sel-t").textContent = fmt(secs(segs[sel].start));
   }
   function select(i) { sel = i; render(); }
+
+  // Dragging a cut's handle moves it live (block widths only; the table catches up on
+  // release, so the handle keeps the pointer). No snapping: a drag is deliberate.
+  function startDrag(e, i, handle) {
+    e.preventDefault();
+    e.stopPropagation();
+    select(i);
+    const h = root.querySelectorAll(".s-cut")[i - 1] || handle;
+    h.setPointerCapture(e.pointerId);
+    const r = bar.getBoundingClientRect();
+    const lo = segs[i - 1].start + D.frame, hi = end(i) - D.frame;
+    let moved = false;
+    h.onpointermove = (ev) => {
+      moved = true;
+      const at = snap(((ev.clientX - r.left) / r.width) * D.total);
+      segs[i].start = Math.min(hi, Math.max(lo, at));
+      const blocks = $("s-blocks").children;
+      blocks[i - 1].style.width = `${((segs[i].start - segs[i - 1].start) / D.total) * 100}%`;
+      blocks[i].style.left = `${(segs[i].start / D.total) * 100}%`;
+      blocks[i].style.width = `${((end(i) - segs[i].start) / D.total) * 100}%`;
+      $("s-sel-t").textContent = fmt(secs(segs[i].start));
+    };
+    h.onpointerup = () => {
+      h.onpointermove = h.onpointerup = null;
+      if (moved) dirty = true;
+      render();
+    };
+  }
+
+  // "1:41.53", "101.53" or "1:41" → samples (snapped to a CD frame); null if unreadable.
+  function parseTime(text) {
+    const m = String(text).trim().match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/);
+    if (!m) return null;
+    return snap(((Number(m[1] || 0) * 60) + Number(m[2])) * D.rate);
+  }
+  function removeCut(i) {
+    if (i < 1) return;
+    segs.splice(i, 1);
+    sel = -1;
+    dirty = true;
+    render();
+  }
 
   function playRange(from, to) {
     document.getElementById("p-audio")?.pause();
@@ -189,7 +258,7 @@
     dirty = true;
     render();
   };
-  $("s-del").onclick = () => { if (sel >= 1) { segs.splice(sel, 1); sel = -1; dirty = true; render(); } };
+  $("s-del").onclick = () => removeCut(sel);
   bar.onclick = (e) => {
     const r = bar.getBoundingClientRect();
     audio.currentTime = ((e.clientX - r.left) / r.width) * secs(D.total);
@@ -201,7 +270,16 @@
     $("s-time").textContent = fmt(audio.currentTime);
     $("s-head").style.left = `${(audio.currentTime / secs(D.total)) * 100}%`;
   });
-  $("s-save").onclick = async () => {
+  $("s-restore").onclick = async () => {
+    if (segs.length < 2 && !D.segments.some((_, i) => i > 0)) return;
+    if (!confirm("Remove every cut and play this as one track again?")) return;
+    segs.splice(1);
+    sel = -1;
+    render();
+    await save();
+  };
+  $("s-save").onclick = () => save();
+  async function save() {
     const msg = $("s-msg");
     msg.textContent = "Saving…"; msg.className = "";
     try {
@@ -211,7 +289,7 @@
       msg.className = r.ok ? "ok" : "bad";
       if (r.ok) dirty = false;
     } catch (e) { msg.textContent = String(e); msg.className = "bad"; }
-  };
+  }
 
   // One key handler for the whole session; it drives whichever editor is on screen.
   window.__khzSplit = { toggle, cut, seek: (d) => { audio.currentTime = Math.max(0, audio.currentTime + d); } };

@@ -138,6 +138,7 @@ async fn static_file(Path(name): Path<String>) -> Response {
         "htmx.min.js" => (include_str!("../../web/static/htmx.min.js"), "text/javascript"),
         "player.js" => (include_str!("../../web/static/player.js"), "text/javascript"),
         "split.js" => (include_str!("../../web/static/split.js"), "text/javascript"),
+        "cover.js" => (include_str!("../../web/static/cover.js"), "text/javascript"),
         "app.css" => (include_str!("../../web/static/app.css"), "text/css"),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };

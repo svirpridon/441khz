@@ -208,6 +208,83 @@ pub async fn save(State(app): State<Shared>, user: User, Path(key): Path<String>
     Ok(back(&key, result.map_err(|e| format!("{e:#}"))))
 }
 
+/// An image from the web: the URL itself, or, when it's a web page (an album's store page),
+/// the image the page declares for sharing (`og:image` / `twitter:image`). One hop only.
+fn fetch_image(url: &str) -> anyhow::Result<Vec<u8>> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(20)))
+        .http_status_as_error(false)
+        .user_agent(crate::mb::user_agent())
+        .build()
+        .into();
+    let get = |u: &str| -> anyhow::Result<Vec<u8>> {
+        if !(u.starts_with("https://") || u.starts_with("http://")) {
+            anyhow::bail!("only http(s) links work");
+        }
+        let mut resp = agent.get(u).call()?;
+        if resp.status() != 200 {
+            anyhow::bail!("{u} answered HTTP {}", resp.status());
+        }
+        Ok(resp.body_mut().with_config().limit(MAX_COVER as u64).read_to_vec()?)
+    };
+    let body = get(url)?;
+    if image_ext(&body).is_some() {
+        return Ok(body);
+    }
+    let html = String::from_utf8_lossy(&body);
+    let Some(img) = share_image(&html) else {
+        anyhow::bail!("that page doesn't name a cover image; open the image itself and copy its address");
+    };
+    let img = resolve(url, &img);
+    let body = get(&img)?;
+    if image_ext(&body).is_none() {
+        anyhow::bail!("{img} isn't a JPEG, PNG or WebP image");
+    }
+    Ok(body)
+}
+
+/// `content` of the first `og:image` (or `og:image:secure_url`, `twitter:image`) meta tag.
+fn share_image(html: &str) -> Option<String> {
+    let attr = |tag: &str, name: &str| -> Option<String> {
+        let lower = tag.to_ascii_lowercase();
+        let i = lower.find(&format!("{name}="))? + name.len() + 1;
+        let rest = &tag[i..];
+        let q = rest.chars().next()?;
+        let v = if q == '"' || q == '\'' { rest[1..].split(q).next()? } else { rest.split([' ', '>']).next()?.trim_end_matches('/') };
+        Some(v.replace("&amp;", "&"))
+    };
+    for want in ["og:image:secure_url", "og:image", "twitter:image"] {
+        for (i, _) in html.match_indices("<meta") {
+            let tag = &html[i..html[i..].find('>').map_or(html.len(), |e| i + e + 1)];
+            let key = attr(tag, "property").or_else(|| attr(tag, "name"));
+            if key.as_deref().is_some_and(|k| k.eq_ignore_ascii_case(want)) {
+                if let Some(c) = attr(tag, "content").filter(|c| !c.is_empty()) {
+                    return Some(c);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// A link from a page, made absolute.
+fn resolve(base: &str, link: &str) -> String {
+    if link.starts_with("http://") || link.starts_with("https://") {
+        return link.to_string();
+    }
+    let scheme = base.split("://").next().unwrap_or("https");
+    if let Some(rest) = link.strip_prefix("//") {
+        return format!("{scheme}://{rest}");
+    }
+    let after = base.split_once("://").map_or(base, |x| x.1);
+    let host = after.split('/').next().unwrap_or("");
+    if link.starts_with('/') {
+        return format!("{scheme}://{host}{link}");
+    }
+    let dir = base.rsplit_once('/').map_or(base, |x| x.0);
+    format!("{dir}/{link}")
+}
+
 /// Image type from its first bytes; anything else is refused.
 fn image_ext(b: &[u8]) -> Option<&'static str> {
     if b.starts_with(&[0xFF, 0xD8, 0xFF]) {
@@ -227,13 +304,22 @@ pub async fn cover(State(app): State<Shared>, user: User, Path(key): Path<String
     if let Some(r) = admin_only(&user) {
         return Ok(r);
     }
-    let mut bytes = None;
+    let (mut bytes, mut url) = (None, None);
     while let Some(field) = form.next_field().await? {
-        if field.name() == Some("cover") {
-            bytes = Some(field.bytes().await?);
+        match field.name() {
+            Some("cover") => bytes = Some(field.bytes().await?.to_vec()).filter(|b| !b.is_empty()),
+            Some("url") => url = Some(field.text().await?).map(|u| u.trim().to_string()).filter(|u| !u.is_empty()),
+            _ => {}
         }
     }
-    let Some(bytes) = bytes.filter(|b| !b.is_empty()) else { return Ok(back(&key, Err("Choose an image file first.".into()))) };
+    let bytes = match (bytes, url) {
+        (Some(b), _) => b,
+        (None, Some(u)) => match tokio::task::spawn_blocking(move || fetch_image(&u)).await? {
+            Ok(b) => b,
+            Err(e) => return Ok(back(&key, Err(format!("{e:#}")))),
+        },
+        (None, None) => return Ok(back(&key, Err("Choose, paste or link an image first.".into()))),
+    };
     if bytes.len() > MAX_COVER {
         return Ok(back(&key, Err("That image is over 20 MB.".into())));
     }
@@ -288,6 +374,18 @@ mod tests {
         assert_eq!(ch.get("ARTIST"), Some(&vec!["I.N.X.S.".to_string()]));
         assert_eq!(ch.get("ARTISTSORT"), Some(&Vec::new()), "stale sort name dropped");
         assert!(!ch.contains_key("TITLE"), "trailing space is not a change");
+    }
+
+    #[test]
+    fn share_images() {
+        let html = r#"<head><meta name="x" content="y"><meta property="og:image" content="https://shop.example/a&amp;b.jpg" />
+            <meta name='twitter:image' content='/t.png'></head>"#;
+        assert_eq!(share_image(html).as_deref(), Some("https://shop.example/a&b.jpg"));
+        assert_eq!(share_image("<meta name=twitter:image content=/t.png>").as_deref(), Some("/t.png"));
+        assert_eq!(share_image("<p>nothing</p>"), None);
+        assert_eq!(resolve("https://a.example/p/q.html", "/i.jpg"), "https://a.example/i.jpg");
+        assert_eq!(resolve("https://a.example/p/q.html", "i.jpg"), "https://a.example/p/i.jpg");
+        assert_eq!(resolve("https://a.example/p", "//cdn.example/i.jpg"), "https://cdn.example/i.jpg");
     }
 
     #[test]

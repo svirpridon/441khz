@@ -8,12 +8,23 @@
 
 <section class="edit-cover">
   {% if cover %}<img src="{{ cover }}" alt="Current cover" class="edit-thumb">{% else %}<div class="edit-thumb nocover" aria-hidden="true">?</div>{% endif %}
-  <form method="post" action="/cover-upload/{{ key }}" enctype="multipart/form-data" hx-boost="false">
-    <label>New cover <input type="file" name="cover" accept="image/jpeg,image/png,image/webp" required></label>
-    <button type="submit">Upload</button>
-    <p class="hint">JPEG, PNG or WebP, up to 20 MB. Replaces the cover of every disc in this album.</p>
-  </form>
+  <div class="cover-ways">
+    <div id="cover-drop" class="cover-drop" tabindex="0" data-action="/cover-upload/{{ key }}">
+      <strong>Paste an image here</strong> (copy it in your browser, then Ctrl+V), or drop an image file.
+    </div>
+    <form method="post" action="/cover-upload/{{ key }}" enctype="multipart/form-data" hx-boost="false" class="cover-url">
+      <label>…or a link <input name="url" type="url" placeholder="https://… (an image, or a page such as the album's store page)"></label>
+      <button type="submit">Use link</button>
+    </form>
+    <form method="post" action="/cover-upload/{{ key }}" enctype="multipart/form-data" hx-boost="false" class="cover-file">
+      <label>…or a file <input type="file" name="cover" accept="image/jpeg,image/png,image/webp" required></label>
+      <button type="submit">Upload</button>
+    </form>
+    <p class="hint">JPEG, PNG or WebP, up to 20 MB. Replaces the cover of every disc in this album.
+      For a store page, 441khz uses the picture the page offers for sharing.</p>
+  </div>
 </section>
+<script src="/static/cover.js"></script>
 
 <form method="post" action="/edit/{{ key }}" class="edit-form" hx-disabled-elt="find button[type=submit]">
   <div class="edit-grid">
