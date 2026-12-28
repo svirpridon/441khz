@@ -34,10 +34,12 @@
         <form method="post" action="/guide/{{ coll.id }}">
           <input type="hidden" name="album" value="{{ album.key }}">{% if from %}<input type="hidden" name="from" value="{{ from }}">{% endif %}
           <button name="decision" value="yes" class="primary" data-key="y">Add <kbd>Y</kbd></button>
-          <button name="decision" value="no" data-key="n">Not mine <kbd>N</kbd></button>
+          {% if related %}<button name="decision" value="yes_all" data-key="a" title="Add this and the related albums below, except ones you marked not mine">Add with related <kbd>A</kbd></button>{% endif %}
+          <button name="decision" value="no" data-key="x">Not mine <kbd>X</kbd></button>
           <button name="decision" value="later" data-key="l">Later <kbd>L</kbd></button>
         </form>
-        <button type="button" data-act="play-all" data-key=" ">&#9654; Play <kbd>Space</kbd></button>
+        <button type="button" data-act="play-all" id="g-play">&#9654; Play <kbd>Space</kbd></button>
+        <span class="hint g-keys">N: next track</span>
         {% if prev %}<a href="/guide/{{ coll.id }}?album={{ prev|q }}{% if from %}&amp;from={{ from }}{% endif %}" class="button" data-key="u">Back <kbd>U</kbd></a>{% endif %}
       </div>
       <ol class="g-tracks">
@@ -72,13 +74,24 @@
   {% endif %}
 </div>
 <script>
-  // Y / N / L / Space / U drive the buttons marked data-key. One listener per session.
+  // Y / A / X / L / U click the buttons marked data-key. Space plays this album, or
+  // pauses/resumes once it's the one playing; N is the next track. One listener per session.
   if (!window.__khzGuideKeys) {
     window.__khzGuideKeys = true;
     document.addEventListener("keydown", (e) => {
       const g = document.getElementById("guide");
       if (!g || e.target.closest("input, textarea, select") || e.ctrlKey || e.metaKey || e.altKey) return;
-      const b = g.querySelector(`[data-key="${CSS.escape(e.key.toLowerCase())}"]`);
+      const key = e.key.toLowerCase(), p = window.khzPlayer;
+      if (key === " ") {
+        e.preventDefault();
+        const box = g.querySelector("[data-tracks]");
+        const ids = box ? JSON.parse(box.dataset.tracks).map((t) => t.id) : [];
+        if (p && ids.includes(p.currentId())) p.toggle();
+        else document.getElementById("g-play")?.click();
+        return;
+      }
+      if (key === "n" && p) { e.preventDefault(); p.next(); return; }
+      const b = g.querySelector(`[data-key="${CSS.escape(key)}"]`);
       if (b) { e.preventDefault(); b.click(); }
     });
   }

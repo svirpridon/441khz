@@ -217,6 +217,18 @@ pub async fn decide(State(app): State<Shared>, user: User, Path(into): Path<i64>
                 params![into, f.album, f.decision],
             )?;
         }
+        // This album and its related ones (the artist's others, other editions), except any
+        // you already marked "not mine": that was a deliberate answer.
+        "yes_all" => {
+            let mut keys = vec![f.album.clone()];
+            if let Some(a) = album(&conn, into, &f.album)? {
+                keys.extend(related(&conn, into, &a)?.into_iter().filter(|r| r.status != "no").map(|r| r.key));
+            }
+            for k in &keys {
+                conn.execute("INSERT OR IGNORE INTO collection_album (collection_id, album_key) VALUES (?, ?)", params![into, k])?;
+                conn.execute("DELETE FROM collection_review WHERE collection_id = ? AND album_key = ?", params![into, k])?;
+            }
+        }
         "clear" => {
             conn.execute("DELETE FROM collection_album WHERE collection_id = ? AND album_key = ?", params![into, f.album])?;
             conn.execute("DELETE FROM collection_review WHERE collection_id = ? AND album_key = ?", params![into, f.album])?;

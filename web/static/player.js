@@ -174,6 +174,14 @@
     }
   });
 
+  // For pages that drive the player from the keyboard (the guided builder).
+  window.khzPlayer = {
+    toggle: () => $("p-play").click(),
+    next: () => load(cur + 1),
+    prev: () => $("p-prev").click(),
+    currentId: () => (queue[cur] ? queue[cur].id : null),
+  };
+
   // Re-mark the playing track after htmx swaps in a new page.
   document.body.addEventListener("htmx:afterSettle", show);
 
