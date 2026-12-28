@@ -246,6 +246,30 @@ const MIGRATIONS: &[&str] = &[
     SELECT 'My music', u.id, 1, 1, datetime('now') FROM user u
      WHERE NOT EXISTS (SELECT 1 FROM collection c WHERE c.owner = u.id AND c.main = 1);
     "#,
+    // 16: the listening log (Phase 3). Raw facts from a player; the DJ weighs them later.
+    // `uuid` is made by the client, so a re-sent batch is harmless. `file`,
+    // `start_sample` and `recording_id` are what the track was when it played (track IDs
+    // change when a file is split later).
+    r#"
+    CREATE TABLE event (
+        uuid         TEXT PRIMARY KEY,
+        user_id      INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+        kind         TEXT NOT NULL CHECK (kind IN ('start', 'complete', 'skip', 'restart', 'back', 'return')),
+        track_id     TEXT NOT NULL,
+        file         TEXT,
+        start_sample INTEGER,
+        recording_id TEXT,
+        position_s   REAL,                   -- where in the track it happened
+        duration_s   REAL,
+        at           TEXT NOT NULL,          -- client clock, UTC
+        received_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        device       TEXT,
+        source       TEXT NOT NULL DEFAULT 'web',   -- web | sonos | phone
+        context      TEXT                    -- what it was played from, e.g. /album/<key>
+    );
+    CREATE INDEX event_user_at ON event(user_id, at);
+    CREATE INDEX event_recording ON event(recording_id);
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

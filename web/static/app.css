@@ -307,3 +307,11 @@ kbd { font: inherit; font-size: .75em; border: 1px solid currentColor; border-ra
 .newuser label { color: var(--muted); }
 .g-manage { margin-left: auto; }
 .g-down a { font-weight: 600; }
+.history { list-style: none; padding: 0; max-width: 900px; }
+.history li { display: flex; flex-wrap: wrap; gap: .3rem .9rem; align-items: baseline; padding: .45rem 0; border-bottom: 1px solid var(--line); }
+.history time { color: var(--muted); font-size: .85rem; min-width: 7.5rem; font-variant-numeric: tabular-nums; }
+.history .h-track { flex: 1; min-width: 14rem; }
+.history .h-album { color: var(--muted); font-size: .9rem; margin-left: .4rem; }
+.history .tag { font-size: .8rem; padding: .05em .5em; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.history .tag.good { color: #2f7d3b; border-color: currentColor; }
+.history .tag.bad { color: var(--accent); border-color: currentColor; }

@@ -4,6 +4,8 @@
   const $ = (id) => document.getElementById(id);
   const audio = $("p-audio"), bar = $("p-bar"), list = $("p-queue"), box = $("p-queue-box");
   let queue = [], cur = -1, seeking = false;
+  // The track now loaded, and whether its "start" was reported (once per play, not per pause).
+  let curTrack = null, started = false;
   const svg = (d) => `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="${d}"/></svg>`;
   const ICON_PLAY = svg("M7 4v16l13-8z"), ICON_PAUSE = svg("M6 4h4v16H6zM14 4h4v16h-4z");
 
@@ -12,7 +14,68 @@
     const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = String(s % 60).padStart(2, "0");
     return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
   };
-  const save = () => localStorage.setItem("khz.queue", JSON.stringify({ queue, cur, t: audio.currentTime || 0 }));
+  const save = () => localStorage.setItem("khz.queue", JSON.stringify({ queue, cur, t: audio.currentTime || 0, started }));
+
+  // ---- The listening log: what happened to each track, sent to /api/events. Events wait
+  // in localStorage until the server has them, so a dropped connection loses nothing;
+  // each has its own id, so sending one twice is harmless.
+  const LOG = "khz.events", who = document.body.dataset.user || "";
+  const uuid = () => {
+    const b = crypto.getRandomValues(new Uint8Array(16)); // works without HTTPS, unlike randomUUID
+    b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+    const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  };
+  const device = localStorage.getItem("khz.device") || (() => {
+    const d = "web-" + uuid().slice(0, 8); localStorage.setItem("khz.device", d); return d;
+  })();
+  const pending = () => { try { return JSON.parse(localStorage.getItem(LOG) || "[]"); } catch (_) { return []; } };
+  function report(kind, t, position) {
+    if (!t) return;
+    const d = t === curTrack && isFinite(audio.duration) ? audio.duration : t.seconds;
+    const list = pending();
+    list.push({ uuid: uuid(), who, kind, track: t.id, position: position == null ? null : Math.round(position * 10) / 10,
+      duration: d || null, at: new Date().toISOString(), context: t.ctx || null, device });
+    localStorage.setItem(LOG, JSON.stringify(list.slice(-5000)));
+    flush();
+  }
+  // Only this account's events go up; someone else's wait for them to sign in here again.
+  const mine = () => pending().filter((e) => (e.who || who) === who);
+  let sending = false, retry = 0;
+  async function flush() {
+    if (sending || !who) return;
+    const batch = mine().slice(0, 200);
+    if (!batch.length) return;
+    sending = true;
+    try {
+      const r = await fetch("/api/events", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(batch) });
+      const j = r.ok ? await r.json() : null;
+      if (!j || !j.ok) throw new Error(`HTTP ${r.status}`);
+      const sent = new Set(batch.map((e) => e.uuid));
+      localStorage.setItem(LOG, JSON.stringify(pending().filter((e) => !sent.has(e.uuid))));
+      sending = false;
+      if (mine().length) flush();
+    } catch (_) {
+      sending = false;
+      clearTimeout(retry); retry = setTimeout(flush, 30000);
+    }
+  }
+  addEventListener("online", flush);
+  addEventListener("pagehide", () => {
+    const b = mine().slice(0, 200);
+    if (b.length && navigator.sendBeacon) navigator.sendBeacon("/api/events", new Blob([JSON.stringify(b)], { type: "application/json" }));
+  });
+  // Leaving the loaded track. Within its last 10 s it counts as played; otherwise ⏭ is a
+  // skip, ⏮ (first 10 s) is "back", and choosing something else to play says nothing.
+  function leave(how) {
+    const t = curTrack;
+    if (!t || !started) return;
+    started = false;
+    const pos = audio.currentTime || 0, d = isFinite(audio.duration) ? audio.duration : t.seconds || 0;
+    if (how === "end" || (d && d - pos <= 10)) return report("complete", t, how === "end" ? d : pos);
+    if (how === "next") report("skip", t, pos);
+    else if (how === "back") report("back", t, pos);
+  }
 
   function show() {
     const t = queue[cur];
@@ -39,9 +102,10 @@
     if (t) document.querySelectorAll(`.tracks [data-id="${CSS.escape(t.id)}"]`).forEach((el) => el.closest("li").classList.add("playing"));
   }
 
-  function load(i, at = 0, autoplay = true) {
+  function load(i, at = 0, autoplay = true, how = "other") {
     if (i < 0 || i >= queue.length) return;
-    cur = i;
+    leave(how);
+    cur = i; curTrack = queue[i]; started = false;
     audio.src = "/stream/" + queue[i].id.split("/").map(encodeURIComponent).join("/");
     if (at) audio.addEventListener("loadedmetadata", () => { audio.currentTime = at; }, { once: true });
     if (autoplay) audio.play().catch(() => {});
@@ -50,12 +114,15 @@
   const play = (i) => load(i);
   // Removing the src alone doesn't stop a browser that already buffered audio.
   function stop() {
+    leave("other");
+    curTrack = null;
     audio.pause();
     audio.removeAttribute("src");
     audio.load();
     cur = -1;
   }
   function remove(i) {
+    if (i === cur) leave("other");
     queue.splice(i, 1);
     if (i < cur) cur--;
     else if (i === cur) { if (cur < queue.length) load(cur, 0, !audio.paused); else stop(); }
@@ -66,8 +133,21 @@
     if (cur < 0 && queue.length) return load(0);
     audio.paused ? audio.play().catch(() => {}) : audio.pause();
   };
-  $("p-next").onclick = () => load(cur + 1);
-  $("p-prev").onclick = () => (audio.currentTime > 3 ? (audio.currentTime = 0) : load(Math.max(0, cur - 1)));
+  const next = () => load(cur + 1, 0, true, "next");
+  // ⏮ after the first 10 s restarts the song (kept: a restart near the end reads as
+  // "again!"); in the first 10 s it goes back to the previous song, which gets a "return".
+  function prev() {
+    const pos = audio.currentTime || 0;
+    if (pos > 10 || cur <= 0) {
+      if (started && pos > 10) report("restart", curTrack, pos);
+      audio.currentTime = 0;
+      return;
+    }
+    load(cur - 1, 0, true, "back");
+    report("return", curTrack, 0);
+  }
+  $("p-next").onclick = next;
+  $("p-prev").onclick = prev;
   $("p-qbtn").onclick = () => {
     box.hidden = !box.hidden;
     $("p-qbtn").setAttribute("aria-expanded", String(!box.hidden));
@@ -93,8 +173,11 @@
     const j = await r.json().catch(() => ({ message: `HTTP ${r.status}` }));
     toast(j.message, !r.ok);
   }
-  audio.addEventListener("ended", () => load(cur + 1));
+  audio.addEventListener("ended", () => { leave("end"); load(cur + 1); });
   audio.addEventListener("play", show);
+  audio.addEventListener("playing", () => {
+    if (!started && curTrack) { started = true; report("start", curTrack, audio.currentTime); save(); }
+  });
   audio.addEventListener("pause", () => { show(); save(); });
   audio.addEventListener("timeupdate", () => {
     const d = audio.duration || queue[cur]?.seconds || 0;
@@ -105,7 +188,10 @@
   bar.addEventListener("input", () => { seeking = true; });
   bar.addEventListener("change", () => {
     const d = audio.duration || queue[cur]?.seconds || 0;
-    if (d) audio.currentTime = (bar.value / 1000) * d;
+    const from = audio.currentTime || 0, to = (bar.value / 1000) * d;
+    // Dragging back to the very start counts as a restart, like ⏮.
+    if (d && started && from > 10 && to < 3) report("restart", curTrack, from);
+    if (d) audio.currentTime = to;
     seeking = false;
   });
   setInterval(() => { if (!audio.paused) save(); }, 5000);
@@ -117,7 +203,8 @@
     if (b.dataset.act === "play-url") {
       const src = b.closest("[data-tracks-url]");
       const r = await fetch(src.dataset.tracksUrl + (b.dataset.shuffle ? "?shuffle=1" : ""));
-      const tracks = await r.json();
+      const ctx = location.pathname + location.search;
+      const tracks = (await r.json()).map((t) => ({ ...t, ctx }));
       if (!tracks.length) return toast("Nothing to play.", true);
       queue = tracks; load(0);
       if (tracks.length >= 5000) toast("Queued the first 5,000 tracks.");
@@ -125,7 +212,8 @@
     }
     const box = b.closest("[data-tracks]");
     if (!box) return;
-    const tracks = JSON.parse(box.dataset.tracks);
+    const ctx = location.pathname + location.search;
+    const tracks = JSON.parse(box.dataset.tracks).map((t) => ({ ...t, ctx }));
     if (b.dataset.act === "save-playlist") return savePlaylist(tracks.map((t) => t.id));
     const i = Number(b.dataset.i || 0);
     switch (b.dataset.act) {
@@ -177,17 +265,27 @@
   // For pages that drive the player from the keyboard (the guided builder).
   window.khzPlayer = {
     toggle: () => $("p-play").click(),
-    next: () => load(cur + 1),
-    prev: () => $("p-prev").click(),
+    next,
+    prev,
     currentId: () => (queue[cur] ? queue[cur].id : null),
   };
 
+  // Times on pages (History) in the browser's own time zone.
+  function localTimes() {
+    document.querySelectorAll("time[data-local]").forEach((el) => {
+      const d = new Date(el.dateTime);
+      if (!isNaN(d)) el.textContent = d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+      el.removeAttribute("data-local");
+    });
+  }
   // Re-mark the playing track after htmx swaps in a new page.
-  document.body.addEventListener("htmx:afterSettle", show);
+  document.body.addEventListener("htmx:afterSettle", () => { show(); localTimes(); });
+  localTimes();
 
   try {
     const s = JSON.parse(localStorage.getItem("khz.queue") || "null");
-    if (s && Array.isArray(s.queue)) { queue = s.queue; if (s.cur >= 0) load(s.cur, s.t, false); }
+    if (s && Array.isArray(s.queue)) { queue = s.queue; if (s.cur >= 0) { load(s.cur, s.t, false); started = !!s.started; } }
   } catch (_) { /* a bad saved queue just starts empty */ }
   show();
+  flush();
 })();
