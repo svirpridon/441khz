@@ -4,7 +4,8 @@ services:
     build: .
     image: localhost/441khz:dev
     environment:
-      # MusicBrainz asks every client to identify a contact: an email or URL.
+      # MusicBrainz asks every client for a contact. Defaults to the project URL; set an
+      # email or URL here to be the contact yourself.
       KHZ_MB_CONTACT: ${KHZ_MB_CONTACT:-}
     volumes:
       # Source rips and library share one btrfs mount so imports can reflink.

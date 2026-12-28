@@ -24,14 +24,13 @@ pub struct Mb {
     offline: bool,
 }
 
-/// MusicBrainz wants a way to reach whoever runs the client: "app/version ( contact )".
-/// The contact comes from `KHZ_MB_CONTACT` (an email or URL); it's never filled in for you.
+/// MusicBrainz wants a way to reach whoever maintains the client: "app/version ( contact )".
+/// The project's URL by default; `KHZ_MB_CONTACT` (an email or URL) overrides it.
+pub const PROJECT_URL: &str = "https://github.com/svirpridon/441khz";
+
 pub fn user_agent() -> String {
     let contact = std::env::var("KHZ_MB_CONTACT").ok().filter(|c| !c.trim().is_empty());
-    match contact {
-        Some(c) => format!("441khz/{} ( {} )", env!("CARGO_PKG_VERSION"), c.trim()),
-        None => format!("441khz/{} ( self-hosted music library; set KHZ_MB_CONTACT )", env!("CARGO_PKG_VERSION")),
-    }
+    format!("441khz/{} ( {} )", env!("CARGO_PKG_VERSION"), contact.as_deref().map_or(PROJECT_URL, str::trim))
 }
 
 impl Mb {
