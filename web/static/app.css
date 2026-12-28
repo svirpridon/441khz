@@ -89,3 +89,23 @@ main { padding: 1.2rem 1.5rem; max-width: 1400px; margin: 0 auto; }
 .login label { display: flex; flex-direction: column; gap: .3rem; color: var(--muted); font-size: .9rem; }
 .login input { font: inherit; padding: .5rem .6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--fg); }
 .error { color: var(--accent); margin: 0; }
+
+.search input { font: inherit; padding: .35rem .7rem; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--fg); width: 16rem; }
+@media (max-width: 720px) { .search input { width: 9rem; } }
+.letters { display: flex; flex-wrap: wrap; gap: .15rem .5rem; }
+.letters a { color: var(--muted); text-decoration: none; font-weight: 600; }
+.letters a:hover { color: var(--accent); }
+.letter h2, main section > h2 { font-size: 1.1rem; margin: 1.4rem 0 .5rem; border-bottom: 1px solid var(--line); padding-bottom: .2rem; }
+.letter { scroll-margin-top: 4rem; }
+.names { list-style: none; padding: 0; margin: 0; columns: 16rem; column-gap: 2rem; }
+.names li { break-inside: avoid; padding: .15rem 0; }
+.names a { text-decoration: none; }
+.names a:hover { text-decoration: underline; color: var(--accent); }
+.album-head .artist a { text-decoration: none; }
+.album-head .artist a:hover { text-decoration: underline; }
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; margin: -.4rem 0 1rem; }
+.chips a { font-size: .82rem; text-decoration: none; border: 1px solid var(--line); border-radius: 999px; padding: .1rem .6rem; color: var(--muted); }
+.chips a:hover { color: var(--fg); border-color: var(--muted); }
+.hits .row { grid-template-columns: 1fr auto; }
+.hits .from { color: var(--muted); font-size: .88rem; text-decoration: none; width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hits .from:hover { text-decoration: underline; }

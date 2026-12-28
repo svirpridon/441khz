@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Genres · 441khz{% endblock %}
+{% block main %}
+<div class="bar"><h1>Genres <span class="count">{{ genres|length }}</span></h1></div>
+<ul class="names">
+  {% for g in genres %}<li><a href="/?genre={{ g.name|q }}">{{ g.name }}</a> <span class="count">{{ g.albums }}</span></li>
+  {% else %}<li class="empty">No genres yet. Run <code>khz scan</code>.</li>{% endfor %}
+</ul>
+{% endblock %}

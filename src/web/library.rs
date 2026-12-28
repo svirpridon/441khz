@@ -26,31 +26,86 @@ struct AlbumCard {
     cover: Option<String>, // thumbnail URL
 }
 
-#[derive(Deserialize)]
-pub struct AlbumsQuery {
+/// Filters every album list understands. Collections (`in`) join them in step 6.
+#[derive(Deserialize, Default)]
+pub struct AlbumFilter {
     sort: Option<String>,
+    artist: Option<String>,
+    genre: Option<String>,
+    q: Option<String>,
 }
 
-pub async fn albums(State(app): State<Shared>, user: User, Query(q): Query<AlbumsQuery>) -> Result<Response, AppError> {
-    let sort = q.sort.as_deref().unwrap_or("artist");
-    let order = match sort {
-        "title" => "lower(album), lower(artist)",
-        "year" => "year DESC, lower(artist), lower(album)",
-        "added" => "added DESC",
-        _ => "lower(artist), year, lower(album)",
+impl AlbumFilter {
+    /// SQL over disc `x` and its parameters. Filters pick albums, then the whole album
+    /// (every disc) is listed, so a two-disc set tagged with a genre on one disc still
+    /// shows as two discs.
+    fn clause(&self) -> (String, Vec<String>) {
+        let mut conds = Vec::new();
+        let mut args = Vec::new();
+        if let Some(a) = self.artist.as_deref().filter(|a| !a.is_empty()) {
+            conds.push("x.albumartist = ? COLLATE NOCASE");
+            args.push(a.to_string());
+        }
+        if let Some(g) = self.genre.as_deref().filter(|g| !g.is_empty()) {
+            conds.push("x.folder IN (SELECT folder FROM disc_genre WHERE genre = ?)");
+            args.push(g.to_string());
+        }
+        if let Some(q) = self.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+            conds.push("(instr(lower(x.album), lower(?)) > 0 OR instr(lower(x.albumartist), lower(?)) > 0)");
+            args.push(q.to_string());
+            args.push(q.to_string());
+        }
+        if conds.is_empty() {
+            return (String::new(), args);
+        }
+        (
+            format!("WHERE {ALBUM_KEY} IN (SELECT coalesce(x.release_id, x.folder) FROM disc x WHERE {})", conds.join(" AND ")),
+            args,
+        )
+    }
+
+    /// The query string minus `sort`, for the sort links.
+    fn base_query(&self) -> String {
+        let mut parts = Vec::new();
+        for (k, v) in [("artist", &self.artist), ("genre", &self.genre), ("q", &self.q)] {
+            if let Some(v) = v.as_deref().filter(|v| !v.is_empty()) {
+                parts.push(format!("{k}={}", encode(v)));
+            }
+        }
+        parts.join("&")
+    }
+}
+
+/// Percent-encode a query value.
+pub fn encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn album_cards(conn: &rusqlite::Connection, f: &AlbumFilter) -> Result<Vec<AlbumCard>, AppError> {
+    let order = match f.sort.as_deref() {
+        Some("title") => "lower(album), lower(sortname)",
+        Some("year") => "year DESC, lower(sortname), lower(album)",
+        Some("added") => "added DESC",
+        _ => "lower(sortname), year, lower(album)",
     };
-    let conn = app.db()?;
+    let (filter, args) = f.clause();
     let sql = format!(
         "SELECT {ALBUM_KEY} AS k, coalesce(min(d.album), min(d.folder)) AS album, coalesce(min(d.albumartist), '') AS artist,
                 coalesce(substr(min(d.date), 1, 4), '') AS year, count(*),
                 (SELECT c.folder || '?v=' || substr(c.fingerprint, 1, 8) FROM disc c
                   WHERE coalesce(c.release_id, c.folder) = {ALBUM_KEY} AND c.cover IS NOT NULL ORDER BY c.medium LIMIT 1),
-                max(d.scanned_at) AS added
-         FROM disc d GROUP BY k ORDER BY {order}"
+                max(d.scanned_at) AS added,
+                coalesce(min(d.albumartistsort), min(d.albumartist), '') AS sortname
+         FROM disc d {filter} GROUP BY k ORDER BY {order}"
     );
-    let cards: Vec<AlbumCard> = conn
+    Ok(conn
         .prepare(&sql)?
-        .query_map([], |r| {
+        .query_map(rusqlite::params_from_iter(args), |r| {
             Ok(AlbumCard {
                 key: r.get(0)?,
                 album: r.get(1)?,
@@ -60,9 +115,131 @@ pub async fn albums(State(app): State<Shared>, user: User, Query(q): Query<Album
                 cover: r.get::<_, Option<String>>(5)?.map(|c| format!("/thumb/{c}")),
             })
         })?
-        .collect::<rusqlite::Result<_>>()?;
-    let ctx = minijinja::context! { user => Serde(&user), albums => Serde(&cards), sort };
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+pub async fn albums(State(app): State<Shared>, user: User, Query(f): Query<AlbumFilter>) -> Result<Response, AppError> {
+    let conn = app.db()?;
+    let cards = album_cards(&conn, &f)?;
+    let heading = match (&f.artist, &f.genre) {
+        (Some(a), _) if !a.is_empty() => a.clone(),
+        (_, Some(g)) if !g.is_empty() => format!("Genre: {g}"),
+        _ => "Albums".to_string(),
+    };
+    let sort = f.sort.clone().unwrap_or_else(|| "artist".into());
+    let ctx = minijinja::context! {
+        user => Serde(&user), albums => Serde(&cards), sort, heading, base => f.base_query(), path => "/"
+    };
     Ok(app.render("albums.html", ctx)?.into_response())
+}
+
+#[derive(Serialize)]
+struct Named {
+    name: String,
+    albums: i64,
+}
+
+#[derive(Serialize)]
+struct Letter {
+    letter: String,
+    items: Vec<Named>,
+}
+
+/// Album artists, grouped by the first letter of their sort name.
+pub async fn artists(State(app): State<Shared>, user: User) -> Result<Response, AppError> {
+    let conn = app.db()?;
+    let rows: Vec<(String, String, i64)> = conn
+        .prepare(&format!(
+            "SELECT d.albumartist, coalesce(min(d.albumartistsort), d.albumartist), count(DISTINCT {ALBUM_KEY})
+             FROM disc d WHERE coalesce(d.albumartist, '') != ''
+             GROUP BY d.albumartist COLLATE NOCASE ORDER BY lower(coalesce(min(d.albumartistsort), d.albumartist))"
+        ))?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut letters: Vec<Letter> = Vec::new();
+    for (name, sort, albums) in rows {
+        let first = sort.chars().next().map(|c| c.to_uppercase().next().unwrap_or(c)).unwrap_or('#');
+        let letter = if first.is_alphabetic() { first.to_string() } else { "#".to_string() };
+        if letters.last().is_none_or(|l| l.letter != letter) {
+            letters.push(Letter { letter: letter.clone(), items: Vec::new() });
+        }
+        letters.last_mut().unwrap().items.push(Named { name, albums });
+    }
+    let total: usize = letters.iter().map(|l| l.items.len()).sum();
+    let ctx = minijinja::context! { user => Serde(&user), letters => Serde(&letters), total };
+    Ok(app.render("artists.html", ctx)?.into_response())
+}
+
+pub async fn genres(State(app): State<Shared>, user: User) -> Result<Response, AppError> {
+    let conn = app.db()?;
+    let genres: Vec<Named> = conn
+        .prepare(&format!(
+            "SELECT lower(min(g.genre)), count(DISTINCT {ALBUM_KEY}) FROM disc_genre g JOIN disc d ON d.folder = g.folder
+             GROUP BY g.genre ORDER BY count(DISTINCT {ALBUM_KEY}) DESC, lower(min(g.genre))"
+        ))?
+        .query_map([], |r| Ok(Named { name: r.get(0)?, albums: r.get(1)? }))?
+        .collect::<rusqlite::Result<_>>()?;
+    let ctx = minijinja::context! { user => Serde(&user), genres => Serde(&genres) };
+    Ok(app.render("genres.html", ctx)?.into_response())
+}
+
+#[derive(Serialize)]
+struct Hit {
+    id: String,
+    title: String,
+    artist: String,
+    album: String,
+    album_key: String,
+    cover: Option<String>,
+    seconds: f64,
+}
+
+#[derive(Deserialize)]
+pub struct SearchQuery {
+    q: Option<String>,
+}
+
+/// One box: albums (by title or album artist), artists, and tracks (by title or artist).
+pub async fn search(State(app): State<Shared>, user: User, Query(sq): Query<SearchQuery>) -> Result<Response, AppError> {
+    let q = sq.q.unwrap_or_default().trim().to_string();
+    let conn = app.db()?;
+    let (mut albums, mut artists, mut tracks) = (Vec::new(), Vec::new(), Vec::new());
+    if !q.is_empty() {
+        albums = album_cards(&conn, &AlbumFilter { q: Some(q.clone()), sort: Some("artist".into()), ..Default::default() })?;
+        artists = conn
+            .prepare(&format!(
+                "SELECT d.albumartist, count(DISTINCT {ALBUM_KEY}) FROM disc d
+                 WHERE instr(lower(d.albumartist), lower(?1)) > 0
+                 GROUP BY d.albumartist COLLATE NOCASE ORDER BY lower(coalesce(min(d.albumartistsort), d.albumartist)) LIMIT 50"
+            ))?
+            .query_map([&q], |r| Ok(Named { name: r.get(0)?, albums: r.get(1)? }))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        tracks = conn
+            .prepare(&format!(
+                "SELECT t.id, coalesce(t.title, ''), coalesce(t.artist, ''), coalesce(d.album, d.folder), {ALBUM_KEY},
+                        CASE WHEN d.cover IS NOT NULL THEN '/thumb/' || d.folder || '?v=' || substr(d.fingerprint, 1, 8) END,
+                        coalesce(t.samples, 0) * 1.0 / coalesce(t.sample_rate, 44100)
+                 FROM track t JOIN disc d ON d.folder = t.folder
+                 WHERE instr(lower(t.title), lower(?1)) > 0 OR instr(lower(t.artist), lower(?1)) > 0
+                 ORDER BY lower(t.title), lower(t.artist) LIMIT 200"
+            ))?
+            .query_map([&q], |r| {
+                Ok(Hit {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    artist: r.get(2)?,
+                    album: r.get(3)?,
+                    album_key: r.get(4)?,
+                    cover: r.get(5)?,
+                    seconds: r.get(6)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+    }
+    let ctx = minijinja::context! {
+        user => Serde(&user), q, albums => Serde(&albums), artists => Serde(&artists), tracks => Serde(&tracks)
+    };
+    Ok(app.render("search.html", ctx)?.into_response())
 }
 
 #[derive(Serialize)]
@@ -108,6 +285,7 @@ pub async fn album(State(app): State<Shared>, user: User, Path(key): Path<String
         )
         .optional()?;
     let Some((title, artist, date, cover)) = head else { return Ok(not_found()) };
+    let thumb = cover.as_ref().map(|c| format!("/thumb/{c}"));
     let cover = cover.map(|c| format!("/cover/{c}"));
     let mut discs: Vec<Disc> = conn
         .prepare(&format!("SELECT d.folder, d.medium FROM disc d WHERE {ALBUM_KEY} = ? ORDER BY d.medium, d.folder"))?
@@ -139,13 +317,20 @@ pub async fn album(State(app): State<Shared>, user: User, Path(key): Path<String
             title: &t.title,
             artist: &t.artist,
             album: &title,
-            cover: cover.as_deref(),
+            cover: thumb.as_deref(),
             seconds: t.seconds,
         })
         .collect();
+    let genres: Vec<String> = conn
+        .prepare(&format!(
+            "SELECT lower(min(g.genre)) FROM disc_genre g JOIN disc d ON d.folder = g.folder WHERE {ALBUM_KEY} = ?
+             GROUP BY g.genre ORDER BY lower(min(g.genre))"
+        ))?
+        .query_map([&key], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     let total: f64 = all.iter().map(|t| t.seconds).sum();
     let multi = discs.len() > 1;
-    let ctx = minijinja::context! { user => Serde(&user), key, title => &title, artist, date, cover => &cover, discs => Serde(&discs), queue => Serde(&queue), total, multi };
+    let ctx = minijinja::context! { user => Serde(&user), key, title => &title, artist, date, cover => &cover, discs => Serde(&discs), queue => Serde(&queue), total, multi, genres };
     Ok(app.render("album.html", ctx)?.into_response())
 }
 

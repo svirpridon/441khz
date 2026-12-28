@@ -121,8 +121,9 @@ fn scan_folder(
     let first = &tracks[0].1;
     let media = folder.split('/').next().unwrap_or("cd");
     tx.execute(
-        "INSERT INTO disc (folder, media, discid, release_id, release_group_id, medium, album, albumartist, date, cover, fingerprint)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO disc (folder, media, discid, release_id, release_group_id, medium, album, albumartist, date, cover, fingerprint,
+                           albumartistsort)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         params![
             folder,
             media,
@@ -135,8 +136,23 @@ fn scan_folder(
             first.tag("DATE"),
             cover,
             fp,
+            first.tag("ALBUMARTISTSORT").map(str::to_string).or_else(|| {
+                first.tag("ALBUMARTIST").or(first.tag("ARTIST")).map(sort_name)
+            }),
         ],
     )?;
+    // Genres from every track: some rips tag them per track, and one value may hold "A; B".
+    let mut genres = std::collections::BTreeSet::new();
+    for (_, f) in &tracks {
+        for v in f.tags.get("GENRE").into_iter().flatten() {
+            for g in v.split(';').map(str::trim).filter(|g| !g.is_empty()) {
+                genres.insert(g.to_string());
+            }
+        }
+    }
+    for g in genres {
+        tx.execute("INSERT OR IGNORE INTO disc_genre (folder, genre) VALUES (?, ?)", params![folder, g])?;
+    }
 
     let mut insert = tx.prepare(
         "INSERT INTO track (id, folder, position, segment, file, start_sample, end_sample, samples, sample_rate,
@@ -205,6 +221,16 @@ fn scan_folder(
         }
     }
     Ok(())
+}
+
+/// A sort name when the files have none: "The Beatles" → "Beatles, The".
+pub fn sort_name(name: &str) -> String {
+    for article in ["The ", "A ", "An "] {
+        if let Some(rest) = name.strip_prefix(article).filter(|r| !r.is_empty()) {
+            return format!("{rest}, {}", article.trim_end());
+        }
+    }
+    name.to_string()
 }
 
 /// `03.flac` → 3.
@@ -329,6 +355,14 @@ mod tests {
         assert!(spans(&[seg(0), seg(50), seg(40)], 100).is_err(), "out of order");
         assert!(spans(&[seg(0), seg(100)], 100).is_err(), "past the end");
         assert!(parse_splits(r#"{"01": [{"title": "no start"}]}"#).is_err());
+    }
+
+    #[test]
+    fn sort_names() {
+        assert_eq!(sort_name("The Beatles"), "Beatles, The");
+        assert_eq!(sort_name("A Flock of Seagulls"), "Flock of Seagulls, A");
+        assert_eq!(sort_name("Theory of a Deadman"), "Theory of a Deadman");
+        assert_eq!(sort_name("The"), "The");
     }
 
     #[test]

@@ -13,7 +13,12 @@
   <a href="/" class="brand">441<span>khz</span></a>
   <nav>
     <a href="/">Albums</a>
+    <a href="/artists">Artists</a>
+    <a href="/genres">Genres</a>
   </nav>
+  <form method="get" action="/search" class="search" role="search">
+    <input type="search" name="q" placeholder="Search" aria-label="Search albums, artists and tracks" value="{{ q or '' }}">
+  </form>
   <form method="post" action="/logout" hx-boost="false" class="signout">
     <span class="who">{{ user.name }}</span>
     <button type="submit" class="link">Sign out</button>

@@ -157,6 +157,18 @@ const MIGRATIONS: &[&str] = &[
         last_seen  TEXT NOT NULL DEFAULT (datetime('now'))
     );
     "#,
+    // 9: browse by artist (sorted properly) and genre. Clearing fingerprints makes the
+    // next scan re-read every folder to fill these in.
+    r#"
+    ALTER TABLE disc ADD COLUMN albumartistsort TEXT;
+    CREATE TABLE disc_genre (
+        folder TEXT NOT NULL REFERENCES disc(folder) ON DELETE CASCADE,
+        genre  TEXT NOT NULL COLLATE NOCASE,
+        PRIMARY KEY (folder, genre)
+    );
+    CREATE INDEX disc_genre_genre ON disc_genre(genre);
+    UPDATE disc SET fingerprint = '';
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

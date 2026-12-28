@@ -6,8 +6,9 @@
     {% if cover %}<img src="{{ cover }}" alt="Cover of {{ title }}" class="album-cover">{% else %}<div class="album-cover nocover" aria-hidden="true">{{ title[:1] }}</div>{% endif %}
     <div>
       <h1>{{ title }}</h1>
-      <p class="artist">{{ artist }}</p>
+      <p class="artist"><a href="/?artist={{ artist|q }}">{{ artist }}</a></p>
       <p class="meta">{% if date %}{{ date }} · {% endif %}{{ queue|length }} tracks · {{ total|dur }}</p>
+      {% if genres %}<p class="chips">{% for g in genres %}<a href="/?genre={{ g|q }}">{{ g }}</a>{% endfor %}</p>{% endif %}
       <p class="actions">
         <button type="button" data-act="play-all" class="primary">&#9654; Play</button>
         <button type="button" data-act="queue-all">Add to queue</button>

@@ -44,6 +44,9 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
     let router = Router::new()
         .route("/", get(library::albums))
         .route("/album/{*key}", get(library::album))
+        .route("/artists", get(library::artists))
+        .route("/genres", get(library::genres))
+        .route("/search", get(library::search))
         .route("/cover/{*folder}", get(library::cover))
         .route("/thumb/{*folder}", get(library::thumb))
         .route("/stream/{*id}", get(stream::stream))
@@ -69,7 +72,8 @@ macro_rules! templates {
 
 fn templates() -> Result<Environment<'static>> {
     let mut env = Environment::new();
-    templates!(env, "base.html", "login.html", "albums.html", "album.html");
+    templates!(env, "base.html", "login.html", "albums.html", "album.html", "artists.html", "genres.html", "search.html");
+    env.add_filter("q", |s: String| library::encode(&s));
     env.add_filter("dur", |secs: f64| {
         let s = secs.round() as u64;
         if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }

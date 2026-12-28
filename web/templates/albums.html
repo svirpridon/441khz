@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% block title %}Albums · 441khz{% endblock %}
+{% block title %}{{ heading }} · 441khz{% endblock %}
 {% block main %}
 <div class="bar">
-  <h1>Albums <span class="count">{{ albums|length }}</span></h1>
+  <h1>{{ heading }} <span class="count">{{ albums|length }}</span></h1>
   <nav class="sort" aria-label="Sort">
     {% for k, label in [("artist", "Artist"), ("title", "Title"), ("year", "Year"), ("added", "Recently added")] %}
-    <a href="/?sort={{ k }}"{% if sort == k %} aria-current="true"{% endif %}>{{ label }}</a>
+    <a href="{{ path }}?{% if base %}{{ base }}&amp;{% endif %}sort={{ k }}"{% if sort == k %} aria-current="true"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>
 </div>

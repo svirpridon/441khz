@@ -93,6 +93,7 @@
     switch (b.dataset.act) {
       case "play-all": queue = tracks; load(0); break;
       case "play-from": queue = tracks; load(i); break;
+      case "play-one": queue.splice(cur + 1, 0, tracks[i]); load(cur + 1); break;
       case "queue-all": queue.push(...tracks); if (cur < 0) load(0); else { show(); save(); } break;
       case "queue-one": queue.push(tracks[i]); if (cur < 0) load(queue.length - 1); else { show(); save(); } break;
     }
