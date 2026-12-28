@@ -46,6 +46,8 @@ pub struct Summary {
     pub replaygain: usize,
     pub covers: usize,
     pub no_cover: usize,
+    /// MusicBrainz failed for these; the next run retries them.
+    pub skipped: usize,
 }
 
 /// One library disc to write.
@@ -77,7 +79,15 @@ pub fn run(cfg: &Config, conn: &mut Connection, mb: &mut Mb, opts: &Options) -> 
         .into();
     for job in jobs.into_iter().take(opts.limit.unwrap_or(usize::MAX)) {
         let release = match &job.release_id {
-            Some(id) => mb.get(conn, &format!("release/{id}?inc={RELEASE_INC}"))?,
+            Some(id) => match mb.get(conn, &format!("release/{id}?inc={RELEASE_INC}")) {
+                Ok(r) => r,
+                Err(e) => {
+                    // Not imported, so the next run picks it up again.
+                    eprintln!("  skipped {} for now: {e:#}", job.label);
+                    summary.skipped += 1;
+                    continue;
+                }
+            },
             None => None,
         };
         let folder = library_folder(&job, release.as_ref());
