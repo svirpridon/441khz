@@ -58,7 +58,12 @@ impl Toc {
             offsets.push(pos);
             pos += (s / SAMPLES_PER_SECTOR) as u32;
         }
-        Ok(Toc { first: 1, last: samples.len() as u8, offsets, leadout: pos })
+        Ok(Toc {
+            first: 1,
+            last: samples.len() as u8,
+            offsets,
+            leadout: pos,
+        })
     }
 
     /// Parse a `CDTOC` tag as written by fre:ac / foobar2000:
@@ -91,14 +96,22 @@ impl Toc {
         if leadout <= *audio.last()? {
             return None;
         }
-        Some(Toc { first: 1, last: audio.len() as u8, offsets: audio, leadout })
+        Some(Toc {
+            first: 1,
+            last: audio.len() as u8,
+            offsets: audio,
+            leadout,
+        })
     }
 
     /// MusicBrainz Disc ID (SHA-1 over the TOC, MusicBrainz's base64 variant).
     pub fn discid(&self) -> String {
         let mut s = format!("{:02X}{:02X}{:08X}", self.first, self.last, self.leadout);
         for i in 0..99 {
-            s.push_str(&format!("{:08X}", self.offsets.get(i).copied().unwrap_or(0)));
+            s.push_str(&format!(
+                "{:08X}",
+                self.offsets.get(i).copied().unwrap_or(0)
+            ));
         }
         STANDARD
             .encode(Sha1::digest(s.as_bytes()))
@@ -133,7 +146,12 @@ mod tests {
 
     fn from_param(p: &str) -> Toc {
         let v: Vec<u32> = p.split('+').map(|x| x.parse().unwrap()).collect();
-        Toc { first: v[0] as u8, last: v[1] as u8, leadout: v[2], offsets: v[3..].to_vec() }
+        Toc {
+            first: v[0] as u8,
+            last: v[1] as u8,
+            leadout: v[2],
+            offsets: v[3..].to_vec(),
+        }
     }
 
     // Disc IDs that MusicBrainz matched exactly in the Phase 0 sample.
@@ -163,22 +181,28 @@ mod tests {
     #[test]
     fn rebuilds_from_sample_counts() {
         let toc = from_param("1+9+152365+150+17459+35501+53293+68655+80347+98858+115890+135338");
-        let samples: Vec<u64> =
-            toc.track_sectors().iter().map(|&s| s as u64 * SAMPLES_PER_SECTOR).collect();
+        let samples: Vec<u64> = toc
+            .track_sectors()
+            .iter()
+            .map(|&s| s as u64 * SAMPLES_PER_SECTOR)
+            .collect();
         assert_eq!(Toc::from_sample_counts(&samples).unwrap(), toc);
     }
 
     #[test]
     fn rejects_unaligned_and_empty() {
-        assert_eq!(Toc::from_sample_counts(&[588 * 10, 1000]), Err(TocError::Unaligned(2)));
+        assert_eq!(
+            Toc::from_sample_counts(&[588 * 10, 1000]),
+            Err(TocError::Unaligned(2))
+        );
         assert_eq!(Toc::from_sample_counts(&[]), Err(TocError::Empty));
     }
 
     #[test]
     fn parses_cdtoc_tag() {
         // Alan Jackson, "A Lot About Livin'": track 1 is 6525624 samples = 11098 sectors.
-        let toc =
-            Toc::from_cdtoc("A+96+2BF0+563E+93F8+CD53+10AC5+13DE7+171F6+1A403+1E811+22824").unwrap();
+        let toc = Toc::from_cdtoc("A+96+2BF0+563E+93F8+CD53+10AC5+13DE7+171F6+1A403+1E811+22824")
+            .unwrap();
         assert_eq!(toc.track_count(), 10);
         assert_eq!(toc.offsets[0], 150);
         assert_eq!(toc.track_sectors()[0], 11098);

@@ -55,15 +55,28 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
     env.add_function("guide_pill", move |user: i64| -> minijinja::Value {
         let pill = db::connect(&db_path).ok().and_then(|c| {
             let u = c
-                .query_row("SELECT id, name, admin FROM user WHERE id = ?", [user], |r| {
-                    Ok(auth::User { id: r.get(0)?, name: r.get(1)?, admin: r.get(2)? })
-                })
+                .query_row(
+                    "SELECT id, name, admin FROM user WHERE id = ?",
+                    [user],
+                    |r| {
+                        Ok(auth::User {
+                            id: r.get(0)?,
+                            name: r.get(1)?,
+                            admin: r.get(2)?,
+                        })
+                    },
+                )
                 .ok()?;
             guide::pill(&c, &u).ok().flatten()
         });
-        pill.map(|h| minijinja::Value::from(minijinja::value::Serde(h))).unwrap_or(minijinja::Value::from(()))
+        pill.map(|h| minijinja::Value::from(minijinja::value::Serde(h)))
+            .unwrap_or(minijinja::Value::from(()))
     });
-    let app = Arc::new(App { cfg, env, writer: std::sync::Mutex::new(()) });
+    let app = Arc::new(App {
+        cfg,
+        env,
+        writer: std::sync::Mutex::new(()),
+    });
     let router = Router::new()
         .route("/", get(library::albums))
         .route("/album/{*key}", get(library::album))
@@ -83,8 +96,14 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/collection/{id}", post(lists::manage))
         .route("/api/collection/{id}/tracks", get(lists::collection_tracks))
         .route("/playlists", get(lists::playlists))
-        .route("/playlist/{owner}/{name}", get(lists::playlist_page).post(lists::playlist_edit))
-        .route("/api/playlists", get(lists::my_playlists).post(lists::save_queue))
+        .route(
+            "/playlist/{owner}/{name}",
+            get(lists::playlist_page).post(lists::playlist_edit),
+        )
+        .route(
+            "/api/playlists",
+            get(lists::my_playlists).post(lists::save_queue),
+        )
         .route("/split/{*id}", get(split::page))
         .route("/file/{*file}", get(split::file))
         .route("/api/split/{*file}", post(split::save))
@@ -109,7 +128,9 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .with_state(app);
     let listener = tokio::net::TcpListener::bind(listen).await?;
     eprintln!("441khz listening on http://{listen}");
-    axum::serve(listener, router).with_graceful_shutdown(shutdown()).await?;
+    axum::serve(listener, router)
+        .with_graceful_shutdown(shutdown())
+        .await?;
     Ok(())
 }
 
@@ -117,9 +138,15 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
 /// stale copy after you changed something (a cover, a split, a collection). Images and
 /// audio keep their own caching; their URLs change when their content does.
 async fn no_store_html(mut r: Response) -> Response {
-    let html = r.headers().get(header::CONTENT_TYPE).is_some_and(|v| v.as_bytes().starts_with(b"text/html"));
+    let html = r
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .is_some_and(|v| v.as_bytes().starts_with(b"text/html"));
     if html && !r.headers().contains_key(header::CACHE_CONTROL) {
-        r.headers_mut().insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+        r.headers_mut().insert(
+            header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
+        );
     }
     r
 }
@@ -145,9 +172,16 @@ async fn shutdown() {
 /// For the container health check and the reverse proxy: no login, no database work
 /// beyond opening it.
 async fn healthz(axum::extract::State(app): axum::extract::State<Shared>) -> Response {
-    match app.db().and_then(|c| Ok(c.query_row("SELECT 1", [], |r| r.get::<_, i64>(0))?)) {
-        Ok(_) => (StatusCode::OK, "ok\n").into_response(),
-        Err(e) => (StatusCode::SERVICE_UNAVAILABLE, format!("database: {e:#}\n")).into_response(),
+    match app
+        .db()
+        .and_then(|c| Ok(c.query_row("SELECT 1", [], |r| r.get::<_, i64>(0))?))
+    {
+        Ok(_) => (StatusCode::OK, format!("ok {}\n", crate::version::long())).into_response(),
+        Err(e) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("database: {e:#}\n"),
+        )
+            .into_response(),
     }
 }
 
@@ -159,25 +193,62 @@ macro_rules! templates {
 
 fn templates() -> Result<Environment<'static>> {
     let mut env = Environment::new();
-    templates!(env, "base.html", "login.html", "albums.html", "album.html", "artists.html", "genres.html", "search.html", "review.html", "review_disc.html", "split.html", "edit.html", "collections.html", "playlists.html", "playlist.html", "guide.html", "users.html", "history.html");
+    templates!(
+        env,
+        "base.html",
+        "login.html",
+        "albums.html",
+        "album.html",
+        "artists.html",
+        "genres.html",
+        "search.html",
+        "review.html",
+        "review_disc.html",
+        "split.html",
+        "edit.html",
+        "collections.html",
+        "playlists.html",
+        "playlist.html",
+        "guide.html",
+        "users.html",
+        "history.html"
+    );
+    env.add_global("version", crate::version::long());
     env.add_filter("q", |s: String| library::encode(&s));
     env.add_filter("dur", |secs: f64| {
         let s = secs.round() as u64;
-        if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+        if s >= 3600 {
+            format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+        } else {
+            format!("{}:{:02}", s / 60, s % 60)
+        }
     });
     Ok(env)
 }
 
 async fn static_file(Path(name): Path<String>) -> Response {
     let (body, mime): (&'static str, &str) = match name.as_str() {
-        "htmx.min.js" => (include_str!("../../web/static/htmx.min.js"), "text/javascript"),
-        "player.js" => (include_str!("../../web/static/player.js"), "text/javascript"),
+        "htmx.min.js" => (
+            include_str!("../../web/static/htmx.min.js"),
+            "text/javascript",
+        ),
+        "player.js" => (
+            include_str!("../../web/static/player.js"),
+            "text/javascript",
+        ),
         "split.js" => (include_str!("../../web/static/split.js"), "text/javascript"),
         "cover.js" => (include_str!("../../web/static/cover.js"), "text/javascript"),
         "app.css" => (include_str!("../../web/static/app.css"), "text/css"),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
-    ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "no-cache")], body).into_response()
+    (
+        [
+            (header::CONTENT_TYPE, mime),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 /// Any error becomes a 500 with the message; details go to the log.
@@ -192,7 +263,11 @@ impl<E: Into<anyhow::Error>> From<E> for AppError {
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         eprintln!("error: {:#}", self.0);
-        (StatusCode::INTERNAL_SERVER_ERROR, format!("Something went wrong: {:#}", self.0)).into_response()
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Something went wrong: {:#}", self.0),
+        )
+            .into_response()
     }
 }
 

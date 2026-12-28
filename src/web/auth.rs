@@ -58,23 +58,33 @@ fn unauthorized(parts: &Parts) -> Response {
     let to = format!("/login?next={}", encode(next));
     if parts.headers.contains_key("hx-request") {
         let mut r = StatusCode::OK.into_response();
-        r.headers_mut().insert("hx-redirect", HeaderValue::from_str(&to).unwrap_or(HeaderValue::from_static("/login")));
+        r.headers_mut().insert(
+            "hx-redirect",
+            HeaderValue::from_str(&to).unwrap_or(HeaderValue::from_static("/login")),
+        );
         return r;
     }
     Redirect::to(&to).into_response()
 }
 
 fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).find_map(|kv| {
-        let (k, v) = kv.trim().split_once('=')?;
-        (k == name).then_some(v)
-    })
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|kv| {
+            let (k, v) = kv.trim().split_once('=')?;
+            (k == name).then_some(v)
+        })
 }
 
 fn encode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => (b as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                (b as char).to_string()
+            }
             _ => format!("%{b:02X}"),
         })
         .collect()
@@ -93,7 +103,10 @@ pub struct NextQuery {
     next: Option<String>,
 }
 
-pub async fn login_page(State(app): State<Shared>, Query(q): Query<NextQuery>) -> Result<Response, AppError> {
+pub async fn login_page(
+    State(app): State<Shared>,
+    Query(q): Query<NextQuery>,
+) -> Result<Response, AppError> {
     let ctx = minijinja::context! { next => safe_next(q.next.as_deref()), error => false };
     Ok(app.render("login.html", ctx)?.into_response())
 }
@@ -105,49 +118,82 @@ pub struct LoginForm {
     next: Option<String>,
 }
 
-pub async fn login(State(app): State<Shared>, headers: HeaderMap, Form(f): Form<LoginForm>) -> Result<Response, AppError> {
+pub async fn login(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    Form(f): Form<LoginForm>,
+) -> Result<Response, AppError> {
     let conn = app.db()?;
     let found: Option<(i64, String)> = conn
-        .query_row("SELECT id, password_hash FROM user WHERE name = ?", [f.name.trim()], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_row(
+            "SELECT id, password_hash FROM user WHERE name = ?",
+            [f.name.trim()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .optional()?;
-    let ok = found.as_ref().is_some_and(|(_, hash)| Argon2::default().verify_password(f.password.as_bytes(), hash.as_str()).is_ok());
+    let ok = found.as_ref().is_some_and(|(_, hash)| {
+        Argon2::default()
+            .verify_password(f.password.as_bytes(), hash.as_str())
+            .is_ok()
+    });
     let next = safe_next(f.next.as_deref()).to_string();
     let Some((user_id, _)) = found.filter(|_| ok) else {
         let ctx = minijinja::context! { next => next, error => true, name => f.name };
         return Ok((StatusCode::UNAUTHORIZED, app.render("login.html", ctx)?).into_response());
     };
     let token = random_token()?;
-    conn.execute("INSERT INTO session (token, user_id) VALUES (?, ?)", params![token, user_id])?;
+    conn.execute(
+        "INSERT INTO session (token, user_id) VALUES (?, ?)",
+        params![token, user_id],
+    )?;
     // Secure only when Traefik says the browser used HTTPS; plain HTTP on the LAN still works.
-    let https = headers.get("x-forwarded-proto").is_some_and(|v| v.as_bytes() == b"https");
+    let https = headers
+        .get("x-forwarded-proto")
+        .is_some_and(|v| v.as_bytes() == b"https");
     let cookie = format!(
         "{COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000{}",
         if https { "; Secure" } else { "" }
     );
     let mut r = Redirect::to(&next).into_response();
-    r.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_str(&cookie)?);
+    r.headers_mut()
+        .insert(header::SET_COOKIE, HeaderValue::from_str(&cookie)?);
     Ok(r)
 }
 
 pub async fn logout(State(app): State<Shared>, headers: HeaderMap) -> Result<Response, AppError> {
     if let Some(token) = cookie(&headers, COOKIE) {
-        app.db()?.execute("DELETE FROM session WHERE token = ?", [token])?;
+        app.db()?
+            .execute("DELETE FROM session WHERE token = ?", [token])?;
     }
     let mut r = Redirect::to("/login").into_response();
-    r.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_static("khz_session=; Path=/; Max-Age=0"));
+    r.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_static("khz_session=; Path=/; Max-Age=0"),
+    );
     Ok(r)
 }
 
 /// Create the user, or reset their password. `admin` is only changed when given.
-pub fn set_password(conn: &Connection, name: &str, password: &str, admin: Option<bool>) -> Result<bool> {
+pub fn set_password(
+    conn: &Connection,
+    name: &str,
+    password: &str,
+    admin: Option<bool>,
+) -> Result<bool> {
     if name.trim().is_empty() {
         bail!("the user name is empty");
     }
     if password.chars().count() < 8 {
         bail!("use a password of at least 8 characters");
     }
-    let hash = Argon2::default().hash_password(password.as_bytes()).map_err(|e| anyhow::anyhow!("hashing: {e}"))?.to_string();
-    let existed: bool = conn.query_row("SELECT count(*) FROM user WHERE name = ?", [name], |r| r.get(0))?;
+    let hash = Argon2::default()
+        .hash_password(password.as_bytes())
+        .map_err(|e| anyhow::anyhow!("hashing: {e}"))?
+        .to_string();
+    let existed: bool =
+        conn.query_row("SELECT count(*) FROM user WHERE name = ?", [name], |r| {
+            r.get(0)
+        })?;
     conn.execute(
         "INSERT INTO user (name, password_hash, admin) VALUES (?1, ?2, coalesce(?3, 0))
          ON CONFLICT (name) DO UPDATE SET password_hash = ?2, admin = coalesce(?3, admin)",
@@ -163,7 +209,10 @@ pub fn set_password(conn: &Connection, name: &str, password: &str, admin: Option
     }
     if existed {
         // A new password signs out every old session.
-        conn.execute("DELETE FROM session WHERE user_id = (SELECT id FROM user WHERE name = ?)", [name])?;
+        conn.execute(
+            "DELETE FROM session WHERE user_id = (SELECT id FROM user WHERE name = ?)",
+            [name],
+        )?;
     }
     Ok(!existed)
 }
@@ -183,7 +232,10 @@ mod tests {
     #[test]
     fn cookies_parse() {
         let mut h = HeaderMap::new();
-        h.insert(header::COOKIE, HeaderValue::from_static("a=1; khz_session=abc; b=2"));
+        h.insert(
+            header::COOKIE,
+            HeaderValue::from_static("a=1; khz_session=abc; b=2"),
+        );
         assert_eq!(cookie(&h, COOKIE), Some("abc"));
     }
 }

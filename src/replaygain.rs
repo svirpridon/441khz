@@ -24,19 +24,31 @@ pub fn measure_album(paths: &[impl AsRef<Path>]) -> Result<AlbumGain> {
     let mut tracks = Vec::with_capacity(paths.len());
     for p in paths {
         let (meter, peak) = measure(p.as_ref())?;
-        tracks.push(Gain { track_gain: REFERENCE_LUFS - meter.loudness_global()?, track_peak: peak });
+        tracks.push(Gain {
+            track_gain: REFERENCE_LUFS - meter.loudness_global()?,
+            track_peak: peak,
+        });
         meters.push(meter);
     }
     let album = EbuR128::loudness_global_multiple(meters.iter())?;
     let album_peak = tracks.iter().map(|t| t.track_peak).fold(0.0, f64::max);
-    Ok(AlbumGain { tracks, album_gain: REFERENCE_LUFS - album, album_peak })
+    Ok(AlbumGain {
+        tracks,
+        album_gain: REFERENCE_LUFS - album,
+        album_peak,
+    })
 }
 
 fn measure(path: &Path) -> Result<(EbuR128, f64)> {
-    let mut reader = claxon::FlacReader::open(path).with_context(|| format!("decoding {}", path.display()))?;
+    let mut reader =
+        claxon::FlacReader::open(path).with_context(|| format!("decoding {}", path.display()))?;
     let info = reader.streaminfo();
     if info.bits_per_sample != 16 {
-        bail!("{}: {}-bit audio not supported", path.display(), info.bits_per_sample);
+        bail!(
+            "{}: {}-bit audio not supported",
+            path.display(),
+            info.bits_per_sample
+        );
     }
     let channels = info.channels;
     let mut meter = EbuR128::new(channels, info.sample_rate, Mode::I | Mode::SAMPLE_PEAK)?;
@@ -46,7 +58,12 @@ fn measure(path: &Path) -> Result<(EbuR128, f64)> {
     let mut done: u64 = 0;
     while let Some(block) = blocks.read_next_or_eof(buffer).with_context(|| {
         let at = done / info.sample_rate as u64;
-        format!("{} is damaged at {}:{:02}", path.display(), at / 60, at % 60)
+        format!(
+            "{} is damaged at {}:{:02}",
+            path.display(),
+            at / 60,
+            at % 60
+        )
     })? {
         done += block.duration() as u64;
         frames.clear();
@@ -58,7 +75,11 @@ fn measure(path: &Path) -> Result<(EbuR128, f64)> {
         meter.add_frames_i16(&frames)?;
         buffer = block.into_buffer();
     }
-    let peak = (0..channels).map(|c| meter.sample_peak(c)).collect::<Result<Vec<_>, _>>()?.into_iter().fold(0.0, f64::max);
+    let peak = (0..channels)
+        .map(|c| meter.sample_peak(c))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .fold(0.0, f64::max);
     Ok((meter, peak))
 }
 

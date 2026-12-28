@@ -5,8 +5,9 @@ use anyhow::Result;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub const AUDIO_EXTENSIONS: &[&str] =
-    &["flac", "mp3", "wav", "m4a", "aac", "ogg", "opus", "wma", "ape", "wv", "aiff", "aif"];
+pub const AUDIO_EXTENSIONS: &[&str] = &[
+    "flac", "mp3", "wav", "m4a", "aac", "ogg", "opus", "wma", "ape", "wv", "aiff", "aif",
+];
 
 pub type Tags = BTreeMap<String, Vec<String>>;
 
@@ -30,7 +31,11 @@ pub struct Stream {
 
 impl SourceFile {
     pub fn tag(&self, key: &str) -> Option<&str> {
-        self.tags.get(key).and_then(|v| v.first()).map(|s| s.trim()).filter(|s| !s.is_empty())
+        self.tags
+            .get(key)
+            .and_then(|v| v.first())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
     }
 
     fn file_name(&self) -> &str {
@@ -39,15 +44,23 @@ impl SourceFile {
 
     /// Track number from the tag (`"03"`, `"3/12"`), else from the file name.
     pub fn track_number(&self) -> Option<u32> {
-        self.tag("TRACKNUMBER").and_then(leading_int).or_else(|| match name_prefix(self.file_name()) {
-            Some((_, t)) => Some(t),
-            None => leading_int(self.file_name()),
+        self.tag("TRACKNUMBER").and_then(leading_int).or_else(|| {
+            match name_prefix(self.file_name()) {
+                Some((_, t)) => Some(t),
+                None => leading_int(self.file_name()),
+            }
         })
     }
 
     fn disc_key(&self) -> (String, String) {
-        let tag = self.tag("DISCNUMBER").and_then(leading_int).map(|d| d.to_string()).unwrap_or_default();
-        let name = name_prefix(self.file_name()).map(|(d, _)| d.to_string()).unwrap_or_default();
+        let tag = self
+            .tag("DISCNUMBER")
+            .and_then(leading_int)
+            .map(|d| d.to_string())
+            .unwrap_or_default();
+        let name = name_prefix(self.file_name())
+            .map(|(d, _)| d.to_string())
+            .unwrap_or_default();
         (tag, name)
     }
 }
@@ -81,12 +94,17 @@ pub fn read_file(path: &Path) -> Result<SourceFile> {
             channels: s.num_channels,
             bits: s.bits_per_sample,
             samples: s.total_samples,
-            md5: Some(s.md5.iter().map(|b| format!("{b:02x}")).collect::<String>())
-                .filter(|_| s.md5.iter().any(|&b| b != 0)),
+            md5: s
+                .md5
+                .iter()
+                .any(|&b| b != 0)
+                .then(|| s.md5.iter().map(|b| format!("{b:02x}")).collect::<String>()),
         });
         if let Some(vc) = tag.vorbis_comments() {
             for (k, v) in &vc.comments {
-                tags.entry(k.to_uppercase()).or_default().extend(v.iter().cloned());
+                tags.entry(k.to_uppercase())
+                    .or_default()
+                    .extend(v.iter().cloned());
             }
         }
     } else if !format.is_empty() {
@@ -106,17 +124,26 @@ pub fn read_file(path: &Path) -> Result<SourceFile> {
                 for item in tag.items() {
                     let key = item.key().map_key(lofty::tag::TagType::VorbisComments);
                     if let (Some(k), Some(v)) = (key, item.value().text()) {
-                        tags.entry(k.to_uppercase()).or_default().push(v.to_string());
+                        tags.entry(k.to_uppercase())
+                            .or_default()
+                            .push(v.to_string());
                     }
                 }
             }
         }
     }
-    Ok(SourceFile { path: path.to_path_buf(), format, stream, tags })
+    Ok(SourceFile {
+        path: path.to_path_buf(),
+        format,
+        stream,
+        tags,
+    })
 }
 
 pub fn extension(path: &Path) -> Option<String> {
-    path.extension().and_then(|e| e.to_str()).map(str::to_lowercase)
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_lowercase)
 }
 
 pub fn is_audio(path: &Path) -> bool {
@@ -147,10 +174,21 @@ pub struct Duplicate {
 /// numbers still repeat) by TRACKTOTAL.
 pub fn split_discs(mut files: Vec<SourceFile>) -> Vec<DiscFiles> {
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    let (files, mut dups) = drop_duplicates(files, |f| f.stream.as_ref().and_then(|s| s.md5.clone()), true);
+    let (files, mut dups) = drop_duplicates(
+        files,
+        |f| f.stream.as_ref().and_then(|s| s.md5.clone()),
+        true,
+    );
     let (files, rerips) = drop_duplicates(
         files,
-        |f| Some(format!("{:?}/{:?}/{:?}", f.disc_key(), f.track_number()?, f.stream.as_ref()?.samples)),
+        |f| {
+            Some(format!(
+                "{:?}/{:?}/{:?}",
+                f.disc_key(),
+                f.track_number()?,
+                f.stream.as_ref()?.samples
+            ))
+        },
         false,
     );
     dups.extend(rerips);
@@ -161,13 +199,20 @@ pub fn split_discs(mut files: Vec<SourceFile>) -> Vec<DiscFiles> {
     let mut discs = Vec::new();
     for ((tag, name), group) in groups {
         let label = Some(if tag.is_empty() { name } else { tag }).filter(|l| !l.is_empty());
-        let parts = if has_repeats(&group) { split_by_tracktotal(group) } else { vec![group] };
+        let parts = if has_repeats(&group) {
+            split_by_tracktotal(group)
+        } else {
+            vec![group]
+        };
         for part in parts {
             discs.push(order(label.clone(), part));
         }
     }
     for dup in dups {
-        if let Some(d) = discs.iter_mut().find(|d| d.files.iter().any(|f| f.path == dup.kept)) {
+        if let Some(d) = discs
+            .iter_mut()
+            .find(|d| d.files.iter().any(|f| f.path == dup.kept))
+        {
             d.duplicates.push(dup);
         }
     }
@@ -188,7 +233,10 @@ fn drop_duplicates(
     }
     let mut drop = std::collections::HashMap::new();
     for idx in by_key.values().filter(|v| v.len() > 1) {
-        let keep = *idx.iter().max_by_key(|&&i| (files[i].tags.len(), std::cmp::Reverse(i))).unwrap();
+        let keep = *idx
+            .iter()
+            .max_by_key(|&&i| (files[i].tags.len(), std::cmp::Reverse(i)))
+            .unwrap();
         for &i in idx.iter().filter(|&&i| i != keep) {
             drop.insert(i, files[keep].path.clone());
         }
@@ -197,7 +245,11 @@ fn drop_duplicates(
     let mut dups = Vec::new();
     for (i, f) in files.into_iter().enumerate() {
         match drop.remove(&i) {
-            Some(k) => dups.push(Duplicate { dropped: f.path, kept: k, identical }),
+            Some(k) => dups.push(Duplicate {
+                dropped: f.path,
+                kept: k,
+                identical,
+            }),
             None => kept.push(f),
         }
     }
@@ -206,13 +258,20 @@ fn drop_duplicates(
 
 fn has_repeats(files: &[SourceFile]) -> bool {
     let mut seen = std::collections::HashSet::new();
-    files.iter().filter_map(SourceFile::track_number).any(|n| !seen.insert(n))
+    files
+        .iter()
+        .filter_map(SourceFile::track_number)
+        .any(|n| !seen.insert(n))
 }
 
 fn split_by_tracktotal(files: Vec<SourceFile>) -> Vec<Vec<SourceFile>> {
     let mut by_total: BTreeMap<String, Vec<SourceFile>> = BTreeMap::new();
     for f in files {
-        let total = f.tag("TRACKTOTAL").or_else(|| f.tag("TOTALTRACKS")).unwrap_or("").to_string();
+        let total = f
+            .tag("TRACKTOTAL")
+            .or_else(|| f.tag("TOTALTRACKS"))
+            .unwrap_or("")
+            .to_string();
         by_total.entry(total).or_default().push(f);
     }
     if by_total.len() < 2 {
@@ -230,9 +289,17 @@ fn order(label: Option<String>, mut files: Vec<SourceFile>) -> DiscFiles {
     let expected: Vec<Option<u32>> = (1..=files.len() as u32).map(Some).collect();
     // TRACKTOTAL more than one above the file count means tracks are missing. Exactly
     // one above is left alone: enhanced CDs often count their data track.
-    let total = files.first().and_then(|f| f.tag("TRACKTOTAL")).and_then(leading_int);
+    let total = files
+        .first()
+        .and_then(|f| f.tag("TRACKTOTAL"))
+        .and_then(leading_int);
     let partial = total.is_some_and(|t| t as usize > files.len() + 1);
-    DiscFiles { label, bad_numbering: numbers != expected || partial, files, duplicates: Vec::new() }
+    DiscFiles {
+        label,
+        bad_numbering: numbers != expected || partial,
+        files,
+        duplicates: Vec::new(),
+    }
 }
 
 #[cfg(test)]
@@ -244,7 +311,10 @@ mod tests {
             path: PathBuf::from(format!("/x/{name}")),
             format: "flac".into(),
             stream: None,
-            tags: tags.iter().map(|(k, v)| (k.to_string(), vec![v.to_string()])).collect(),
+            tags: tags
+                .iter()
+                .map(|(k, v)| (k.to_string(), vec![v.to_string()]))
+                .collect(),
         }
     }
 
@@ -281,9 +351,18 @@ mod tests {
     fn splits_two_discs_sharing_a_name_prefix_by_tracktotal() {
         // Sunset Boulevard: both discs named "1-NN", told apart only by TRACKTOTAL.
         let d = split_discs(vec![
-            file("1-01 Prologue.flac", &[("TRACKNUMBER", "01"), ("TRACKTOTAL", "2")]),
-            file("1-01 Sunset Boulevard.flac", &[("TRACKNUMBER", "01"), ("TRACKTOTAL", "1")]),
-            file("1-02 Lunch.flac", &[("TRACKNUMBER", "02"), ("TRACKTOTAL", "2")]),
+            file(
+                "1-01 Prologue.flac",
+                &[("TRACKNUMBER", "01"), ("TRACKTOTAL", "2")],
+            ),
+            file(
+                "1-01 Sunset Boulevard.flac",
+                &[("TRACKNUMBER", "01"), ("TRACKTOTAL", "1")],
+            ),
+            file(
+                "1-02 Lunch.flac",
+                &[("TRACKNUMBER", "02"), ("TRACKTOTAL", "2")],
+            ),
         ]);
         assert_eq!(d.len(), 2);
         assert!(d.iter().all(|x| !x.bad_numbering));
@@ -292,12 +371,21 @@ mod tests {
     #[test]
     fn drops_bit_identical_duplicates() {
         let with_md5 = |mut f: SourceFile, md5: &str| {
-            f.stream = Some(Stream { sample_rate: 44100, channels: 2, bits: 16, samples: 588, md5: Some(md5.into()) });
+            f.stream = Some(Stream {
+                sample_rate: 44100,
+                channels: 2,
+                bits: 16,
+                samples: 588,
+                md5: Some(md5.into()),
+            });
             f
         };
         let d = split_discs(vec![
             with_md5(file("1-01 a.flac", &[("TRACKNUMBER", "1")]), "aa"),
-            with_md5(file("1-02 It's.flac", &[("TRACKNUMBER", "2"), ("TITLE", "It's")]), "bb"),
+            with_md5(
+                file("1-02 It's.flac", &[("TRACKNUMBER", "2"), ("TITLE", "It's")]),
+                "bb",
+            ),
             with_md5(file("1-02 Its.flac", &[("TRACKNUMBER", "2")]), "bb"),
         ]);
         assert_eq!(d.len(), 1);
@@ -310,7 +398,13 @@ mod tests {
     #[test]
     fn drops_rerips_of_the_same_track() {
         let with = |mut f: SourceFile, md5: &str, samples: u64| {
-            f.stream = Some(Stream { sample_rate: 44100, channels: 2, bits: 16, samples, md5: Some(md5.into()) });
+            f.stream = Some(Stream {
+                sample_rate: 44100,
+                channels: 2,
+                bits: 16,
+                samples,
+                md5: Some(md5.into()),
+            });
             f
         };
         let d = split_discs(vec![
@@ -325,10 +419,19 @@ mod tests {
 
     #[test]
     fn single_track_of_a_bigger_disc_is_partial() {
-        let d = split_discs(vec![file("01 x.flac", &[("TRACKNUMBER", "1"), ("TRACKTOTAL", "13")])]);
+        let d = split_discs(vec![file(
+            "01 x.flac",
+            &[("TRACKNUMBER", "1"), ("TRACKTOTAL", "13")],
+        )]);
         assert!(d[0].bad_numbering);
-        let d = split_discs(vec![file("01 x.flac", &[("TRACKNUMBER", "1"), ("TRACKTOTAL", "2")])]);
-        assert!(!d[0].bad_numbering, "one over is the enhanced-CD data track case");
+        let d = split_discs(vec![file(
+            "01 x.flac",
+            &[("TRACKNUMBER", "1"), ("TRACKTOTAL", "2")],
+        )]);
+        assert!(
+            !d[0].bad_numbering,
+            "one over is the enhanced-CD data track case"
+        );
     }
 
     #[test]

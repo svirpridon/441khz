@@ -7,10 +7,10 @@ use super::library::encode;
 use super::{AppError, Shared, not_found};
 use crate::import::rewrite_tags;
 use crate::scan;
+use axum::Form;
 use axum::extract::{Multipart, Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::Form;
 use minijinja::value::Serde;
 use rusqlite::{Connection, params};
 use serde::Serialize;
@@ -44,7 +44,10 @@ fn folders(conn: &Connection, key: &str) -> anyhow::Result<Vec<(String, Option<i
 }
 
 /// file → its tags, for the album's files (one row per file, split or not).
-fn file_tags(conn: &Connection, folder: &str) -> anyhow::Result<Vec<(String, String, i64, bool, BTreeMap<String, Vec<String>>)>> {
+fn file_tags(
+    conn: &Connection,
+    folder: &str,
+) -> anyhow::Result<Vec<(String, String, i64, bool, BTreeMap<String, Vec<String>>)>> {
     let rows: Vec<(String, String, i64, i64, String)> = conn
         .prepare(
             "SELECT file, min(id), position, max(segment IS NOT NULL), min(tags) FROM track WHERE folder = ?
@@ -53,17 +56,30 @@ fn file_tags(conn: &Connection, folder: &str) -> anyhow::Result<Vec<(String, Str
         .query_map([folder], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
         .collect::<rusqlite::Result<_>>()?;
     rows.into_iter()
-        .map(|(file, id, pos, split, tags)| Ok((file, id, pos, split != 0, serde_json::from_str(&tags)?)))
+        .map(|(file, id, pos, split, tags)| {
+            Ok((file, id, pos, split != 0, serde_json::from_str(&tags)?))
+        })
         .collect()
 }
 
 fn first(tags: &BTreeMap<String, Vec<String>>, k: &str) -> String {
-    tags.get(k).and_then(|v| v.first()).cloned().unwrap_or_default()
+    tags.get(k)
+        .and_then(|v| v.first())
+        .cloned()
+        .unwrap_or_default()
 }
 
-pub async fn page(State(app): State<Shared>, user: User, Path(key): Path<String>) -> Result<Response, AppError> {
+pub async fn page(
+    State(app): State<Shared>,
+    user: User,
+    Path(key): Path<String>,
+) -> Result<Response, AppError> {
     if !user.admin {
-        return Ok((axum::http::StatusCode::FORBIDDEN, "Only an admin can do that.").into_response());
+        return Ok((
+            axum::http::StatusCode::FORBIDDEN,
+            "Only an admin can do that.",
+        )
+            .into_response());
     }
     let conn = app.db()?;
     let fs = folders(&conn, &key)?;
@@ -88,7 +104,11 @@ pub async fn page(State(app): State<Shared>, user: User, Path(key): Path<String>
                 split,
             })
             .collect();
-        discs.push(EditDisc { folder, medium, tracks });
+        discs.push(EditDisc {
+            folder,
+            medium,
+            tracks,
+        });
     }
     let t = album_tags.unwrap_or_default();
     let genre = t.get("GENRE").map(|g| g.join("; ")).unwrap_or_default();
@@ -110,7 +130,13 @@ pub async fn page(State(app): State<Shared>, user: User, Path(key): Path<String>
 }
 
 fn admin_only(user: &User) -> Option<Response> {
-    (!user.admin).then(|| (StatusCode::FORBIDDEN, "Only an admin can change the library.").into_response())
+    (!user.admin).then(|| {
+        (
+            StatusCode::FORBIDDEN,
+            "Only an admin can change the library.",
+        )
+            .into_response()
+    })
 }
 
 fn back(key: &str, msg: Result<String, String>) -> Response {
@@ -130,8 +156,15 @@ fn changes(
     artist: Option<&str>,
 ) -> BTreeMap<&'static str, Vec<String>> {
     let mut out = BTreeMap::new();
-    let mut want: Vec<(&'static str, Vec<String>)> = album.iter().map(|(k, v)| (*k, v.clone())).collect();
-    let one = |s: &str| if s.trim().is_empty() { Vec::new() } else { vec![s.trim().to_string()] };
+    let mut want: Vec<(&'static str, Vec<String>)> =
+        album.iter().map(|(k, v)| (*k, v.clone())).collect();
+    let one = |s: &str| {
+        if s.trim().is_empty() {
+            Vec::new()
+        } else {
+            vec![s.trim().to_string()]
+        }
+    };
     if let Some(t) = title {
         want.push(("TITLE", one(t)));
     }
@@ -155,20 +188,42 @@ fn changes(
     out
 }
 
-pub async fn save(State(app): State<Shared>, user: User, Path(key): Path<String>, Form(fields): Form<Vec<(String, String)>>) -> Result<Response, AppError> {
+pub async fn save(
+    State(app): State<Shared>,
+    user: User,
+    Path(key): Path<String>,
+    Form(fields): Form<Vec<(String, String)>>,
+) -> Result<Response, AppError> {
     if let Some(r) = admin_only(&user) {
         return Ok(r);
     }
     let get = |k: &str| fields.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
-    let one = |s: &str| if s.trim().is_empty() { Vec::new() } else { vec![s.trim().to_string()] };
+    let one = |s: &str| {
+        if s.trim().is_empty() {
+            Vec::new()
+        } else {
+            vec![s.trim().to_string()]
+        }
+    };
     let mut album: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
-    for (field, tag) in [("album", "ALBUM"), ("albumartist", "ALBUMARTIST"), ("date", "DATE")] {
+    for (field, tag) in [
+        ("album", "ALBUM"),
+        ("albumartist", "ALBUMARTIST"),
+        ("date", "DATE"),
+    ] {
         if let Some(v) = get(field) {
             album.insert(tag, one(v));
         }
     }
     if let Some(g) = get("genre") {
-        album.insert("GENRE", g.split(';').map(str::trim).filter(|g| !g.is_empty()).map(str::to_string).collect());
+        album.insert(
+            "GENRE",
+            g.split(';')
+                .map(str::trim)
+                .filter(|g| !g.is_empty())
+                .map(str::to_string)
+                .collect(),
+        );
     }
     let per_file: BTreeMap<String, (Option<String>, Option<String>)> = {
         let mut m: BTreeMap<String, (Option<String>, Option<String>)> = BTreeMap::new();
@@ -205,7 +260,11 @@ pub async fn save(State(app): State<Shared>, user: User, Path(key): Path<String>
         }
         let folders: Vec<String> = fs.into_iter().map(|f| f.0).collect();
         scan::rescan(&app.cfg, &mut conn, &folders)?;
-        Ok(if files == 0 { "Nothing changed.".into() } else { format!("Saved {tags_written} tag changes in {files} files.") })
+        Ok(if files == 0 {
+            "Nothing changed.".into()
+        } else {
+            format!("Saved {tags_written} tag changes in {files} files.")
+        })
     })
     .await?;
     Ok(back(&key, result.map_err(|e| format!("{e:#}"))))
@@ -228,7 +287,11 @@ fn fetch_image(url: &str) -> anyhow::Result<Vec<u8>> {
         if resp.status() != 200 {
             anyhow::bail!("{u} answered HTTP {}", resp.status());
         }
-        Ok(resp.body_mut().with_config().limit(MAX_COVER as u64).read_to_vec()?)
+        Ok(resp
+            .body_mut()
+            .with_config()
+            .limit(MAX_COVER as u64)
+            .read_to_vec()?)
     };
     let body = get(url)?;
     if image_ext(&body).is_some() {
@@ -236,7 +299,9 @@ fn fetch_image(url: &str) -> anyhow::Result<Vec<u8>> {
     }
     let html = String::from_utf8_lossy(&body);
     let Some(img) = share_image(&html) else {
-        anyhow::bail!("that page doesn't name a cover image; open the image itself and copy its address");
+        anyhow::bail!(
+            "that page doesn't name a cover image; open the image itself and copy its address"
+        );
     };
     let img = resolve(url, &img);
     let body = get(&img)?;
@@ -253,17 +318,21 @@ fn share_image(html: &str) -> Option<String> {
         let i = lower.find(&format!("{name}="))? + name.len() + 1;
         let rest = &tag[i..];
         let q = rest.chars().next()?;
-        let v = if q == '"' || q == '\'' { rest[1..].split(q).next()? } else { rest.split([' ', '>']).next()?.trim_end_matches('/') };
+        let v = if q == '"' || q == '\'' {
+            rest[1..].split(q).next()?
+        } else {
+            rest.split([' ', '>']).next()?.trim_end_matches('/')
+        };
         Some(v.replace("&amp;", "&"))
     };
     for want in ["og:image:secure_url", "og:image", "twitter:image"] {
         for (i, _) in html.match_indices("<meta") {
             let tag = &html[i..html[i..].find('>').map_or(html.len(), |e| i + e + 1)];
             let key = attr(tag, "property").or_else(|| attr(tag, "name"));
-            if key.as_deref().is_some_and(|k| k.eq_ignore_ascii_case(want)) {
-                if let Some(c) = attr(tag, "content").filter(|c| !c.is_empty()) {
-                    return Some(c);
-                }
+            if key.as_deref().is_some_and(|k| k.eq_ignore_ascii_case(want))
+                && let Some(c) = attr(tag, "content").filter(|c| !c.is_empty())
+            {
+                return Some(c);
             }
         }
     }
@@ -303,7 +372,12 @@ fn image_ext(b: &[u8]) -> Option<&'static str> {
 
 /// A new cover for every disc of the album: written as `cover.<ext>`, other `cover.*`
 /// files removed, `no_cover` flags closed.
-pub async fn cover(State(app): State<Shared>, user: User, Path(key): Path<String>, mut form: Multipart) -> Result<Response, AppError> {
+pub async fn cover(
+    State(app): State<Shared>,
+    user: User,
+    Path(key): Path<String>,
+    mut form: Multipart,
+) -> Result<Response, AppError> {
     if let Some(r) = admin_only(&user) {
         return Ok(r);
     }
@@ -311,7 +385,11 @@ pub async fn cover(State(app): State<Shared>, user: User, Path(key): Path<String
     while let Some(field) = form.next_field().await? {
         match field.name() {
             Some("cover") => bytes = Some(field.bytes().await?.to_vec()).filter(|b| !b.is_empty()),
-            Some("url") => url = Some(field.text().await?).map(|u| u.trim().to_string()).filter(|u| !u.is_empty()),
+            Some("url") => {
+                url = Some(field.text().await?)
+                    .map(|u| u.trim().to_string())
+                    .filter(|u| !u.is_empty())
+            }
             _ => {}
         }
     }
@@ -321,12 +399,19 @@ pub async fn cover(State(app): State<Shared>, user: User, Path(key): Path<String
             Ok(b) => b,
             Err(e) => return Ok(back(&key, Err(format!("{e:#}")))),
         },
-        (None, None) => return Ok(back(&key, Err("Choose, paste or link an image first.".into()))),
+        (None, None) => {
+            return Ok(back(
+                &key,
+                Err("Choose, paste or link an image first.".into()),
+            ));
+        }
     };
     if bytes.len() > MAX_COVER {
         return Ok(back(&key, Err("That image is over 20 MB.".into())));
     }
-    let Some(ext) = image_ext(&bytes) else { return Ok(back(&key, Err("Use a JPEG, PNG or WebP image.".into()))) };
+    let Some(ext) = image_ext(&bytes) else {
+        return Ok(back(&key, Err("Use a JPEG, PNG or WebP image.".into())));
+    };
     let k2 = key.clone();
     let result = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
         let _guard = app.writer.lock().unwrap_or_else(|p| p.into_inner());
@@ -339,7 +424,9 @@ pub async fn cover(State(app): State<Shared>, user: User, Path(key): Path<String
             }
             for e in std::fs::read_dir(&dir)? {
                 let p = e?.path();
-                if p.file_stem().is_some_and(|s| s == "cover") && p.extension().is_some_and(|x| x != ext) {
+                if p.file_stem().is_some_and(|s| s == "cover")
+                    && p.extension().is_some_and(|x| x != ext)
+                {
                     std::fs::remove_file(p)?;
                 }
             }
@@ -354,7 +441,11 @@ pub async fn cover(State(app): State<Shared>, user: User, Path(key): Path<String
             )?;
         }
         scan::rescan(&app.cfg, &mut conn, &fs)?;
-        Ok(format!("New cover saved for {} disc{}.", fs.len(), if fs.len() == 1 { "" } else { "s" }))
+        Ok(format!(
+            "New cover saved for {} disc{}.",
+            fs.len(),
+            if fs.len() == 1 { "" } else { "s" }
+        ))
     })
     .await?;
     Ok(back(&key, result.map_err(|e| format!("{e:#}"))))
@@ -375,7 +466,11 @@ mod tests {
         assert!(changes(&cur, &album, Some("New Sensation"), Some("INXS")).is_empty());
         let ch = changes(&cur, &album, Some("New Sensation "), Some("I.N.X.S."));
         assert_eq!(ch.get("ARTIST"), Some(&vec!["I.N.X.S.".to_string()]));
-        assert_eq!(ch.get("ARTISTSORT"), Some(&Vec::new()), "stale sort name dropped");
+        assert_eq!(
+            ch.get("ARTISTSORT"),
+            Some(&Vec::new()),
+            "stale sort name dropped"
+        );
         assert!(!ch.contains_key("TITLE"), "trailing space is not a change");
     }
 
@@ -383,12 +478,27 @@ mod tests {
     fn share_images() {
         let html = r#"<head><meta name="x" content="y"><meta property="og:image" content="https://shop.example/a&amp;b.jpg" />
             <meta name='twitter:image' content='/t.png'></head>"#;
-        assert_eq!(share_image(html).as_deref(), Some("https://shop.example/a&b.jpg"));
-        assert_eq!(share_image("<meta name=twitter:image content=/t.png>").as_deref(), Some("/t.png"));
+        assert_eq!(
+            share_image(html).as_deref(),
+            Some("https://shop.example/a&b.jpg")
+        );
+        assert_eq!(
+            share_image("<meta name=twitter:image content=/t.png>").as_deref(),
+            Some("/t.png")
+        );
         assert_eq!(share_image("<p>nothing</p>"), None);
-        assert_eq!(resolve("https://a.example/p/q.html", "/i.jpg"), "https://a.example/i.jpg");
-        assert_eq!(resolve("https://a.example/p/q.html", "i.jpg"), "https://a.example/p/i.jpg");
-        assert_eq!(resolve("https://a.example/p", "//cdn.example/i.jpg"), "https://cdn.example/i.jpg");
+        assert_eq!(
+            resolve("https://a.example/p/q.html", "/i.jpg"),
+            "https://a.example/i.jpg"
+        );
+        assert_eq!(
+            resolve("https://a.example/p/q.html", "i.jpg"),
+            "https://a.example/p/i.jpg"
+        );
+        assert_eq!(
+            resolve("https://a.example/p", "//cdn.example/i.jpg"),
+            "https://cdn.example/i.jpg"
+        );
     }
 
     #[test]

@@ -5,12 +5,18 @@ use crate::matching::{self, Local, Medium};
 use crate::mb::Mb;
 use anyhow::Result;
 use rusqlite::{Connection, params};
-use serde_json::Value;
 use serde::Serialize;
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// Flag codes this stage owns (cleared and recomputed on every decision).
-pub const CODES: &[&str] = &["not_in_musicbrainz", "weak_match", "ambiguous", "id_mismatch", "other_pressing"];
+pub const CODES: &[&str] = &[
+    "not_in_musicbrainz",
+    "weak_match",
+    "ambiguous",
+    "id_mismatch",
+    "other_pressing",
+];
 const EXACT_MIN_SCORE: f64 = 0.8;
 const EXACT_MARGIN: f64 = 0.1;
 /// Fuzzy (TOC-similar) hits are accepted when lengths and tags agree enough together:
@@ -59,18 +65,32 @@ struct Candidate {
 
 impl Candidate {
     fn fuzzy_ok(&self) -> bool {
-        let (Some(diff), Some(score)) = (self.max_diff_ms, self.score) else { return false };
-        FUZZY_RULES.iter().any(|&(tol, min)| diff <= tol && score >= min)
+        let (Some(diff), Some(score)) = (self.max_diff_ms, self.score) else {
+            return false;
+        };
+        FUZZY_RULES
+            .iter()
+            .any(|&(tol, min)| diff <= tol && score >= min)
     }
 
     fn pressing_ok(&self) -> bool {
-        self.score.is_some_and(|s| s >= PRESSING_MIN_SCORE) && self.max_diff_ms.is_some_and(|d| d <= PRESSING_MAX_DIFF_MS)
+        self.score.is_some_and(|s| s >= PRESSING_MIN_SCORE)
+            && self.max_diff_ms.is_some_and(|d| d <= PRESSING_MAX_DIFF_MS)
     }
 }
 
 enum Outcome {
-    Accept { release_id: String, medium: u32, via: &'static str, score: Option<f64>, note: Option<(&'static str, String)> },
-    Flag { code: &'static str, detail: String },
+    Accept {
+        release_id: String,
+        medium: u32,
+        via: &'static str,
+        score: Option<f64>,
+        note: Option<(&'static str, String)>,
+    },
+    Flag {
+        code: &'static str,
+        detail: String,
+    },
 }
 
 pub fn run(conn: &mut Connection, mb: &mut Mb, opts: &Options) -> Result<Summary> {
@@ -89,7 +109,13 @@ pub fn run(conn: &mut Connection, mb: &mut Mb, opts: &Options) -> Result<Summary
         };
         *summary.outcomes.entry(key).or_default() += 1;
         if (i + 1) % 25 == 0 {
-            eprintln!("  {}/{} ({} requests, {} cached)", i + 1, discs.len(), mb.requests, mb.cache_hits);
+            eprintln!(
+                "  {}/{} ({} requests, {} cached)",
+                i + 1,
+                discs.len(),
+                mb.requests,
+                mb.cache_hits
+            );
         }
     }
     Ok(summary)
@@ -130,13 +156,20 @@ fn pending(conn: &Connection, opts: &Options) -> Result<Vec<Disc>> {
     let mut out = Vec::new();
     for row in rows {
         let (id, folder, discid, toc, mb_album_id, album, artist) = row?;
-        if let Some(only) = &opts.folders {
-            if !only.contains(&folder) {
-                continue;
-            }
+        if let Some(only) = &opts.folders
+            && !only.contains(&folder)
+        {
+            continue;
         }
         let local = load_local(conn, id, album, artist)?;
-        out.push(Disc { id, folder, discid, toc, mb_album_id, local });
+        out.push(Disc {
+            id,
+            folder,
+            discid,
+            toc,
+            mb_album_id,
+            local,
+        });
         if opts.limit.is_some_and(|l| out.len() >= l) {
             break;
         }
@@ -144,17 +177,30 @@ fn pending(conn: &Connection, opts: &Options) -> Result<Vec<Disc>> {
     Ok(out)
 }
 
-pub fn load_local(conn: &Connection, disc_id: i64, album: Option<String>, artist: Option<String>) -> Result<Local> {
-    let mut stmt = conn.prepare("SELECT samples, tags FROM source_track WHERE disc_id = ? ORDER BY position")?;
+pub fn load_local(
+    conn: &Connection,
+    disc_id: i64,
+    album: Option<String>,
+    artist: Option<String>,
+) -> Result<Local> {
+    let mut stmt =
+        conn.prepare("SELECT samples, tags FROM source_track WHERE disc_id = ? ORDER BY position")?;
     let mut titles = Vec::new();
     let mut lengths_ms = Vec::new();
-    for row in stmt.query_map([disc_id], |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, String>(1)?)))? {
+    for row in stmt.query_map([disc_id], |r| {
+        Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, String>(1)?))
+    })? {
         let (samples, tags) = row?;
         let tags: BTreeMap<String, Vec<String>> = serde_json::from_str(&tags)?;
         titles.push(tags.get("TITLE").and_then(|v| v.first()).cloned());
         lengths_ms.push(samples.unwrap_or(0) as u64 * 1000 / 44_100);
     }
-    Ok(Local { album, artist, titles, lengths_ms })
+    Ok(Local {
+        album,
+        artist,
+        titles,
+        lengths_ms,
+    })
 }
 
 fn decide(conn: &Connection, mb: &mut Mb, d: &Disc) -> Result<Outcome> {
@@ -168,10 +214,10 @@ fn decide(conn: &Connection, mb: &mut Mb, d: &Disc) -> Result<Outcome> {
     let cands = candidates(d, &releases, exact);
 
     // An existing MusicBrainz ID that the TOC lookup confirms wins outright.
-    if let Some(existing) = &d.mb_album_id {
-        if let Some(c) = best(cands.iter().filter(|c| &c.release_id == existing)) {
-            return Ok(accept(c, "existing"));
-        }
+    if let Some(existing) = &d.mb_album_id
+        && let Some(c) = best(cands.iter().filter(|c| &c.release_id == existing))
+    {
+        return Ok(accept(c, "existing"));
     }
     if exact {
         let groups = by_group(&cands);
@@ -180,10 +226,16 @@ fn decide(conn: &Connection, mb: &mut Mb, d: &Disc) -> Result<Outcome> {
             // Tagged release isn't among the exact hits: fine if it's the same release
             // group (another pressing), suspicious otherwise.
             let tagged_group = release_group_of(conn, mb, existing)?;
-            if tagged_group.as_deref().is_some_and(|g| !groups.contains_key(g)) {
+            if tagged_group
+                .as_deref()
+                .is_some_and(|g| !groups.contains_key(g))
+            {
                 return Ok(Outcome::Flag {
                     code: "id_mismatch",
-                    detail: format!("tagged release {existing} is not what the Disc ID says: {}", list(&cands)),
+                    detail: format!(
+                        "tagged release {existing} is not what the Disc ID says: {}",
+                        list(&cands)
+                    ),
                 });
             }
         }
@@ -191,11 +243,18 @@ fn decide(conn: &Connection, mb: &mut Mb, d: &Disc) -> Result<Outcome> {
             return Ok(accept(top, "exact"));
         }
         let top_score = top.score.unwrap_or(0.0);
-        let runner_up = cands.iter().filter(|c| c.group != top.group).filter_map(|c| c.score).fold(0.0, f64::max);
+        let runner_up = cands
+            .iter()
+            .filter(|c| c.group != top.group)
+            .filter_map(|c| c.score)
+            .fold(0.0, f64::max);
         if top_score >= EXACT_MIN_SCORE && top_score - runner_up >= EXACT_MARGIN {
             return Ok(accept(top, "exact"));
         }
-        return Ok(Outcome::Flag { code: "ambiguous", detail: format!("Disc ID matches several albums: {}", list(&cands)) });
+        return Ok(Outcome::Flag {
+            code: "ambiguous",
+            detail: format!("Disc ID matches several albums: {}", list(&cands)),
+        });
     }
     // Fuzzy (TOC-similar) hits: only a suggestion unless the tags agree strongly.
     if let Some(top) = best(cands.iter().filter(|c| c.fuzzy_ok())) {
@@ -203,8 +262,11 @@ fn decide(conn: &Connection, mb: &mut Mb, d: &Disc) -> Result<Outcome> {
     }
     // Same album, another pressing: right release, its timing just isn't listed.
     if let Some(top) = best(cands.iter().filter(|c| c.pressing_ok())) {
-        let tracks: Vec<String> =
-            top.off.iter().map(|(n, d)| format!("{n} ({:+.1} s)", -(*d as f64) / 1000.0)).collect();
+        let tracks: Vec<String> = top
+            .off
+            .iter()
+            .map(|(n, d)| format!("{n} ({:+.1} s)", -(*d as f64) / 1000.0))
+            .collect();
         let detail = format!(
             "same album as \"{}\", another pressing: track{} {} differ from every pressing MusicBrainz lists. \
              Adding this Disc ID to MusicBrainz helps the next person.",
@@ -219,22 +281,37 @@ fn decide(conn: &Connection, mb: &mut Mb, d: &Disc) -> Result<Outcome> {
         return Ok(out);
     }
     // No usable TOC hit: try the tagged release directly.
-    if let Some(existing) = &d.mb_album_id {
-        if let Some(rel) = mb.get(conn, &format!("release/{existing}?inc=recordings+artist-credits+release-groups+discids"))? {
-            let cs = candidates(d, std::slice::from_ref(&rel), false);
-            if let Some(c) = best(cs.iter().filter(|c| c.max_diff_ms.is_some_and(|d| d <= EXISTING_TOLERANCE_MS))) {
-                return Ok(accept(c, "existing"));
-            }
-            return Ok(Outcome::Flag {
-                code: "id_mismatch",
-                detail: format!("tagged release {existing} has no medium matching these {} tracks", d.local.lengths_ms.len()),
-            });
+    if let Some(existing) = &d.mb_album_id
+        && let Some(rel) = mb.get(
+            conn,
+            &format!("release/{existing}?inc=recordings+artist-credits+release-groups+discids"),
+        )?
+    {
+        let cs = candidates(d, std::slice::from_ref(&rel), false);
+        if let Some(c) = best(
+            cs.iter()
+                .filter(|c| c.max_diff_ms.is_some_and(|d| d <= EXISTING_TOLERANCE_MS)),
+        ) {
+            return Ok(accept(c, "existing"));
         }
+        return Ok(Outcome::Flag {
+            code: "id_mismatch",
+            detail: format!(
+                "tagged release {existing} has no medium matching these {} tracks",
+                d.local.lengths_ms.len()
+            ),
+        });
     }
     if cands.is_empty() {
-        Ok(Outcome::Flag { code: "not_in_musicbrainz", detail: format!("no release has Disc ID {}", d.discid) })
+        Ok(Outcome::Flag {
+            code: "not_in_musicbrainz",
+            detail: format!("no release has Disc ID {}", d.discid),
+        })
     } else {
-        Ok(Outcome::Flag { code: "weak_match", detail: format!("only similar-timing releases: {}", list(&cands)) })
+        Ok(Outcome::Flag {
+            code: "weak_match",
+            detail: format!("only similar-timing releases: {}", list(&cands)),
+        })
     }
 }
 
@@ -262,10 +339,15 @@ fn candidate(local: &Local, m: &Medium, exact: bool) -> Candidate {
         rel["title"].as_str().unwrap_or("?"),
         matching::artist_credit(rel),
         rel["date"].as_str().unwrap_or("no date"),
-        rel["country"].as_str().map(|c| format!(", {c}")).unwrap_or_default(),
+        rel["country"]
+            .as_str()
+            .map(|c| format!(", {c}"))
+            .unwrap_or_default(),
         m.format.map(|f| format!(", {f}")).unwrap_or_default(),
         m.position,
-        matching::tag_score(local, m).map(|s| format!(" score {s:.2}")).unwrap_or_default(),
+        matching::tag_score(local, m)
+            .map(|s| format!(" score {s:.2}"))
+            .unwrap_or_default(),
     );
     Candidate {
         release_id: rel["id"].as_str().unwrap_or("").to_string(),
@@ -313,26 +395,57 @@ fn release_group_of(conn: &Connection, mb: &mut Mb, release: &str) -> Result<Opt
 }
 
 fn accept(c: &Candidate, via: &'static str) -> Outcome {
-    let via = if via == "exact" && !c.exact { "fuzzy" } else { via };
-    Outcome::Accept { release_id: c.release_id.clone(), medium: c.medium, via, score: c.score, note: None }
+    let via = if via == "exact" && !c.exact {
+        "fuzzy"
+    } else {
+        via
+    };
+    Outcome::Accept {
+        release_id: c.release_id.clone(),
+        medium: c.medium,
+        via,
+        score: c.score,
+        note: None,
+    }
 }
 
 fn list(cands: &[Candidate]) -> String {
     let mut seen = std::collections::HashSet::new();
-    let mut v: Vec<&Candidate> = cands.iter().filter(|c| seen.insert((&c.group, c.medium))).collect();
-    v.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
-    v.iter().take(4).map(|c| c.label.as_str()).collect::<Vec<_>>().join("; ")
+    let mut v: Vec<&Candidate> = cands
+        .iter()
+        .filter(|c| seen.insert((&c.group, c.medium)))
+        .collect();
+    v.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    v.iter()
+        .take(4)
+        .map(|c| c.label.as_str())
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 fn record(conn: &mut Connection, d: &Disc, outcome: Outcome) -> Result<String> {
     let tx = conn.transaction()?;
-    let placeholders = CODES.iter().map(|c| format!("'{c}'")).collect::<Vec<_>>().join(",");
+    let placeholders = CODES
+        .iter()
+        .map(|c| format!("'{c}'"))
+        .collect::<Vec<_>>()
+        .join(",");
     tx.execute(
         &format!("DELETE FROM flag WHERE disc_id = ? AND resolved_at IS NULL AND code IN ({placeholders})"),
         [d.id],
     )?;
     let key = match outcome {
-        Outcome::Accept { release_id, medium, via, score, note } => {
+        Outcome::Accept {
+            release_id,
+            medium,
+            via,
+            score,
+            note,
+        } => {
             if let Some((code, detail)) = note {
                 tx.execute(
                     "INSERT INTO flag (disc_id, code, blocking, detail) VALUES (?, ?, 0, ?)",
@@ -386,23 +499,33 @@ pub struct Evidence {
 /// lookup's releases and the tagged release, as candidate mediums with the same track
 /// count. Best first.
 pub fn evidence(conn: &Connection, disc_id: i64) -> Result<(Local, Vec<Evidence>)> {
-    let (discid, toc, mb_album_id, album, artist): (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>) =
-        conn.query_row(
-            "SELECT discid, toc, mb_album_id, album, artist FROM source_disc WHERE id = ?",
-            [disc_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        )?;
+    let (discid, toc, mb_album_id, album, artist): (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = conn.query_row(
+        "SELECT discid, toc, mb_album_id, album, artist FROM source_disc WHERE id = ?",
+        [disc_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+    )?;
     let local = load_local(conn, disc_id, album, artist)?;
     let mut mb = Mb::offline();
     let mut releases: Vec<Value> = Vec::new();
     if let (Some(discid), Some(toc)) = (&discid, &toc) {
-        let path = format!("discid/{discid}?toc={toc}&cdstubs=no&inc=recordings+artist-credits+release-groups");
+        let path = format!(
+            "discid/{discid}?toc={toc}&cdstubs=no&inc=recordings+artist-credits+release-groups"
+        );
         if let Some(resp) = mb.get(conn, &path)? {
             releases.extend(resp["releases"].as_array().cloned().unwrap_or_default());
         }
     }
     if let Some(id) = &mb_album_id {
-        for inc in ["recordings+artist-credits+release-groups+discids", crate::import::RELEASE_INC] {
+        for inc in [
+            "recordings+artist-credits+release-groups+discids",
+            crate::import::RELEASE_INC,
+        ] {
             if let Some(rel) = mb.get(conn, &format!("release/{id}?inc={inc}"))? {
                 releases.push(rel);
                 break;
@@ -417,7 +540,10 @@ pub fn evidence(conn: &Connection, disc_id: i64) -> Result<(Local, Vec<Evidence>
                 continue;
             }
             let release_id = rel["id"].as_str().unwrap_or("").to_string();
-            if out.iter().any(|e| e.release_id == release_id && e.medium == m.position) {
+            if out
+                .iter()
+                .any(|e| e.release_id == release_id && e.medium == m.position)
+            {
                 continue;
             }
             out.push(Evidence {
@@ -432,14 +558,21 @@ pub fn evidence(conn: &Connection, disc_id: i64) -> Result<(Local, Vec<Evidence>
                 exact,
                 score: matching::tag_score(&local, &m),
                 max_diff_ms: matching::max_length_diff(&local, &m),
-                tracks: m.tracks.iter().map(|t| (t.title.to_string(), t.length_ms)).collect(),
+                tracks: m
+                    .tracks
+                    .iter()
+                    .map(|t| (t.title.to_string(), t.length_ms))
+                    .collect(),
             });
         }
     }
     out.sort_by(|a, b| {
-        (b.exact, b.tagged)
-            .cmp(&(a.exact, a.tagged))
-            .then(b.score.unwrap_or(0.0).partial_cmp(&a.score.unwrap_or(0.0)).unwrap_or(std::cmp::Ordering::Equal))
+        (b.exact, b.tagged).cmp(&(a.exact, a.tagged)).then(
+            b.score
+                .unwrap_or(0.0)
+                .partial_cmp(&a.score.unwrap_or(0.0))
+                .unwrap_or(std::cmp::Ordering::Equal),
+        )
     });
     out.truncate(12);
     Ok((local, out))

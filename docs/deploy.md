@@ -1,7 +1,8 @@
 # Running 441khz
 
-One container (`localhost/441khz:dev`), built from this repo, started with
-podman-compose. It runs the web server by default and every CLI command on demand.
+One container, started with podman-compose: built from this repo (`localhost/441khz:dev`)
+or pulled from GitHub (`ghcr.io/svirpridon/441khz`). It runs the web server by default and
+every CLI command on demand.
 
 ## Start, stop, update
 
@@ -11,6 +12,25 @@ podman-compose up -d            # web server on KHZ_LISTEN (default 0.0.0.0:4410
 podman-compose down             # stop it
 podman logs -f 441khz_khz_1     # its log
 ```
+
+### Published images
+
+CI publishes multi-arch (amd64, arm64) images to GHCR after every check passes:
+
+| Tag | What |
+|---|---|
+| `latest`, `1.2.3`, `1.2` | releases: a `v1.2.3` git tag |
+| `edge`, `sha-<commit>` | every push to `main` |
+
+To run one instead of building, set `KHZ_IMAGE` (in `.env`), then pull and start:
+
+```sh
+echo 'KHZ_IMAGE=ghcr.io/svirpridon/441khz:latest' >> .env
+podman-compose pull && podman-compose up -d
+```
+
+`khz --version`, `/healthz` and the logo's tooltip show the version and commit. A release is
+just a tag (`git tag v0.2.0 && git push origin v0.2.0`); Cargo.toml's version needn't change.
 
 `restart: unless-stopped` restarts it if it crashes. With rootless podman it only comes
 back **after a reboot** when the user's podman restart service runs at boot:

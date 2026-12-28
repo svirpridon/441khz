@@ -29,7 +29,11 @@ pub fn run(cfg: &Config, conn: &mut Connection) -> Result<Summary> {
         summary.folders_seen += 1;
         let fp = fingerprint(files);
         let known: Option<String> = conn
-            .query_row("SELECT fingerprint FROM source_folder WHERE path = ?", [&rel], |r| r.get(0))
+            .query_row(
+                "SELECT fingerprint FROM source_folder WHERE path = ?",
+                [&rel],
+                |r| r.get(0),
+            )
             .optional()?;
         if known.as_deref() == Some(fp.as_str()) {
             continue;
@@ -39,7 +43,12 @@ pub fn run(cfg: &Config, conn: &mut Connection) -> Result<Summary> {
         tx.commit()?;
         summary.folders_scanned += 1;
         if summary.folders_scanned % 100 == 0 {
-            eprintln!("  scanned {} folders ({} of {} seen)", summary.folders_scanned, i + 1, folders.len());
+            eprintln!(
+                "  scanned {} folders ({} of {} seen)",
+                summary.folders_scanned,
+                i + 1,
+                folders.len()
+            );
         }
     }
     summary.folders_removed = remove_missing(conn, &seen)?;
@@ -50,12 +59,16 @@ pub fn run(cfg: &Config, conn: &mut Connection) -> Result<Summary> {
 
 /// Folders under `root` that directly contain audio files, skipping the library itself,
 /// `lost+found` and dot-directories.
-fn audio_folders(root: &Path, library: &Path) -> Result<Vec<(PathBuf, Vec<(PathBuf, std::fs::Metadata)>)>> {
+fn audio_folders(
+    root: &Path,
+    library: &Path,
+) -> Result<Vec<(PathBuf, Vec<(PathBuf, std::fs::Metadata)>)>> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let mut audio = Vec::new();
-        let entries = std::fs::read_dir(&dir).with_context(|| format!("reading {}", dir.display()))?;
+        let entries =
+            std::fs::read_dir(&dir).with_context(|| format!("reading {}", dir.display()))?;
         for e in entries {
             let e = e?;
             let path = e.path();
@@ -81,14 +94,25 @@ fn audio_folders(root: &Path, library: &Path) -> Result<Vec<(PathBuf, Vec<(PathB
 }
 
 pub fn rel(root: &Path, p: &Path) -> String {
-    p.strip_prefix(root).unwrap_or(p).to_string_lossy().into_owned()
+    p.strip_prefix(root)
+        .unwrap_or(p)
+        .to_string_lossy()
+        .into_owned()
 }
 
 pub fn fingerprint(files: &[(PathBuf, std::fs::Metadata)]) -> String {
     let mut h = Sha1::new();
     for (p, m) in files {
-        let mtime = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
-        let line = format!("{}\t{}\t{:?}\n", p.file_name().unwrap_or_default().to_string_lossy(), m.len(), mtime);
+        let mtime = m
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+        let line = format!(
+            "{}\t{}\t{:?}\n",
+            p.file_name().unwrap_or_default().to_string_lossy(),
+            m.len(),
+            mtime
+        );
         h.update(line.as_bytes());
     }
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
@@ -103,7 +127,10 @@ fn scan_folder(
     read_errors: &mut usize,
 ) -> Result<usize> {
     tx.execute("DELETE FROM source_folder WHERE path = ?", [rel_dir])?;
-    tx.execute("INSERT INTO source_folder (path, fingerprint) VALUES (?, ?)", params![rel_dir, fp])?;
+    tx.execute(
+        "INSERT INTO source_folder (path, fingerprint) VALUES (?, ?)",
+        params![rel_dir, fp],
+    )?;
     let mut read = Vec::new();
     for (p, _) in files {
         match source::read_file(p) {
@@ -127,7 +154,13 @@ struct Flag {
     detail: String,
 }
 
-fn insert_disc(cfg: &Config, tx: &Transaction, rel_dir: &str, n: usize, disc: &DiscFiles) -> Result<()> {
+fn insert_disc(
+    cfg: &Config,
+    tx: &Transaction,
+    rel_dir: &str,
+    n: usize,
+    disc: &DiscFiles,
+) -> Result<()> {
     let first = &disc.files[0];
     let mut flags = Vec::new();
     let (toc, toc_source) = disc_toc(disc, &mut flags);
@@ -168,14 +201,22 @@ fn insert_disc(cfg: &Config, tx: &Transaction, rel_dir: &str, n: usize, disc: &D
             .duplicates
             .iter()
             .map(|d| {
-                let how = if d.identical { "identical to" } else { "same length as (re-rip?)" };
+                let how = if d.identical {
+                    "identical to"
+                } else {
+                    "same length as (re-rip?)"
+                };
                 format!("{} {how} {}", file_name(&d.dropped), file_name(&d.kept))
             })
             .collect();
         flags.push(Flag {
             code: "duplicate_file",
             blocking: false,
-            detail: format!("ignored {} duplicate file(s): {}", names.len(), names.join("; ")),
+            detail: format!(
+                "ignored {} duplicate file(s): {}",
+                names.len(),
+                names.join("; ")
+            ),
         });
     }
     // Missing genre and ReplayGain are not flagged here: import fills them in, and flags
@@ -200,7 +241,12 @@ fn disc_toc(disc: &DiscFiles, flags: &mut Vec<Flag>) -> (Option<Toc>, Option<&'s
         flags.push(Flag {
             code: "not_cd",
             blocking: true,
-            detail: format!("{} of {} files are not CD audio ({})", non_cd.len(), disc.files.len(), formats.join(", ")),
+            detail: format!(
+                "{} of {} files are not CD audio ({})",
+                non_cd.len(),
+                disc.files.len(),
+                formats.join(", ")
+            ),
         });
         return (None, None);
     }
@@ -213,21 +259,38 @@ fn disc_toc(disc: &DiscFiles, flags: &mut Vec<Flag>) -> (Option<Toc>, Option<&'s
         flags.push(Flag {
             code: "bad_tracks",
             blocking: true,
-            detail: format!("track numbers are not 1..{}: {}{}", disc.files.len(), nums.join(","), numbering_hint(disc)),
+            detail: format!(
+                "track numbers are not 1..{}: {}{}",
+                disc.files.len(),
+                nums.join(","),
+                numbering_hint(disc)
+            ),
         });
         return (None, None);
     }
-    if let Some(toc) = disc.files[0].tag("CDTOC").and_then(Toc::from_cdtoc) {
-        if toc.track_count() == disc.files.len() {
-            return (Some(toc), Some("cdtoc"));
-        }
+    if let Some(toc) = disc.files[0].tag("CDTOC").and_then(Toc::from_cdtoc)
+        && toc.track_count() == disc.files.len()
+    {
+        return (Some(toc), Some("cdtoc"));
     }
-    let samples: Vec<u64> = disc.files.iter().filter_map(|f| f.stream.as_ref().map(|s| s.samples)).collect();
+    let samples: Vec<u64> = disc
+        .files
+        .iter()
+        .filter_map(|f| f.stream.as_ref().map(|s| s.samples))
+        .collect();
     match Toc::from_sample_counts(&samples) {
         Ok(toc) => (Some(toc), Some("samples")),
         Err(e) => {
-            let code = if matches!(e, TocError::Unaligned(_)) { "unaligned" } else { "bad_tracks" };
-            flags.push(Flag { code, blocking: true, detail: e.to_string() });
+            let code = if matches!(e, TocError::Unaligned(_)) {
+                "unaligned"
+            } else {
+                "bad_tracks"
+            };
+            flags.push(Flag {
+                code,
+                blocking: true,
+                detail: e.to_string(),
+            });
             (None, None)
         }
     }
@@ -244,25 +307,37 @@ fn numbering_hint(disc: &DiscFiles) -> String {
     if k > 1 && counts.values().all(|&c| c == k) && counts.len() == max {
         return format!(" (looks like {k} discs in one folder)");
     }
-    let total = disc.files[0].tag("TRACKTOTAL").and_then(|t| t.parse::<usize>().ok());
+    let total = disc.files[0]
+        .tag("TRACKTOTAL")
+        .and_then(|t| t.parse::<usize>().ok());
     if k <= 1 && total.is_some_and(|t| t > disc.files.len()) {
-        return format!(" (partial: {} of {} tracks)", disc.files.len(), total.unwrap());
+        return format!(
+            " (partial: {} of {} tracks)",
+            disc.files.len(),
+            total.unwrap()
+        );
     }
     String::new()
 }
 
 fn file_name(p: &Path) -> String {
-    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 fn is_cd_audio(f: &SourceFile) -> bool {
     f.format == "flac"
-        && f.stream.as_ref().is_some_and(|s| s.sample_rate == 44_100 && s.channels == 2 && s.bits == 16)
+        && f.stream
+            .as_ref()
+            .is_some_and(|s| s.sample_rate == 44_100 && s.channels == 2 && s.bits == 16)
 }
 
 fn describe(f: &SourceFile) -> String {
     match &f.stream {
-        Some(s) if f.format == "flac" => format!("flac {}Hz/{}bit/{}ch", s.sample_rate, s.bits, s.channels),
+        Some(s) if f.format == "flac" => {
+            format!("flac {}Hz/{}bit/{}ch", s.sample_rate, s.bits, s.channels)
+        }
         _ => f.format.clone(),
     }
 }
@@ -283,7 +358,10 @@ fn remove_missing(conn: &mut Connection, seen: &HashSet<String>) -> Result<usize
 /// Flag every disc whose Disc ID also appears in another source folder.
 fn refresh_duplicate_flags(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction()?;
-    tx.execute("DELETE FROM flag WHERE code = 'duplicate_disc' AND resolved_at IS NULL", [])?;
+    tx.execute(
+        "DELETE FROM flag WHERE code = 'duplicate_disc' AND resolved_at IS NULL",
+        [],
+    )?;
     tx.execute(
         "INSERT INTO flag (disc_id, code, blocking, detail)
          SELECT d.id, 'duplicate_disc', 1,
@@ -310,16 +388,27 @@ fn annotate_scattered(conn: &mut Connection) -> Result<()> {
         )?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    let mut by_album: std::collections::HashMap<String, Vec<(i64, String, Vec<u32>)>> = Default::default();
+    let mut by_album: std::collections::HashMap<String, Vec<(i64, String, Vec<u32>)>> =
+        Default::default();
     for (flag_id, _disc, folder, album, tags) in rows {
         let nums: Vec<u32> = tags
             .split('\u{1e}')
             .filter_map(|t| serde_json::from_str::<source::Tags>(t).ok())
-            .filter_map(|t| t.get("TRACKNUMBER").and_then(|v| v.first()).and_then(|n| {
-                n.trim().chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()
-            }))
+            .filter_map(|t| {
+                t.get("TRACKNUMBER").and_then(|v| v.first()).and_then(|n| {
+                    n.trim()
+                        .chars()
+                        .take_while(char::is_ascii_digit)
+                        .collect::<String>()
+                        .parse()
+                        .ok()
+                })
+            })
             .collect();
-        by_album.entry(album.to_lowercase()).or_default().push((flag_id, folder, nums));
+        by_album
+            .entry(album.to_lowercase())
+            .or_default()
+            .push((flag_id, folder, nums));
     }
     let tx = conn.transaction()?;
     for parts in by_album.values().filter(|p| p.len() > 1) {
@@ -332,7 +421,15 @@ fn annotate_scattered(conn: &mut Connection) -> Result<()> {
         for (flag_id, _, _) in parts {
             tx.execute(
                 "UPDATE flag SET detail = detail || ? WHERE id = ?",
-                params![format!(" (scattered: {} folders together make tracks 1..{}: {})", folders.len(), all.len(), folders.join(" | ")), flag_id],
+                params![
+                    format!(
+                        " (scattered: {} folders together make tracks 1..{}: {})",
+                        folders.len(),
+                        all.len(),
+                        folders.join(" | ")
+                    ),
+                    flag_id
+                ],
             )?;
         }
     }

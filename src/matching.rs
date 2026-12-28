@@ -28,7 +28,9 @@ pub struct MbTrack<'a> {
 }
 
 pub fn mediums(release: &Value) -> Vec<Medium<'_>> {
-    let Some(media) = release["media"].as_array() else { return Vec::new() };
+    let Some(media) = release["media"].as_array() else {
+        return Vec::new();
+    };
     media
         .iter()
         .enumerate()
@@ -36,10 +38,15 @@ pub fn mediums(release: &Value) -> Vec<Medium<'_>> {
             release,
             position: m["position"].as_u64().map_or(i as u32 + 1, |p| p as u32),
             format: m["format"].as_str(),
-            discids: m["discs"].as_array().map_or(Vec::new(), |d| d.iter().filter_map(|x| x["id"].as_str()).collect()),
+            discids: m["discs"].as_array().map_or(Vec::new(), |d| {
+                d.iter().filter_map(|x| x["id"].as_str()).collect()
+            }),
             tracks: m["tracks"].as_array().map_or(Vec::new(), |t| {
                 t.iter()
-                    .map(|x| MbTrack { title: x["title"].as_str().unwrap_or(""), length_ms: x["length"].as_u64() })
+                    .map(|x| MbTrack {
+                        title: x["title"].as_str().unwrap_or(""),
+                        length_ms: x["length"].as_u64(),
+                    })
                     .collect()
             }),
         })
@@ -47,13 +54,21 @@ pub fn mediums(release: &Value) -> Vec<Medium<'_>> {
 }
 
 pub fn release_group_id(release: &Value) -> &str {
-    release["release-group"]["id"].as_str().unwrap_or_else(|| release["id"].as_str().unwrap_or(""))
+    release["release-group"]["id"]
+        .as_str()
+        .unwrap_or_else(|| release["id"].as_str().unwrap_or(""))
 }
 
 pub fn artist_credit(v: &Value) -> String {
     v["artist-credit"].as_array().map_or(String::new(), |ac| {
         ac.iter()
-            .map(|c| format!("{}{}", c["name"].as_str().unwrap_or(""), c["joinphrase"].as_str().unwrap_or("")))
+            .map(|c| {
+                format!(
+                    "{}{}",
+                    c["name"].as_str().unwrap_or(""),
+                    c["joinphrase"].as_str().unwrap_or("")
+                )
+            })
             .collect()
     })
 }
@@ -61,15 +76,31 @@ pub fn artist_credit(v: &Value) -> String {
 /// Lowercase, drop apostrophes ("it's" = "its"), unify ampersands/underscores, turn other
 /// punctuation into spaces, collapse spaces, drop a leading "the".
 pub fn norm(s: &str) -> String {
-    let s = s.to_lowercase().replace(['\'', '’', '‘', '`'], "").replace('_', " ").replace('&', " and ");
-    let s: String = s.chars().map(|c| if c.is_alphanumeric() || c == ' ' { c } else { ' ' }).collect();
+    let s = s
+        .to_lowercase()
+        .replace(['\'', '’', '‘', '`'], "")
+        .replace('_', " ")
+        .replace('&', " and ");
+    let s: String = s
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == ' ' {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect();
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     s.strip_prefix("the ").map(str::to_string).unwrap_or(s)
 }
 
 /// Strip a trailing subtitle: "(…)", "[…]", ": …", " - …".
 fn main_title(s: &str) -> &str {
-    let cut = [" (", " [", ": ", " - ", " – "].iter().filter_map(|p| s.find(p)).min();
+    let cut = [" (", " [", ": ", " - ", " – "]
+        .iter()
+        .filter_map(|p| s.find(p))
+        .min();
     cut.map_or(s, |i| &s[..i])
 }
 
@@ -104,7 +135,11 @@ pub fn tag_score(local: &Local, m: &Medium) -> Option<f64> {
     }
     if let Some(artist) = &local.artist {
         let credit = artist_credit(m.release);
-        let s = if is_various(artist) && is_various(&credit) { 1.0 } else { title_sim(artist, &credit) };
+        let s = if is_various(artist) && is_various(&credit) {
+            1.0
+        } else {
+            title_sim(artist, &credit)
+        };
         parts.push((0.2, s));
     }
     let pairs: Vec<f64> = local
@@ -148,8 +183,17 @@ mod tests {
 
     #[test]
     fn forgives_subtitles() {
-        assert_eq!(title_sim("Reality Bites", "Reality Bites (Original Motion Picture Soundtrack)"), 0.95);
-        assert_eq!(title_sim("Sunset Boulevard: World Premiere", "Sunset Boulevard"), 0.95);
+        assert_eq!(
+            title_sim(
+                "Reality Bites",
+                "Reality Bites (Original Motion Picture Soundtrack)"
+            ),
+            0.95
+        );
+        assert_eq!(
+            title_sim("Sunset Boulevard: World Premiere", "Sunset Boulevard"),
+            0.95
+        );
         assert_eq!(title_sim("Its_a_Mans_World", "It's a Man's World"), 1.0);
         assert!(title_sim("Rose Garden", "Calypso Dawn: 1912") < 0.4);
     }

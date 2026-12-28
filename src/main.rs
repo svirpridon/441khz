@@ -12,6 +12,7 @@ mod replaygain;
 mod scan;
 mod source;
 mod toc;
+mod version;
 mod web;
 
 use anyhow::Result;
@@ -20,7 +21,7 @@ use rusqlite::Connection;
 
 /// 441khz: a CD-centric music library.
 #[derive(Parser)]
-#[command(name = "khz", version)]
+#[command(name = "khz", version = version::VERSION, long_version = version::long())]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -128,7 +129,11 @@ fn main() -> Result<()> {
     let mut conn = db::open(&cfg.db_path())?;
     match cli.command {
         Command::Inventory => {
-            eprintln!("inventory of {} (library {} excluded)", cfg.source.display(), cfg.library.display());
+            eprintln!(
+                "inventory of {} (library {} excluded)",
+                cfg.source.display(),
+                cfg.library.display()
+            );
             let s = inventory::run(&cfg, &mut conn)?;
             println!(
                 "{} folders seen, {} scanned, {} removed, {} discs added, {} unreadable files",
@@ -136,10 +141,22 @@ fn main() -> Result<()> {
             );
             status(&conn)?;
         }
-        Command::Identify { limit, folders, redo } => {
+        Command::Identify {
+            limit,
+            folders,
+            redo,
+        } => {
             let folders = read_folders(folders)?;
             let mut mb = mb::Mb::new();
-            let s = identify::run(&mut conn, &mut mb, &identify::Options { limit, folders, redo })?;
+            let s = identify::run(
+                &mut conn,
+                &mut mb,
+                &identify::Options {
+                    limit,
+                    folders,
+                    redo,
+                },
+            )?;
             for (k, n) in &s.outcomes {
                 println!("{k:<30} {n:>5}");
             }
@@ -148,29 +165,70 @@ fn main() -> Result<()> {
                 "repair: {} of {} groups regrouped into {} plans; {} files placed, {} left flagged",
                 r.repaired_groups, r.groups, r.plans, r.files_placed, r.files_left
             );
-            println!("{} MusicBrainz requests ({} throttled), {} cache hits", mb.requests, mb.throttled, mb.cache_hits);
+            println!(
+                "{} MusicBrainz requests ({} throttled), {} cache hits",
+                mb.requests, mb.throttled, mb.cache_hits
+            );
         }
-        Command::Import { dry_run, limit, folders } => {
+        Command::Import {
+            dry_run,
+            limit,
+            folders,
+        } => {
             let folders = read_folders(folders)?;
             let mut mb = mb::Mb::new();
-            let s = import::run(&cfg, &mut conn, &mut mb, &import::Options { dry_run, limit, folders })?;
+            let s = import::run(
+                &cfg,
+                &mut conn,
+                &mut mb,
+                &import::Options {
+                    dry_run,
+                    limit,
+                    folders,
+                },
+            )?;
             println!(
                 "imported {} discs ({} with original tags), {} duplicates skipped, ReplayGain computed for {}, {} covers, {} without cover",
                 s.imported, s.kept_tags, s.duplicates, s.replaygain, s.covers, s.no_cover
             );
             if s.damaged > 0 {
-                println!("{} discs have damaged audio (flagged damaged_audio: re-rip them)", s.damaged);
+                println!(
+                    "{} discs have damaged audio (flagged damaged_audio: re-rip them)",
+                    s.damaged
+                );
             }
             if s.skipped > 0 {
-                println!("{} discs skipped because MusicBrainz failed; run import again to retry them", s.skipped);
+                println!(
+                    "{} discs skipped because MusicBrainz failed; run import again to retry them",
+                    s.skipped
+                );
             }
         }
-        Command::Match { disc, release, medium, disc_in_folder } => {
+        Command::Match {
+            disc,
+            release,
+            medium,
+            disc_in_folder,
+        } => {
             let mut mb = mb::Mb::new();
-            let m = manual::run(&cfg, &mut conn, &mut mb, &disc, disc_in_folder, &release, medium)?;
-            println!("#{} {} → {}, medium {} of {} ({})", m.disc_id, m.folder, m.release, m.medium, m.media_count, m.format);
+            let m = manual::run(
+                &cfg,
+                &mut conn,
+                &mut mb,
+                &disc,
+                disc_in_folder,
+                &release,
+                medium,
+            )?;
+            println!(
+                "#{} {} → {}, medium {} of {} ({})",
+                m.disc_id, m.folder, m.release, m.medium, m.media_count, m.format
+            );
             match m.max_diff_ms {
-                Some(d) if d > 5000 => println!("warning: a track differs from MusicBrainz by {:.1} s", d as f64 / 1000.0),
+                Some(d) if d > 5000 => println!(
+                    "warning: a track differs from MusicBrainz by {:.1} s",
+                    d as f64 / 1000.0
+                ),
                 Some(d) => println!("track lengths agree within {:.1} s", d as f64 / 1000.0),
                 None => {}
             }
@@ -186,7 +244,9 @@ fn main() -> Result<()> {
                 s.folders_removed,
                 one("SELECT count(*) FROM disc")?,
                 one("SELECT count(*) FROM track")?,
-                one("SELECT count(DISTINCT folder || '/' || position) FROM track WHERE segment IS NOT NULL")?,
+                one(
+                    "SELECT count(DISTINCT folder || '/' || position) FROM track WHERE segment IS NOT NULL"
+                )?,
                 one("SELECT count(*) FROM track WHERE segment IS NOT NULL")?,
             );
             for b in &s.bad_splits {
@@ -216,7 +276,14 @@ fn main() -> Result<()> {
         Command::User(UserCommand::Add { name, admin }) => {
             let password = read_password()?;
             let created = web::set_password(&conn, &name, &password, admin.then_some(true))?;
-            println!("{} {name}", if created { "created" } else { "password reset for" });
+            println!(
+                "{} {name}",
+                if created {
+                    "created"
+                } else {
+                    "password reset for"
+                }
+            );
         }
         Command::Relayout => {
             let moved = import::relayout(&cfg, &mut conn)?;
@@ -226,12 +293,23 @@ fn main() -> Result<()> {
             let c = scan::check(&conn)?;
             println!(
                 "{} imported but missing, {} not imported by khz, {} release mismatches, {} track-count mismatches",
-                c.missing.len(), c.not_imported.len(), c.wrong_release.len(), c.wrong_count.len()
+                c.missing.len(),
+                c.not_imported.len(),
+                c.wrong_release.len(),
+                c.wrong_count.len()
             );
         }
         Command::RepairUndo { dry_run } => {
             let undone = repair::undo_rejected(&cfg, &mut conn, dry_run)?;
-            println!("{} source folders {}", undone.len(), if dry_run { "would be redone" } else { "to redo: run identify, import, scan" });
+            println!(
+                "{} source folders {}",
+                undone.len(),
+                if dry_run {
+                    "would be redone"
+                } else {
+                    "to redo: run identify, import, scan"
+                }
+            );
         }
         Command::Status => status(&conn)?,
         Command::Flags { code, all } => flags(&conn, code.as_deref(), all)?,
@@ -259,39 +337,67 @@ fn read_password() -> Result<String> {
 
 fn read_folders(path: Option<std::path::PathBuf>) -> Result<Option<Vec<String>>> {
     Ok(match path {
-        Some(p) => Some(std::fs::read_to_string(p)?.lines().map(str::to_string).filter(|l| !l.is_empty()).collect()),
+        Some(p) => Some(
+            std::fs::read_to_string(p)?
+                .lines()
+                .map(str::to_string)
+                .filter(|l| !l.is_empty())
+                .collect(),
+        ),
         None => None,
     })
 }
 
 fn status(conn: &Connection) -> Result<()> {
     let one = |sql: &str| -> Result<i64> { Ok(conn.query_row(sql, [], |r| r.get(0))?) };
-    println!("source folders: {}", one("SELECT count(*) FROM source_folder")?);
-    println!("source discs:   {}", one("SELECT count(*) FROM source_disc")?);
+    println!(
+        "source folders: {}",
+        one("SELECT count(*) FROM source_folder")?
+    );
+    println!(
+        "source discs:   {}",
+        one("SELECT count(*) FROM source_disc")?
+    );
     println!(
         "  with Disc ID: {} (from CDTOC {}, from samples {})",
         one("SELECT count(*) FROM source_disc WHERE discid IS NOT NULL")?,
         one("SELECT count(*) FROM source_disc WHERE toc_source = 'cdtoc'")?,
         one("SELECT count(*) FROM source_disc WHERE toc_source = 'samples'")?,
     );
-    println!("  with existing MB album ID: {}", one("SELECT count(*) FROM source_disc WHERE mb_album_id IS NOT NULL")?);
+    println!(
+        "  with existing MB album ID: {}",
+        one("SELECT count(*) FROM source_disc WHERE mb_album_id IS NOT NULL")?
+    );
     println!(
         "planned discs: {} ({})",
         one("SELECT count(DISTINCT disc_id) FROM plan")?,
-        conn.prepare("SELECT via || ' ' || count(*) FROM plan GROUP BY via ORDER BY count(*) DESC")?
-            .query_map([], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-            .join(", ")
+        conn.prepare(
+            "SELECT via || ' ' || count(*) FROM plan GROUP BY via ORDER BY count(*) DESC"
+        )?
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .join(", ")
     );
     println!("open flags (discs):");
     let mut stmt = conn.prepare(
         "SELECT code, blocking, count(DISTINCT disc_id) FROM flag WHERE resolved_at IS NULL
          GROUP BY code ORDER BY blocking DESC, count(*) DESC",
     )?;
-    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, r.get::<_, i64>(2)?)))?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, bool>(1)?,
+            r.get::<_, i64>(2)?,
+        ))
+    })?;
     for row in rows {
         let (code, blocking, n) = row?;
-        println!("  {:<16} {:>5}  {}", code, n, if blocking { "blocking" } else { "advisory" });
+        println!(
+            "  {:<16} {:>5}  {}",
+            code,
+            n,
+            if blocking { "blocking" } else { "advisory" }
+        );
     }
     Ok(())
 }
@@ -303,7 +409,12 @@ fn flags(conn: &Connection, code: Option<&str>, all: bool) -> Result<()> {
          ORDER BY f.blocking DESC, f.code, d.folder, d.disc_in_folder",
     )?;
     let rows = stmt.query_map(rusqlite::params![code, all || code.is_some()], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?))
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, i64>(2)?,
+            r.get::<_, String>(3)?,
+        ))
     })?;
     for row in rows {
         let (code, folder, id, detail) = row?;

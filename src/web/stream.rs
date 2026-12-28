@@ -25,18 +25,43 @@ struct Span {
     rate: Option<i64>,
 }
 
-pub async fn stream(State(app): State<Shared>, _user: User, headers: HeaderMap, Path(id): Path<String>) -> Result<Response, AppError> {
+pub async fn stream(
+    State(app): State<Shared>,
+    _user: User,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Response, AppError> {
     let span: Option<Span> = app
         .db()?
-        .query_row("SELECT file, start_sample, end_sample, sample_rate FROM track WHERE id = ?", [&id], |r| {
-            Ok(Span { file: r.get(0)?, start: r.get(1)?, end: r.get(2)?, rate: r.get(3)? })
-        })
+        .query_row(
+            "SELECT file, start_sample, end_sample, sample_rate FROM track WHERE id = ?",
+            [&id],
+            |r| {
+                Ok(Span {
+                    file: r.get(0)?,
+                    start: r.get(1)?,
+                    end: r.get(2)?,
+                    rate: r.get(3)?,
+                })
+            },
+        )
         .optional()?;
-    let Some(span) = span else { return Ok(not_found()) };
+    let Some(span) = span else {
+        return Ok(not_found());
+    };
     let path = app.cfg.library.join(&span.file);
     let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
     match (span.start, span.end) {
-        (Some(start), Some(end)) => segment(&path, start as u64, end as u64, span.rate.unwrap_or(44_100) as u32, range).await,
+        (Some(start), Some(end)) => {
+            segment(
+                &path,
+                start as u64,
+                end as u64,
+                span.rate.unwrap_or(44_100) as u32,
+                range,
+            )
+            .await
+        }
         _ => whole_file(&path, range).await,
     }
 }
@@ -45,7 +70,9 @@ pub async fn stream(State(app): State<Shared>, _user: User, headers: HeaderMap, 
 /// `Ok(None)`: no Range header. `Err`: unsatisfiable.
 fn parse_range(h: Option<&str>, total: u64) -> Result<Option<(u64, u64)>, ()> {
     let Some(h) = h else { return Ok(None) };
-    let Some(spec) = h.trim().strip_prefix("bytes=") else { return Ok(None) };
+    let Some(spec) = h.trim().strip_prefix("bytes=") else {
+        return Ok(None);
+    };
     if spec.contains(',') || total == 0 {
         return Ok(None); // multi-range: just send everything
     }
@@ -56,7 +83,10 @@ fn parse_range(h: Option<&str>, total: u64) -> Result<Option<(u64, u64)>, ()> {
             (total.saturating_sub(n), total - 1)
         }
         (a, "") => (a.parse().map_err(|_| ())?, total - 1),
-        (a, b) => (a.parse().map_err(|_| ())?, b.parse::<u64>().map_err(|_| ())?.min(total - 1)),
+        (a, b) => (
+            a.parse().map_err(|_| ())?,
+            b.parse::<u64>().map_err(|_| ())?.min(total - 1),
+        ),
     };
     if a > b || a >= total {
         return Err(());
@@ -71,30 +101,48 @@ fn respond(body: Body, mime: &str, total: u64, range: Option<(u64, u64)>) -> Res
     };
     let mut r = (status, body).into_response();
     let h = r.headers_mut();
-    h.insert(header::CONTENT_TYPE, HeaderValue::from_str(mime).unwrap_or(HeaderValue::from_static("application/octet-stream")));
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(mime).unwrap_or(HeaderValue::from_static("application/octet-stream")),
+    );
     h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     h.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
     if let Some((a, b)) = range {
-        h.insert(header::CONTENT_RANGE, HeaderValue::from_str(&format!("bytes {a}-{b}/{total}")).unwrap());
+        h.insert(
+            header::CONTENT_RANGE,
+            HeaderValue::from_str(&format!("bytes {a}-{b}/{total}")).unwrap(),
+        );
     }
     r
 }
 
 fn unsatisfiable(total: u64) -> Result<Response, AppError> {
     let mut r = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
-    r.headers_mut().insert(header::CONTENT_RANGE, HeaderValue::from_str(&format!("bytes */{total}"))?);
+    r.headers_mut().insert(
+        header::CONTENT_RANGE,
+        HeaderValue::from_str(&format!("bytes */{total}"))?,
+    );
     Ok(r)
 }
 
 /// The whole file with Range support, for callers that already checked access.
-pub async fn whole_file_response(path: &std::path::Path, headers: &HeaderMap) -> Result<Response, AppError> {
-    whole_file(path, headers.get(header::RANGE).and_then(|v| v.to_str().ok())).await
+pub async fn whole_file_response(
+    path: &std::path::Path,
+    headers: &HeaderMap,
+) -> Result<Response, AppError> {
+    whole_file(
+        path,
+        headers.get(header::RANGE).and_then(|v| v.to_str().ok()),
+    )
+    .await
 }
 
 async fn whole_file(path: &std::path::Path, range: Option<&str>) -> Result<Response, AppError> {
     let mut file = tokio::fs::File::open(path).await?;
     let total = file.metadata().await?.len();
-    let Ok(range) = parse_range(range, total) else { return unsatisfiable(total) };
+    let Ok(range) = parse_range(range, total) else {
+        return unsatisfiable(total);
+    };
     let (a, b) = range.unwrap_or((0, total.saturating_sub(1)));
     file.seek(std::io::SeekFrom::Start(a)).await?;
     let body = Body::from_stream(tokio_util::io::ReaderStream::new(file.take(b + 1 - a)));
@@ -135,16 +183,32 @@ fn pcm_window(a: u64, b: u64) -> Option<(u64, u64, u64)> {
     }
     let p0 = a.max(WAV_HEADER) - WAV_HEADER;
     let p1 = b + 1 - WAV_HEADER; // exclusive
-    Some((p0 / BYTES_PER_FRAME, p1.div_ceil(BYTES_PER_FRAME), p0 % BYTES_PER_FRAME))
+    Some((
+        p0 / BYTES_PER_FRAME,
+        p1.div_ceil(BYTES_PER_FRAME),
+        p0 % BYTES_PER_FRAME,
+    ))
 }
 
-async fn segment(path: &std::path::Path, start: u64, end: u64, rate: u32, range: Option<&str>) -> Result<Response, AppError> {
+async fn segment(
+    path: &std::path::Path,
+    start: u64,
+    end: u64,
+    rate: u32,
+    range: Option<&str>,
+) -> Result<Response, AppError> {
     let frames = end - start;
     let total = WAV_HEADER + frames * BYTES_PER_FRAME;
-    let Ok(range) = parse_range(range, total) else { return unsatisfiable(total) };
+    let Ok(range) = parse_range(range, total) else {
+        return unsatisfiable(total);
+    };
     let (a, b) = range.unwrap_or((0, total - 1));
     let header = wav_header(frames, rate);
-    let head: Vec<u8> = if a < WAV_HEADER { header[a as usize..(b + 1).min(WAV_HEADER) as usize].to_vec() } else { Vec::new() };
+    let head: Vec<u8> = if a < WAV_HEADER {
+        header[a as usize..(b + 1).min(WAV_HEADER) as usize].to_vec()
+    } else {
+        Vec::new()
+    };
     let Some((f0, f1, skip)) = pcm_window(a, b) else {
         return Ok(respond(Body::from(head), "audio/wav", total, range));
     };
@@ -152,8 +216,25 @@ async fn segment(path: &std::path::Path, start: u64, end: u64, rate: u32, range:
     let mut child = tokio::process::Command::new("ffmpeg")
         .args(["-v", "error", "-nostdin", "-i"])
         .arg(path)
-        .args(["-af", &format!("atrim=start_sample={}:end_sample={}", start + f0, start + f1)])
-        .args(["-f", "s16le", "-acodec", "pcm_s16le", "-ac", "2", "-ar", &rate.to_string(), "-"])
+        .args([
+            "-af",
+            &format!(
+                "atrim=start_sample={}:end_sample={}",
+                start + f0,
+                start + f1
+            ),
+        ])
+        .args([
+            "-f",
+            "s16le",
+            "-acodec",
+            "pcm_s16le",
+            "-ac",
+            "2",
+            "-ar",
+            &rate.to_string(),
+            "-",
+        ])
         .stdout(Stdio::piped())
         .stdin(Stdio::null())
         .kill_on_drop(true)
@@ -161,30 +242,33 @@ async fn segment(path: &std::path::Path, start: u64, end: u64, rate: u32, range:
     let stdout = child.stdout.take().expect("piped stdout");
     // The child rides along in the stream state, so a client hanging up kills ffmpeg.
     let state = (child, stdout, skip, want, Some(head));
-    let body = stream::unfold(state, |(child, mut out, mut skip, mut want, head)| async move {
-        if let Some(h) = head.filter(|h| !h.is_empty()) {
-            return Some((Ok(bytes(h)), (child, out, skip, want, None)));
-        }
-        while want > 0 {
-            let mut buf = vec![0u8; (64 * 1024).min((want + skip) as usize)];
-            let n = match out.read(&mut buf).await {
-                Ok(0) => return None,
-                Ok(n) => n,
-                Err(e) => return Some((Err(e), (child, out, skip, 0, None))),
-            };
-            buf.truncate(n);
-            let drop = (skip as usize).min(buf.len());
-            buf.drain(..drop);
-            skip -= drop as u64;
-            if buf.is_empty() {
-                continue;
+    let body = stream::unfold(
+        state,
+        |(child, mut out, mut skip, mut want, head)| async move {
+            if let Some(h) = head.filter(|h| !h.is_empty()) {
+                return Some((Ok(bytes(h)), (child, out, skip, want, None)));
             }
-            buf.truncate(want as usize);
-            want -= buf.len() as u64;
-            return Some((Ok(bytes(buf)), (child, out, skip, want, None)));
-        }
-        None
-    });
+            while want > 0 {
+                let mut buf = vec![0u8; (64 * 1024).min((want + skip) as usize)];
+                let n = match out.read(&mut buf).await {
+                    Ok(0) => return None,
+                    Ok(n) => n,
+                    Err(e) => return Some((Err(e), (child, out, skip, 0, None))),
+                };
+                buf.truncate(n);
+                let drop = (skip as usize).min(buf.len());
+                buf.drain(..drop);
+                skip -= drop as u64;
+                if buf.is_empty() {
+                    continue;
+                }
+                buf.truncate(want as usize);
+                want -= buf.len() as u64;
+                return Some((Ok(bytes(buf)), (child, out, skip, want, None)));
+            }
+            None
+        },
+    );
     Ok(respond(Body::from_stream(body), "audio/wav", total, range))
 }
 

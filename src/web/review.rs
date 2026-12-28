@@ -25,16 +25,28 @@ struct CodeCount {
 /// What each flag means and what to do about it, in a sentence.
 fn about(code: &str) -> &'static str {
     match code {
-        "not_in_musicbrainz" => "MusicBrainz has no release with this disc's Disc ID. Paste a release URL if you find one, or keep the rip's own tags.",
-        "weak_match" => "Only releases with similar timing turned up, and the tags don't agree well enough to pick one.",
+        "not_in_musicbrainz" => {
+            "MusicBrainz has no release with this disc's Disc ID. Paste a release URL if you find one, or keep the rip's own tags."
+        }
+        "weak_match" => {
+            "Only releases with similar timing turned up, and the tags don't agree well enough to pick one."
+        }
         "ambiguous" => "The Disc ID belongs to several different albums. Pick the right one.",
         "id_mismatch" => "The files' MusicBrainz ID disagrees with what the Disc ID says.",
-        "bad_tracks" => "The track numbering doesn't make one whole disc (a partial disc, or discs mixed in one folder) and Repair couldn't verify a fix.",
-        "unaligned" => "A track length isn't a whole number of CD frames, so no Disc ID could be computed.",
+        "bad_tracks" => {
+            "The track numbering doesn't make one whole disc (a partial disc, or discs mixed in one folder) and Repair couldn't verify a fix."
+        }
+        "unaligned" => {
+            "A track length isn't a whole number of CD frames, so no Disc ID could be computed."
+        }
         "not_cd" => "Not CD audio (MP3, hi-res, …). Match it to its release, or keep its tags.",
         "duplicate_disc" => "The same CD was ripped more than once; one copy is kept.",
-        "other_pressing" => "Same album as a MusicBrainz release, but some track lengths match no pressing it lists. Tagged from that release; add this Disc ID to MusicBrainz if you can.",
-        "damaged_audio" => "A file doesn't decode cleanly. The disc is imported as it is; re-rip it when you can.",
+        "other_pressing" => {
+            "Same album as a MusicBrainz release, but some track lengths match no pressing it lists. Tagged from that release; add this Disc ID to MusicBrainz if you can."
+        }
+        "damaged_audio" => {
+            "A file doesn't decode cleanly. The disc is imported as it is; re-rip it when you can."
+        }
         "no_cover" => "Neither the Cover Art Archive nor the files had a cover.",
         "no_genre" => "Neither MusicBrainz nor the files had a genre.",
         "duplicate_file" => "Two files in the folder were the same track; one was kept.",
@@ -58,9 +70,17 @@ struct Row {
     album_key: Option<String>,
 }
 
-pub async fn list(State(app): State<Shared>, user: User, Query(q): Query<ListQuery>) -> Result<Response, AppError> {
+pub async fn list(
+    State(app): State<Shared>,
+    user: User,
+    Query(q): Query<ListQuery>,
+) -> Result<Response, AppError> {
     if !user.admin {
-        return Ok((axum::http::StatusCode::FORBIDDEN, "Only an admin can do that.").into_response());
+        return Ok((
+            axum::http::StatusCode::FORBIDDEN,
+            "Only an admin can do that.",
+        )
+            .into_response());
     }
     let conn = app.db()?;
     let counts: Vec<CodeCount> = conn
@@ -73,7 +93,10 @@ pub async fn list(State(app): State<Shared>, user: User, Query(q): Query<ListQue
             Ok(CodeCount { about: about(&code), code, blocking: r.get(1)?, discs: r.get(2)? })
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let code = q.code.or_else(|| counts.first().map(|c| c.code.clone())).unwrap_or_default();
+    let code = q
+        .code
+        .or_else(|| counts.first().map(|c| c.code.clone()))
+        .unwrap_or_default();
     let rows: Vec<Row> = conn
         .prepare(
             "SELECT f.id, d.id, d.folder, coalesce(d.album, ''), coalesce(d.artist, ''), f.detail,
@@ -144,12 +167,30 @@ pub struct DiscQuery {
     err: Option<String>,
 }
 
-pub async fn disc(State(app): State<Shared>, user: User, Path(id): Path<i64>, Query(q): Query<DiscQuery>) -> Result<Response, AppError> {
+pub async fn disc(
+    State(app): State<Shared>,
+    user: User,
+    Path(id): Path<i64>,
+    Query(q): Query<DiscQuery>,
+) -> Result<Response, AppError> {
     if !user.admin {
-        return Ok((axum::http::StatusCode::FORBIDDEN, "Only an admin can do that.").into_response());
+        return Ok((
+            axum::http::StatusCode::FORBIDDEN,
+            "Only an admin can do that.",
+        )
+            .into_response());
     }
     let conn = app.db()?;
-    type Head = (String, i64, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
+    type Head = (
+        String,
+        i64,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
     let head: Option<Head> = conn
         .query_row(
             "SELECT folder, disc_in_folder, album, artist, discid, mb_album_id, toc_source, toc FROM source_disc WHERE id = ?",
@@ -157,7 +198,10 @@ pub async fn disc(State(app): State<Shared>, user: User, Path(id): Path<i64>, Qu
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
         )
         .optional()?;
-    let Some((folder, disc_in_folder, album, artist, discid, mb_album_id, toc_source, toc)) = head else { return Ok(not_found()) };
+    let Some((folder, disc_in_folder, album, artist, discid, mb_album_id, toc_source, toc)) = head
+    else {
+        return Ok(not_found());
+    };
     // MusicBrainz's "attach this CD" page takes the TOC as "first last leadout offsets…".
     let attach = discid.as_ref().zip(toc.as_ref()).map(|(d, t)| {
         let n = t.split('+').nth(1).unwrap_or("0");
@@ -199,7 +243,13 @@ pub async fn disc(State(app): State<Shared>, user: User, Path(id): Path<i64>, Qu
         })?
         .collect::<rusqlite::Result<_>>()?;
     let (_, evidence) = identify::evidence(&conn, id)?;
-    let candidates: Vec<Candidate> = evidence.into_iter().map(|e| Candidate { rows: compare(&tracks, &e), e }).collect();
+    let candidates: Vec<Candidate> = evidence
+        .into_iter()
+        .map(|e| Candidate {
+            rows: compare(&tracks, &e),
+            e,
+        })
+        .collect();
     let imported: Vec<(String, Option<String>)> = conn
         .prepare(
             "SELECT i.folder, (SELECT coalesce(x.release_id, x.folder) FROM disc x WHERE x.folder = i.folder)
@@ -208,9 +258,11 @@ pub async fn disc(State(app): State<Shared>, user: User, Path(id): Path<i64>, Qu
         .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let plan: Option<(String, Option<String>, Option<i64>)> = conn
-        .query_row("SELECT via, release_id, medium FROM plan WHERE disc_id = ? ORDER BY id DESC LIMIT 1", [id], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })
+        .query_row(
+            "SELECT via, release_id, medium FROM plan WHERE disc_id = ? ORDER BY id DESC LIMIT 1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
         .optional()?;
     let fixes: Vec<(String, String, String)> = conn
         .prepare("SELECT kind, detail, created_at FROM autofix WHERE disc_id = ? AND undone_at IS NULL ORDER BY id")?
@@ -253,7 +305,13 @@ fn back(id: i64, result: Result<String, String>) -> Response {
 }
 
 fn admin_only(user: &User) -> Option<Response> {
-    (!user.admin).then(|| (StatusCode::FORBIDDEN, "Only an admin can change the library.").into_response())
+    (!user.admin).then(|| {
+        (
+            StatusCode::FORBIDDEN,
+            "Only an admin can change the library.",
+        )
+            .into_response()
+    })
 }
 
 /// Run a library-changing job on a blocking thread, one at a time, then import what's
@@ -266,12 +324,24 @@ where
         let _guard = app.writer.lock().unwrap_or_else(|p| p.into_inner());
         let mut conn = app.db()?;
         let msg = job(&app.cfg, &mut conn)?;
-        let source: String = conn.query_row("SELECT folder FROM source_disc WHERE id = ?", [disc_id], |r| r.get(0))?;
+        let source: String = conn.query_row(
+            "SELECT folder FROM source_disc WHERE id = ?",
+            [disc_id],
+            |r| r.get(0),
+        )?;
         let mut online = mb::Mb::new();
-        let opts = import::Options { dry_run: false, limit: None, folders: Some(vec![source]) };
+        let opts = import::Options {
+            dry_run: false,
+            limit: None,
+            folders: Some(vec![source]),
+        };
         let s = import::run(&app.cfg, &mut conn, &mut online, &opts)?;
         scan::rescan(&app.cfg, &mut conn, &s.written)?;
-        Ok(if s.imported > 0 { format!("{msg} Imported into the library.") } else { msg })
+        Ok(if s.imported > 0 {
+            format!("{msg} Imported into the library.")
+        } else {
+            msg
+        })
     })
     .await?;
     Ok(back(disc_id, result.map_err(|e| format!("{e:#}"))))
@@ -283,21 +353,49 @@ pub struct MatchForm {
     medium: Option<String>,
 }
 
-pub async fn do_match(State(app): State<Shared>, user: User, Path(id): Path<i64>, Form(f): Form<MatchForm>) -> Result<Response, AppError> {
+pub async fn do_match(
+    State(app): State<Shared>,
+    user: User,
+    Path(id): Path<i64>,
+    Form(f): Form<MatchForm>,
+) -> Result<Response, AppError> {
     if let Some(r) = admin_only(&user) {
         return Ok(r);
     }
-    let medium = f.medium.as_deref().map(str::trim).filter(|m| !m.is_empty()).map(str::parse::<u32>).transpose();
-    let Ok(medium) = medium else { return Ok(back(id, Err("The medium must be a number.".into()))) };
+    let medium = f
+        .medium
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(str::parse::<u32>)
+        .transpose();
+    let Ok(medium) = medium else {
+        return Ok(back(id, Err("The medium must be a number.".into())));
+    };
     act(app, id, move |cfg, conn| {
         let mut online = mb::Mb::new();
-        let m = manual::run(cfg, conn, &mut online, &id.to_string(), None, &f.release, medium)?;
-        Ok(format!("Matched to {}, medium {} of {}.", m.release, m.medium, m.media_count))
+        let m = manual::run(
+            cfg,
+            conn,
+            &mut online,
+            &id.to_string(),
+            None,
+            &f.release,
+            medium,
+        )?;
+        Ok(format!(
+            "Matched to {}, medium {} of {}.",
+            m.release, m.medium, m.media_count
+        ))
     })
     .await
 }
 
-pub async fn keep(State(app): State<Shared>, user: User, Path(id): Path<i64>) -> Result<Response, AppError> {
+pub async fn keep(
+    State(app): State<Shared>,
+    user: User,
+    Path(id): Path<i64>,
+) -> Result<Response, AppError> {
     if let Some(r) = admin_only(&user) {
         return Ok(r);
     }
@@ -313,7 +411,12 @@ pub struct IgnoreForm {
     disc: i64,
 }
 
-pub async fn ignore(State(app): State<Shared>, user: User, Path(flag): Path<i64>, Form(f): Form<IgnoreForm>) -> Result<Response, AppError> {
+pub async fn ignore(
+    State(app): State<Shared>,
+    user: User,
+    Path(flag): Path<i64>,
+    Form(f): Form<IgnoreForm>,
+) -> Result<Response, AppError> {
     if let Some(r) = admin_only(&user) {
         return Ok(r);
     }

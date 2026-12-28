@@ -34,12 +34,30 @@ pub struct Guide {
 }
 
 fn load(conn: &Connection, user: &User, id: i64) -> anyhow::Result<Option<Guide>> {
-    let Some(c) = lists::collection(conn, user, id)? else { return Ok(None) };
-    let row: (bool, Option<i64>, Option<String>, Option<String>, Option<String>, bool) = conn.query_row(
+    let Some(c) = lists::collection(conn, user, id)? else {
+        return Ok(None);
+    };
+    let row: (
+        bool,
+        Option<i64>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        bool,
+    ) = conn.query_row(
         "SELECT c.guided, c.source_id, s.name, c.guide_since, c.guide_snooze, c.main
          FROM collection c LEFT JOIN collection s ON s.id = c.source_id WHERE c.id = ?",
         [id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        },
     )?;
     let (guided, source_id, source_name, since, snooze, main) = row;
     Ok(Some(Guide {
@@ -85,7 +103,12 @@ pub struct Counts {
     pub new: i64,
 }
 
-fn counts(conn: &Connection, into: i64, source: Option<i64>, since: &str) -> anyhow::Result<Counts> {
+fn counts(
+    conn: &Connection,
+    into: i64,
+    source: Option<i64>,
+    since: &str,
+) -> anyhow::Result<Counts> {
     let sql = format!(
         "WITH pool AS ({}) SELECT count(*),
            sum(k IN (SELECT album_key FROM collection_album WHERE collection_id = ?1)),
@@ -96,10 +119,28 @@ fn counts(conn: &Connection, into: i64, source: Option<i64>, since: &str) -> any
          FROM pool",
         pool_sql(source)
     );
-    let (total, added, rejected, later, new): (i64, Option<i64>, Option<i64>, Option<i64>, Option<i64>) =
-        conn.query_row(&sql, params![into, source, since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
-    let (added, rejected, later) = (added.unwrap_or(0), rejected.unwrap_or(0), later.unwrap_or(0));
-    Ok(Counts { total, added, rejected, later, left: total - added - rejected - later, new: new.unwrap_or(0) })
+    let (total, added, rejected, later, new): (
+        i64,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+    ) = conn.query_row(&sql, params![into, source, since], |r| {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+    })?;
+    let (added, rejected, later) = (
+        added.unwrap_or(0),
+        rejected.unwrap_or(0),
+        later.unwrap_or(0),
+    );
+    Ok(Counts {
+        total,
+        added,
+        rejected,
+        later,
+        left: total - added - rejected - later,
+        new: new.unwrap_or(0),
+    })
 }
 
 pub fn guide_counts(conn: &Connection, g: &Guide) -> anyhow::Result<Counts> {
@@ -116,7 +157,9 @@ fn next(conn: &Connection, g: &Guide) -> anyhow::Result<Option<String>> {
          ORDER BY r.decision IS NOT NULL, coalesce(p.added > ?3, 0) DESC, r.decided_at, p.ord LIMIT 1",
         pool_sql(g.source_id)
     );
-    Ok(conn.query_row(&sql, params![g.id, g.source_id, g.since], |r| r.get(0)).optional()?)
+    Ok(conn
+        .query_row(&sql, params![g.id, g.source_id, g.since], |r| r.get(0))
+        .optional()?)
 }
 
 #[derive(Serialize)]
@@ -135,13 +178,20 @@ struct Album {
 }
 
 fn status(conn: &Connection, into: i64, key: &str) -> anyhow::Result<String> {
-    let member: bool =
-        conn.query_row("SELECT count(*) > 0 FROM collection_album WHERE collection_id = ? AND album_key = ?", params![into, key], |r| r.get(0))?;
+    let member: bool = conn.query_row(
+        "SELECT count(*) > 0 FROM collection_album WHERE collection_id = ? AND album_key = ?",
+        params![into, key],
+        |r| r.get(0),
+    )?;
     if member {
         return Ok("in".into());
     }
     Ok(conn
-        .query_row("SELECT decision FROM collection_review WHERE collection_id = ? AND album_key = ?", params![into, key], |r| r.get(0))
+        .query_row(
+            "SELECT decision FROM collection_review WHERE collection_id = ? AND album_key = ?",
+            params![into, key],
+            |r| r.get(0),
+        )
         .optional()?
         .unwrap_or_else(|| "undecided".into()))
 }
@@ -157,7 +207,9 @@ fn album(conn: &Connection, g: &Guide, key: &str) -> anyhow::Result<Option<Album
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()?;
-    let Some((title, artist, date, discs, cover)) = head else { return Ok(None) };
+    let Some((title, artist, date, discs, cover)) = head else {
+        return Ok(None);
+    };
     let genres = conn
         .prepare(
             "SELECT lower(min(g.genre)) FROM disc_genre g JOIN disc d ON d.folder = g.folder
@@ -216,7 +268,9 @@ fn related(conn: &Connection, g: &Guide, a: &Album) -> anyhow::Result<Vec<Album>
 /// Guides fed by this collection that have new albums: "80s also has new albums".
 fn downstream(conn: &Connection, user: &User, id: i64) -> anyhow::Result<Vec<(Guide, Counts)>> {
     let ids: Vec<i64> = conn
-        .prepare("SELECT id FROM collection WHERE guided = 1 AND source_id = ? ORDER BY lower(name)")?
+        .prepare(
+            "SELECT id FROM collection WHERE guided = 1 AND source_id = ? ORDER BY lower(name)",
+        )?
         .query_map([id], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let mut out = Vec::new();
@@ -239,7 +293,12 @@ fn feeds(conn: &Connection, a: i64, b: i64) -> anyhow::Result<bool> {
         if c == a {
             return Ok(true);
         }
-        cur = conn.query_row("SELECT source_id FROM collection WHERE id = ?", [c], |r| r.get(0)).optional()?.flatten();
+        cur = conn
+            .query_row("SELECT source_id FROM collection WHERE id = ?", [c], |r| {
+                r.get(0)
+            })
+            .optional()?
+            .flatten();
     }
     Ok(true)
 }
@@ -250,15 +309,25 @@ pub struct GuideQuery {
     prev: Option<String>,
 }
 
-pub async fn page(State(app): State<Shared>, user: User, Path(id): Path<i64>, Query(q): Query<GuideQuery>) -> Result<Response, AppError> {
+pub async fn page(
+    State(app): State<Shared>,
+    user: User,
+    Path(id): Path<i64>,
+    Query(q): Query<GuideQuery>,
+) -> Result<Response, AppError> {
     let conn = app.db()?;
-    let Some(mut g) = load(&conn, &user, id)? else { return Ok(not_found()) };
+    let Some(mut g) = load(&conn, &user, id)? else {
+        return Ok(not_found());
+    };
     if !g.guided {
         if !g.editable {
             return Ok((StatusCode::FORBIDDEN, "You can't change that collection.").into_response());
         }
         // First visit: guide it from the whole library; everything already there is "old".
-        conn.execute("UPDATE collection SET guided = 1, guide_since = datetime('now') WHERE id = ?", [id])?;
+        conn.execute(
+            "UPDATE collection SET guided = 1, guide_since = datetime('now') WHERE id = ?",
+            [id],
+        )?;
         g = load(&conn, &user, id)?.expect("just updated");
     }
     let key = match q.album.clone() {
@@ -278,8 +347,10 @@ pub async fn page(State(app): State<Shared>, user: User, Path(id): Path<i64>, Qu
         None => Vec::new(),
     };
     // Possible sources: the library, or any other collection that wouldn't make a loop.
-    let sources: Vec<lists::Coll> =
-        lists::collections(&conn, &user)?.into_iter().filter(|c| c.id != id && !feeds(&conn, id, c.id).unwrap_or(true)).collect();
+    let sources: Vec<lists::Coll> = lists::collections(&conn, &user)?
+        .into_iter()
+        .filter(|c| c.id != id && !feeds(&conn, id, c.id).unwrap_or(true))
+        .collect();
     let down: Vec<serde_json::Value> = downstream(&conn, &user, id)?
         .into_iter()
         .map(|(d, c)| serde_json::json!({ "id": d.id, "name": d.name, "new": c.new }))
@@ -300,15 +371,28 @@ pub struct DecideForm {
     stay: Option<String>,
 }
 
-pub async fn decide(State(app): State<Shared>, user: User, Path(id): Path<i64>, Form(f): Form<DecideForm>) -> Result<Response, AppError> {
+pub async fn decide(
+    State(app): State<Shared>,
+    user: User,
+    Path(id): Path<i64>,
+    Form(f): Form<DecideForm>,
+) -> Result<Response, AppError> {
     let conn = app.db()?;
-    let Some(g) = load(&conn, &user, id)? else { return Ok(not_found()) };
+    let Some(g) = load(&conn, &user, id)? else {
+        return Ok(not_found());
+    };
     if !g.editable {
         return Ok((StatusCode::FORBIDDEN, "You can't change that collection.").into_response());
     }
     let add = |k: &str| -> rusqlite::Result<()> {
-        conn.execute("INSERT OR IGNORE INTO collection_album (collection_id, album_key) VALUES (?, ?)", params![id, k])?;
-        conn.execute("DELETE FROM collection_review WHERE collection_id = ? AND album_key = ?", params![id, k])?;
+        conn.execute(
+            "INSERT OR IGNORE INTO collection_album (collection_id, album_key) VALUES (?, ?)",
+            params![id, k],
+        )?;
+        conn.execute(
+            "DELETE FROM collection_review WHERE collection_id = ? AND album_key = ?",
+            params![id, k],
+        )?;
         Ok(())
     };
     match f.decision.as_str() {
@@ -317,13 +401,19 @@ pub async fn decide(State(app): State<Shared>, user: User, Path(id): Path<i64>, 
         "yes_all" => {
             add(&f.album)?;
             if let Some(a) = album(&conn, &g, &f.album)? {
-                for r in related(&conn, &g, &a)?.into_iter().filter(|r| r.status != "no") {
+                for r in related(&conn, &g, &a)?
+                    .into_iter()
+                    .filter(|r| r.status != "no")
+                {
                     add(&r.key)?;
                 }
             }
         }
         "no" | "later" => {
-            conn.execute("DELETE FROM collection_album WHERE collection_id = ? AND album_key = ?", params![id, f.album])?;
+            conn.execute(
+                "DELETE FROM collection_album WHERE collection_id = ? AND album_key = ?",
+                params![id, f.album],
+            )?;
             conn.execute(
                 "INSERT INTO collection_review (collection_id, album_key, decision) VALUES (?1, ?2, ?3)
                  ON CONFLICT (collection_id, album_key) DO UPDATE SET decision = ?3, decided_at = datetime('now')",
@@ -331,8 +421,14 @@ pub async fn decide(State(app): State<Shared>, user: User, Path(id): Path<i64>, 
             )?;
         }
         "clear" => {
-            conn.execute("DELETE FROM collection_album WHERE collection_id = ? AND album_key = ?", params![id, f.album])?;
-            conn.execute("DELETE FROM collection_review WHERE collection_id = ? AND album_key = ?", params![id, f.album])?;
+            conn.execute(
+                "DELETE FROM collection_album WHERE collection_id = ? AND album_key = ?",
+                params![id, f.album],
+            )?;
+            conn.execute(
+                "DELETE FROM collection_review WHERE collection_id = ? AND album_key = ?",
+                params![id, f.album],
+            )?;
         }
         _ => return Ok(StatusCode::BAD_REQUEST.into_response()),
     }
@@ -350,9 +446,16 @@ pub struct SettingsForm {
 }
 
 /// Change the source (a fresh baseline for "new"), snooze, or switch the guide off.
-pub async fn settings(State(app): State<Shared>, user: User, Path(id): Path<i64>, Form(f): Form<SettingsForm>) -> Result<Response, AppError> {
+pub async fn settings(
+    State(app): State<Shared>,
+    user: User,
+    Path(id): Path<i64>,
+    Form(f): Form<SettingsForm>,
+) -> Result<Response, AppError> {
     let conn = app.db()?;
-    let Some(g) = load(&conn, &user, id)? else { return Ok(not_found()) };
+    let Some(g) = load(&conn, &user, id)? else {
+        return Ok(not_found());
+    };
     if !g.editable {
         return Ok((StatusCode::FORBIDDEN, "You can't change that collection.").into_response());
     }
@@ -362,10 +465,16 @@ pub async fn settings(State(app): State<Shared>, user: User, Path(id): Path<i64>
                 Some("") | Some("library") | None => None,
                 Some(s) => Some(s.parse::<i64>()?),
             };
-            if let Some(s) = source {
-                if s == id || feeds(&conn, id, s)? || lists::collection(&conn, &user, s)?.is_none() {
-                    return Ok((StatusCode::BAD_REQUEST, "That source would loop back to this collection.").into_response());
-                }
+            if let Some(s) = source
+                && (s == id
+                    || feeds(&conn, id, s)?
+                    || lists::collection(&conn, &user, s)?.is_none())
+            {
+                return Ok((
+                    StatusCode::BAD_REQUEST,
+                    "That source would loop back to this collection.",
+                )
+                    .into_response());
             }
             conn.execute(
                 "UPDATE collection SET guided = 1, source_id = ?, guide_since = datetime('now'), guide_snooze = NULL WHERE id = ?",
@@ -374,11 +483,17 @@ pub async fn settings(State(app): State<Shared>, user: User, Path(id): Path<i64>
             Ok(Redirect::to(&format!("/guide/{id}")).into_response())
         }
         "snooze" => {
-            conn.execute("UPDATE collection SET guide_snooze = datetime('now') WHERE id = ?", [id])?;
+            conn.execute(
+                "UPDATE collection SET guide_snooze = datetime('now') WHERE id = ?",
+                [id],
+            )?;
             Ok(Redirect::to("/collections").into_response())
         }
         "off" => {
-            conn.execute("UPDATE collection SET guided = 0, guide_snooze = NULL WHERE id = ?", [id])?;
+            conn.execute(
+                "UPDATE collection SET guided = 0, guide_snooze = NULL WHERE id = ?",
+                [id],
+            )?;
             Ok(Redirect::to(&format!("/?in={id}")).into_response())
         }
         _ => Ok(StatusCode::BAD_REQUEST.into_response()),
@@ -403,20 +518,24 @@ pub fn pill(conn: &Connection, user: &User) -> anyhow::Result<Option<serde_json:
         .collect::<rusqlite::Result<_>>()?;
     let mut active: Vec<(Guide, Counts)> = Vec::new();
     for id in ids {
-        let Some(g) = load(conn, user, id)? else { continue };
+        let Some(g) = load(conn, user, id)? else {
+            continue;
+        };
         let c = guide_counts(conn, &g)?;
         if c.left + c.later == 0 {
             continue;
         }
-        if let Some(snooze) = &g.snooze {
-            if counts(conn, g.id, g.source_id, snooze)?.new == 0 {
-                continue;
-            }
+        if let Some(snooze) = &g.snooze
+            && counts(conn, g.id, g.source_id, snooze)?.new == 0
+        {
+            continue;
         }
         active.push((g, c));
     }
     active.sort_by_key(|(_, c)| (std::cmp::Reverse(c.new > 0), std::cmp::Reverse(c.left)));
-    let Some((g, c)) = active.first() else { return Ok(None) };
+    let Some((g, c)) = active.first() else {
+        return Ok(None);
+    };
     Ok(Some(serde_json::json!({
         "id": g.id, "name": g.name, "url": format!("/guide/{}", g.id), "left": c.left + c.later, "new": c.new,
         "more": active.len() - 1,

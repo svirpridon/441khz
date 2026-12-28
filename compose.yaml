@@ -5,7 +5,9 @@
 services:
   khz:
     build: .
-    image: localhost/441khz:dev
+    # Built here by default; set KHZ_IMAGE=ghcr.io/svirpridon/441khz:latest (or a version)
+    # to run a published image instead (docs/deploy.md).
+    image: ${KHZ_IMAGE:-localhost/441khz:dev}
     restart: unless-stopped
     # Host networking: Sonos speakers are found by SSDP multicast on the LAN (Phase 5),
     # which a bridged container can't see. The server listens on KHZ_LISTEN.

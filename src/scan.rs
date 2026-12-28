@@ -35,21 +35,29 @@ pub fn run(cfg: &Config, conn: &mut Connection, full: bool) -> Result<Summary> {
         seen.insert(folder.clone());
         s.folders_seen += 1;
         let fp = inventory::fingerprint(&files);
-        let known: Option<String> =
-            conn.query_row("SELECT fingerprint FROM disc WHERE folder = ?", [&folder], |r| r.get(0)).optional()?;
+        let known: Option<String> = conn
+            .query_row(
+                "SELECT fingerprint FROM disc WHERE folder = ?",
+                [&folder],
+                |r| r.get(0),
+            )
+            .optional()?;
         if known.as_deref() == Some(fp.as_str()) {
             continue;
         }
         let tx = conn.transaction()?;
-        scan_folder(cfg, &tx, &folder, &fp, &files, &mut s).with_context(|| format!("scanning {folder}"))?;
+        scan_folder(cfg, &tx, &folder, &fp, &files, &mut s)
+            .with_context(|| format!("scanning {folder}"))?;
         tx.commit()?;
         s.folders_scanned += 1;
         if s.folders_scanned % 100 == 0 {
             eprintln!("  scanned {} folders", s.folders_scanned);
         }
     }
-    let known: Vec<String> =
-        conn.prepare("SELECT folder FROM disc")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    let known: Vec<String> = conn
+        .prepare("SELECT folder FROM disc")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     for f in known.into_iter().filter(|f| !seen.contains(f)) {
         conn.execute("DELETE FROM disc WHERE folder = ?", [f])?;
         s.folders_removed += 1;
@@ -82,7 +90,8 @@ pub fn rescan(cfg: &Config, conn: &mut Connection, folders: &[String]) -> Result
         files.sort_by(|a, b| a.0.cmp(&b.0));
         let fp = inventory::fingerprint(&files);
         let tx = conn.transaction()?;
-        scan_folder(cfg, &tx, folder, &fp, &files, &mut s).with_context(|| format!("scanning {folder}"))?;
+        scan_folder(cfg, &tx, folder, &fp, &files, &mut s)
+            .with_context(|| format!("scanning {folder}"))?;
         tx.commit()?;
         s.folders_seen += 1;
         s.folders_scanned += 1;
@@ -95,7 +104,9 @@ pub fn rescan(cfg: &Config, conn: &mut Connection, folders: &[String]) -> Result
 fn library_folders(library: &Path) -> Result<Vec<(PathBuf, Vec<(PathBuf, std::fs::Metadata)>)>> {
     let mut out = Vec::new();
     for media in MEDIA {
-        let Ok(entries) = std::fs::read_dir(library.join(media)) else { continue };
+        let Ok(entries) = std::fs::read_dir(library.join(media)) else {
+            continue;
+        };
         for e in entries {
             let e = e?;
             // No skipping dot-names: a Disc ID can start with "." (MusicBrainz's base64
@@ -137,12 +148,19 @@ fn scan_folder(
         tracks.push((pos, source::read_file(p)?));
     }
     tracks.sort_by_key(|t| t.0);
-    let names: HashSet<String> =
-        files.iter().filter_map(|(p, _)| p.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
-    let cover = ["cover.jpg", "cover.png", "cover.jpeg", "cover.webp"].into_iter().find(|c| names.contains(*c));
+    let names: HashSet<String> = files
+        .iter()
+        .filter_map(|(p, _)| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .collect();
+    let cover = ["cover.jpg", "cover.png", "cover.jpeg", "cover.webp"]
+        .into_iter()
+        .find(|c| names.contains(*c));
     let splits = if names.contains(SPLITS_FILE) {
         let path = cfg.library.join(folder).join(SPLITS_FILE);
-        match std::fs::read_to_string(&path).map_err(anyhow::Error::from).and_then(|j| parse_splits(&j)) {
+        match std::fs::read_to_string(&path)
+            .map_err(anyhow::Error::from)
+            .and_then(|j| parse_splits(&j))
+        {
             Ok(sp) => sp,
             Err(e) => {
                 s.bad_splits.push(format!("{folder}/{SPLITS_FILE}: {e}"));
@@ -186,7 +204,10 @@ fn scan_folder(
         }
     }
     for g in genres {
-        tx.execute("INSERT OR IGNORE INTO disc_genre (folder, genre) VALUES (?, ?)", params![folder, g])?;
+        tx.execute(
+            "INSERT OR IGNORE INTO disc_genre (folder, genre) VALUES (?, ?)",
+            params![folder, g],
+        )?;
     }
 
     let mut insert = tx.prepare(
@@ -195,8 +216,16 @@ fn scan_folder(
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )?;
     for (pos, f) in &tracks {
-        let file = format!("{folder}/{}", f.path.file_name().unwrap_or_default().to_string_lossy());
-        let stem = f.path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let file = format!(
+            "{folder}/{}",
+            f.path.file_name().unwrap_or_default().to_string_lossy()
+        );
+        let stem = f
+            .path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         let tags = serde_json::to_string(&f.tags)?;
         let total = f.stream.as_ref().map(|st| st.samples);
         let rate = f.stream.as_ref().map(|st| st.sample_rate);
@@ -204,12 +233,15 @@ fn scan_folder(
             (Some(segs), Some(total)) => match spans(segs, total) {
                 Ok(sp) => Some(sp),
                 Err(e) => {
-                    s.bad_splits.push(format!("{folder}/{SPLITS_FILE} \"{stem}\": {e}"));
+                    s.bad_splits
+                        .push(format!("{folder}/{SPLITS_FILE} \"{stem}\": {e}"));
                     None
                 }
             },
             (Some(_), None) => {
-                s.bad_splits.push(format!("{folder}/{SPLITS_FILE} \"{stem}\": only FLAC files can be split"));
+                s.bad_splits.push(format!(
+                    "{folder}/{SPLITS_FILE} \"{stem}\": only FLAC files can be split"
+                ));
                 None
             }
             _ => None,
@@ -271,7 +303,9 @@ pub fn sort_name(name: &str) -> String {
 /// `03.flac` → 3.
 fn file_position(p: &Path) -> Option<u32> {
     let stem = p.file_stem()?.to_str()?;
-    (!stem.is_empty() && stem.chars().all(|c| c.is_ascii_digit())).then(|| stem.parse().ok()).flatten()
+    (!stem.is_empty() && stem.chars().all(|c| c.is_ascii_digit()))
+        .then(|| stem.parse().ok())
+        .flatten()
 }
 
 /// One segment of a split file, as the human wrote it.
@@ -295,15 +329,27 @@ pub struct Segment {
 /// the file. Unknown keys are ignored, so later phases can add some.
 pub fn parse_splits(json: &str) -> Result<BTreeMap<String, Vec<Segment>>> {
     let v: Value = serde_json::from_str(json)?;
-    let Some(obj) = v.as_object() else { bail!("expected an object of file → segments") };
+    let Some(obj) = v.as_object() else {
+        bail!("expected an object of file → segments")
+    };
     let mut out = BTreeMap::new();
     for (stem, segs) in obj {
-        let Some(arr) = segs.as_array() else { bail!("\"{stem}\": expected a list of segments") };
+        let Some(arr) = segs.as_array() else {
+            bail!("\"{stem}\": expected a list of segments")
+        };
         let mut list = Vec::new();
         for seg in arr {
-            let Some(start) = seg["start"].as_u64() else { bail!("\"{stem}\": every segment needs a sample \"start\"") };
+            let Some(start) = seg["start"].as_u64() else {
+                bail!("\"{stem}\": every segment needs a sample \"start\"")
+            };
             let s = |k: &str| seg[k].as_str().map(str::to_string);
-            list.push(Segment { start, title: s("title"), artist: s("artist"), recording: s("recording"), work: s("work") });
+            list.push(Segment {
+                start,
+                title: s("title"),
+                artist: s("artist"),
+                recording: s("recording"),
+                work: s("work"),
+            });
         }
         out.insert(stem.clone(), list);
     }
@@ -322,7 +368,11 @@ pub fn spans(segs: &[Segment], total: u64) -> Result<Vec<(&Segment, u64, u64)>> 
     for (i, seg) in segs.iter().enumerate() {
         let end = segs.get(i + 1).map_or(total, |n| n.start);
         if end <= seg.start {
-            bail!("segment {} starts at {} but ends at {end}; starts must increase and stay inside the file", i + 1, seg.start);
+            bail!(
+                "segment {} starts at {} but ends at {end}; starts must increase and stay inside the file",
+                i + 1,
+                seg.start
+            );
         }
         out.push((seg, seg.start, end));
     }
@@ -340,7 +390,10 @@ pub struct Check {
 
 pub fn check(conn: &Connection) -> Result<Check> {
     let list = |sql: &str| -> Result<Vec<String>> {
-        Ok(conn.prepare(sql)?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+        Ok(conn
+            .prepare(sql)?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
     };
     Ok(Check {
         missing: list(
@@ -379,15 +432,27 @@ mod tests {
         let segs = &sp["02"];
         assert_eq!(segs[1].recording.as_deref(), Some("r1"));
         let s = spans(segs, 5000).unwrap();
-        assert_eq!(s.iter().map(|x| (x.1, x.2)).collect::<Vec<_>>(), vec![(0, 1000), (1000, 5000)]);
+        assert_eq!(
+            s.iter().map(|x| (x.1, x.2)).collect::<Vec<_>>(),
+            vec![(0, 1000), (1000, 5000)]
+        );
     }
 
     #[test]
     fn bad_splits_are_rejected() {
-        let seg = |start| Segment { start, title: None, artist: None, recording: None, work: None };
+        let seg = |start| Segment {
+            start,
+            title: None,
+            artist: None,
+            recording: None,
+            work: None,
+        };
         assert!(spans(&[seg(0)], 100).is_err(), "one segment");
         assert!(spans(&[seg(10), seg(50)], 100).is_err(), "gap at start");
-        assert!(spans(&[seg(0), seg(50), seg(40)], 100).is_err(), "out of order");
+        assert!(
+            spans(&[seg(0), seg(50), seg(40)], 100).is_err(),
+            "out of order"
+        );
         assert!(spans(&[seg(0), seg(100)], 100).is_err(), "past the end");
         assert!(parse_splits(r#"{"01": [{"title": "no start"}]}"#).is_err());
     }

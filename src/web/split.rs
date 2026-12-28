@@ -34,9 +34,15 @@ struct FileInfo {
 fn file_info(app: &Shared, id: &str) -> Result<Option<FileInfo>, AppError> {
     let conn = app.db()?;
     let row: Option<(String, String, i64)> = conn
-        .query_row("SELECT folder, file, position FROM track WHERE id = ?", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .query_row(
+            "SELECT folder, file, position FROM track WHERE id = ?",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
         .optional()?;
-    let Some((folder, file, position)) = row else { return Ok(None) };
+    let Some((folder, file, position)) = row else {
+        return Ok(None);
+    };
     let (total, rate, tags, album, album_key): (i64, i64, String, String, String) = conn.query_row(
         "SELECT max(coalesce(t.end_sample, t.samples, 0)), coalesce(max(t.sample_rate), 44100), min(t.tags),
                 coalesce(d.album, d.folder), coalesce(d.release_id, d.folder)
@@ -44,9 +50,29 @@ fn file_info(app: &Shared, id: &str) -> Result<Option<FileInfo>, AppError> {
         [&file],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
     )?;
-    let title = serde_json::from_str::<Value>(&tags).ok().and_then(|t| t["TITLE"][0].as_str().map(str::to_string)).unwrap_or_default();
-    let stem = file.rsplit('/').next().unwrap_or(&file).split('.').next().unwrap_or("").to_string();
-    Ok(Some(FileInfo { folder, file, stem, position, total: total as u64, rate: rate as u32, title, album, album_key }))
+    let title = serde_json::from_str::<Value>(&tags)
+        .ok()
+        .and_then(|t| t["TITLE"][0].as_str().map(str::to_string))
+        .unwrap_or_default();
+    let stem = file
+        .rsplit('/')
+        .next()
+        .unwrap_or(&file)
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .to_string();
+    Ok(Some(FileInfo {
+        folder,
+        file,
+        stem,
+        position,
+        total: total as u64,
+        rate: rate as u32,
+        title,
+        album,
+        album_key,
+    }))
 }
 
 fn read_splits(app: &Shared, folder: &str) -> anyhow::Result<Map<String, Value>> {
@@ -61,11 +87,21 @@ fn read_splits(app: &Shared, folder: &str) -> anyhow::Result<Map<String, Value>>
     }
 }
 
-pub async fn page(State(app): State<Shared>, user: User, Path(id): Path<String>) -> Result<Response, AppError> {
+pub async fn page(
+    State(app): State<Shared>,
+    user: User,
+    Path(id): Path<String>,
+) -> Result<Response, AppError> {
     if !user.admin {
-        return Ok((axum::http::StatusCode::FORBIDDEN, "Only an admin can do that.").into_response());
+        return Ok((
+            axum::http::StatusCode::FORBIDDEN,
+            "Only an admin can do that.",
+        )
+            .into_response());
     }
-    let Some(f) = file_info(&app, &id)? else { return Ok(not_found()) };
+    let Some(f) = file_info(&app, &id)? else {
+        return Ok(not_found());
+    };
     let splits = read_splits(&app, &f.folder)?;
     // Existing segments as written (unknown keys ride along untouched), or one segment
     // for the whole file.
@@ -86,8 +122,17 @@ pub async fn page(State(app): State<Shared>, user: User, Path(id): Path<String>)
 }
 
 /// The whole file, whether or not it is split (the editor needs the full timeline).
-pub async fn file(State(app): State<Shared>, _user: User, headers: HeaderMap, Path(file): Path<String>) -> Result<Response, AppError> {
-    let known: bool = app.db()?.query_row("SELECT count(*) > 0 FROM track WHERE file = ?", [&file], |r| r.get(0))?;
+pub async fn file(
+    State(app): State<Shared>,
+    _user: User,
+    headers: HeaderMap,
+    Path(file): Path<String>,
+) -> Result<Response, AppError> {
+    let known: bool = app.db()?.query_row(
+        "SELECT count(*) > 0 FROM track WHERE file = ?",
+        [&file],
+        |r| r.get(0),
+    )?;
     if !known {
         return Ok(not_found());
     }
@@ -97,8 +142,16 @@ pub async fn file(State(app): State<Shared>, _user: User, headers: HeaderMap, Pa
 /// Loudness per CD frame (588 samples), for the editor's waveform and its snap-to-quiet.
 /// One byte per frame: RMS level mapped from [-80 dBFS, 0 dBFS] to [0, 255]. Computed with
 /// ffmpeg once per file version and cached under KHZ_DATA/envelopes.
-pub async fn envelope(State(app): State<Shared>, _user: User, Path(file): Path<String>) -> Result<Response, AppError> {
-    let known: bool = app.db()?.query_row("SELECT count(*) > 0 FROM track WHERE file = ?", [&file], |r| r.get(0))?;
+pub async fn envelope(
+    State(app): State<Shared>,
+    _user: User,
+    Path(file): Path<String>,
+) -> Result<Response, AppError> {
+    let known: bool = app.db()?.query_row(
+        "SELECT count(*) > 0 FROM track WHERE file = ?",
+        [&file],
+        |r| r.get(0),
+    )?;
     if !known {
         return Ok(not_found());
     }
@@ -107,11 +160,16 @@ pub async fn envelope(State(app): State<Shared>, _user: User, Path(file): Path<S
     let bytes = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
         use sha1::{Digest, Sha1};
         let meta = std::fs::metadata(&path)?;
-        let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
-        let key: String = Sha1::digest(format!("{}\t{}\t{mtime}", path.display(), meta.len()).as_bytes())
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs());
+        let key: String =
+            Sha1::digest(format!("{}\t{}\t{mtime}", path.display(), meta.len()).as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
         let cached = cache_dir.join(format!("{key}.env"));
         if let Ok(b) = std::fs::read(&cached) {
             return Ok(b);
@@ -136,7 +194,17 @@ fn measure_envelope(path: &std::path::Path) -> anyhow::Result<Vec<u8>> {
     let mut child = std::process::Command::new("ffmpeg")
         .args(["-v", "error", "-nostdin", "-i"])
         .arg(path)
-        .args(["-f", "s16le", "-acodec", "pcm_s16le", "-ac", "1", "-ar", "44100", "-"])
+        .args([
+            "-f",
+            "s16le",
+            "-acodec",
+            "pcm_s16le",
+            "-ac",
+            "1",
+            "-ar",
+            "44100",
+            "-",
+        ])
         .stdout(std::process::Stdio::piped())
         .stdin(std::process::Stdio::null())
         .spawn()?;
@@ -155,7 +223,7 @@ fn measure_envelope(path: &std::path::Path) -> anyhow::Result<Vec<u8>> {
         if bytes.len() % 2 == 1 {
             carry = bytes.pop();
         }
-        for pair in bytes.chunks_exact(2) {
+        for pair in bytes.as_chunks::<2>().0 {
             let v = i16::from_le_bytes([pair[0], pair[1]]) as f64 / 32768.0;
             sum += v * v;
             n += 1;
@@ -188,16 +256,32 @@ pub struct SaveBody {
 
 /// Replace this file's entry in `splits.json`. Fewer than two segments removes the entry
 /// (the file plays whole again); an empty `splits.json` is deleted.
-pub async fn save(State(app): State<Shared>, user: User, Path(file): Path<String>, Json(body): Json<SaveBody>) -> Result<Response, AppError> {
+pub async fn save(
+    State(app): State<Shared>,
+    user: User,
+    Path(file): Path<String>,
+    Json(body): Json<SaveBody>,
+) -> Result<Response, AppError> {
     if !user.admin {
-        return Ok((StatusCode::FORBIDDEN, "Only an admin can change the library.").into_response());
+        return Ok((
+            StatusCode::FORBIDDEN,
+            "Only an admin can change the library.",
+        )
+            .into_response());
     }
     let id = {
         let conn = app.db()?;
-        conn.query_row("SELECT id FROM track WHERE file = ? LIMIT 1", [&file], |r| r.get::<_, String>(0)).optional()?
+        conn.query_row(
+            "SELECT id FROM track WHERE file = ? LIMIT 1",
+            [&file],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
     };
     let Some(id) = id else { return Ok(not_found()) };
-    let Some(f) = file_info(&app, &id)? else { return Ok(not_found()) };
+    let Some(f) = file_info(&app, &id)? else {
+        return Ok(not_found());
+    };
     let result = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
         let _guard = app.writer.lock().unwrap_or_else(|p| p.into_inner());
         let segments = clean(body.segments, f.total)?;
@@ -218,11 +302,14 @@ pub async fn save(State(app): State<Shared>, user: User, Path(file): Path<String
             }
         } else {
             let tmp = path.with_extension("json.tmp");
-            std::fs::write(&tmp, serde_json::to_string_pretty(&Value::Object(splits))? + "\n")?;
+            std::fs::write(
+                &tmp,
+                serde_json::to_string_pretty(&Value::Object(splits))? + "\n",
+            )?;
             std::fs::rename(&tmp, &path)?;
         }
         let mut conn = app.db()?;
-        let s = scan::rescan(&app.cfg, &mut conn, &[f.folder.clone()])?;
+        let s = scan::rescan(&app.cfg, &mut conn, std::slice::from_ref(&f.folder))?;
         if let Some(bad) = s.bad_splits.first() {
             anyhow::bail!("saved, but the scan rejected it: {bad}");
         }
@@ -231,7 +318,11 @@ pub async fn save(State(app): State<Shared>, user: User, Path(file): Path<String
     .await?;
     Ok(match result {
         Ok(msg) => Json(json!({ "ok": true, "message": msg })).into_response(),
-        Err(e) => (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "ok": false, "message": format!("{e:#}") }))).into_response(),
+        Err(e) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({ "ok": false, "message": format!("{e:#}") })),
+        )
+            .into_response(),
     })
 }
 
@@ -240,12 +331,20 @@ pub async fn save(State(app): State<Shared>, user: User, Path(file): Path<String
 fn clean(segments: Vec<Value>, total: u64) -> anyhow::Result<Vec<Value>> {
     let mut out: Vec<(u64, Map<String, Value>)> = Vec::new();
     for seg in segments {
-        let Value::Object(mut m) = seg else { anyhow::bail!("a segment must be an object") };
-        let start = m.get("start").and_then(Value::as_f64).ok_or_else(|| anyhow::anyhow!("every segment needs a start"))?;
+        let Value::Object(mut m) = seg else {
+            anyhow::bail!("a segment must be an object")
+        };
+        let start = m
+            .get("start")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| anyhow::anyhow!("every segment needs a start"))?;
         let start = ((start.max(0.0) as u64 + FRAME / 2) / FRAME) * FRAME;
         m.insert("start".into(), json!(start));
         for k in ["title", "recording", "artist", "work"] {
-            if m.get(k).and_then(Value::as_str).is_some_and(|v| v.trim().is_empty()) {
+            if m.get(k)
+                .and_then(Value::as_str)
+                .is_some_and(|v| v.trim().is_empty())
+            {
                 m.remove(k);
             }
         }
@@ -253,8 +352,16 @@ fn clean(segments: Vec<Value>, total: u64) -> anyhow::Result<Vec<Value>> {
     }
     out.sort_by_key(|s| s.0);
     if out.len() >= 2 {
-        let segs: Vec<scan::Segment> =
-            out.iter().map(|(s, _)| scan::Segment { start: *s, title: None, artist: None, recording: None, work: None }).collect();
+        let segs: Vec<scan::Segment> = out
+            .iter()
+            .map(|(s, _)| scan::Segment {
+                start: *s,
+                title: None,
+                artist: None,
+                recording: None,
+                work: None,
+            })
+            .collect();
         scan::spans(&segs, total)?;
     }
     Ok(out.into_iter().map(|(_, m)| Value::Object(m)).collect())
@@ -266,13 +373,31 @@ mod tests {
 
     #[test]
     fn cleans_and_validates() {
-        let segs = vec![json!({"start": 1000.0, "title": "Song", "recording": ""}), json!({"start": 0, "title": "Intro", "x": 1})];
+        let segs = vec![
+            json!({"start": 1000.0, "title": "Song", "recording": ""}),
+            json!({"start": 0, "title": "Intro", "x": 1}),
+        ];
         let out = clean(segs, 100_000).unwrap();
         assert_eq!(out[0], json!({"start": 0, "title": "Intro", "x": 1}));
         assert_eq!(out[1], json!({"start": 1176, "title": "Song"})); // 1000 snaps to 2 frames
-        assert!(clean(vec![json!({"start": 588}), json!({"start": 1176})], 100_000).is_err(), "must start at 0");
-        assert!(clean(vec![json!({"start": 0}), json!({"start": 200_000})], 100_000).is_err(), "cut past the end");
-        assert_eq!(clean(vec![json!({"start": 0, "title": "Whole"})], 10).unwrap().len(), 1);
+        assert!(
+            clean(vec![json!({"start": 588}), json!({"start": 1176})], 100_000).is_err(),
+            "must start at 0"
+        );
+        assert!(
+            clean(
+                vec![json!({"start": 0}), json!({"start": 200_000})],
+                100_000
+            )
+            .is_err(),
+            "cut past the end"
+        );
+        assert_eq!(
+            clean(vec![json!({"start": 0, "title": "Whole"})], 10)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]

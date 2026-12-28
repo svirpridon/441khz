@@ -7,8 +7,8 @@ use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
-use rusqlite::{OptionalExtension, params};
 use minijinja::value::Serde;
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
@@ -68,7 +68,10 @@ impl AlbumFilter {
             return (String::new(), args);
         }
         (
-            format!("WHERE {ALBUM_KEY} IN (SELECT coalesce(x.release_id, x.folder) FROM disc x WHERE {})", conds.join(" AND ")),
+            format!(
+                "WHERE {ALBUM_KEY} IN (SELECT coalesce(x.release_id, x.folder) FROM disc x WHERE {})",
+                conds.join(" AND ")
+            ),
             args,
         )
     }
@@ -80,7 +83,12 @@ impl AlbumFilter {
     /// The query string minus `sort`, for the sort links.
     fn base_query(&self) -> String {
         let mut parts = Vec::new();
-        for (k, v) in [("artist", &self.artist), ("genre", &self.genre), ("q", &self.q), ("in", &self.in_)] {
+        for (k, v) in [
+            ("artist", &self.artist),
+            ("genre", &self.genre),
+            ("q", &self.q),
+            ("in", &self.in_),
+        ] {
             if let Some(v) = v.as_deref().filter(|v| !v.is_empty()) {
                 parts.push(format!("{k}={}", encode(v)));
             }
@@ -93,7 +101,9 @@ impl AlbumFilter {
 pub fn encode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
             _ => format!("%{b:02X}"),
         })
         .collect()
@@ -125,13 +135,19 @@ fn album_cards(conn: &rusqlite::Connection, f: &AlbumFilter) -> Result<Vec<Album
                 artist: r.get(2)?,
                 year: r.get(3)?,
                 discs: r.get(4)?,
-                cover: r.get::<_, Option<String>>(5)?.map(|c| format!("/thumb/{c}")),
+                cover: r
+                    .get::<_, Option<String>>(5)?
+                    .map(|c| format!("/thumb/{c}")),
             })
         })?
         .collect::<rusqlite::Result<_>>()?)
 }
 
-pub async fn albums(State(app): State<Shared>, user: User, Query(f): Query<AlbumFilter>) -> Result<Response, AppError> {
+pub async fn albums(
+    State(app): State<Shared>,
+    user: User,
+    Query(f): Query<AlbumFilter>,
+) -> Result<Response, AppError> {
     let conn = app.db()?;
     let cards = album_cards(&conn, &f)?;
     let coll = match f.collection() {
@@ -147,13 +163,28 @@ pub async fn albums(State(app): State<Shared>, user: User, Query(f): Query<Album
         _ => "Albums".to_string(),
     };
     if let Some(c) = &coll {
-        heading = if heading == "Albums" { c.name.clone() } else { format!("{} in {}", heading, c.name) };
+        heading = if heading == "Albums" {
+            c.name.clone()
+        } else {
+            format!("{} in {}", heading, c.name)
+        };
     }
     let sort = f.sort.clone().unwrap_or_else(|| "artist".into());
     // Collections you can add to (select mode), and the page's own address to come back to.
-    let targets: Vec<super::lists::Coll> = super::lists::collections(&conn, &user)?.into_iter().filter(|c| c.editable).collect();
+    let targets: Vec<super::lists::Coll> = super::lists::collections(&conn, &user)?
+        .into_iter()
+        .filter(|c| c.editable)
+        .collect();
     let base = f.base_query();
-    let here = format!("/?{}", [base.as_str(), &format!("sort={sort}")].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join("&"));
+    let here = format!(
+        "/?{}",
+        [base.as_str(), &format!("sort={sort}")]
+            .iter()
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("&")
+    );
     let ctx = minijinja::context! {
         user => Serde(&user), albums => Serde(&cards), sort, heading, base, path => "/",
         coll => Serde(&coll), targets => Serde(&targets), here, msg => f.msg, err => f.err,
@@ -186,12 +217,27 @@ pub async fn artists(State(app): State<Shared>, user: User) -> Result<Response, 
         .collect::<rusqlite::Result<_>>()?;
     let mut letters: Vec<Letter> = Vec::new();
     for (name, sort, albums) in rows {
-        let first = sort.chars().next().map(|c| c.to_uppercase().next().unwrap_or(c)).unwrap_or('#');
-        let letter = if first.is_alphabetic() { first.to_string() } else { "#".to_string() };
+        let first = sort
+            .chars()
+            .next()
+            .map(|c| c.to_uppercase().next().unwrap_or(c))
+            .unwrap_or('#');
+        let letter = if first.is_alphabetic() {
+            first.to_string()
+        } else {
+            "#".to_string()
+        };
         if letters.last().is_none_or(|l| l.letter != letter) {
-            letters.push(Letter { letter: letter.clone(), items: Vec::new() });
+            letters.push(Letter {
+                letter: letter.clone(),
+                items: Vec::new(),
+            });
         }
-        letters.last_mut().unwrap().items.push(Named { name, albums });
+        letters
+            .last_mut()
+            .unwrap()
+            .items
+            .push(Named { name, albums });
     }
     let total: usize = letters.iter().map(|l| l.items.len()).sum();
     let ctx = minijinja::context! { user => Serde(&user), letters => Serde(&letters), total };
@@ -228,12 +274,23 @@ pub struct SearchQuery {
 }
 
 /// One box: albums (by title or album artist), artists, and tracks (by title or artist).
-pub async fn search(State(app): State<Shared>, user: User, Query(sq): Query<SearchQuery>) -> Result<Response, AppError> {
+pub async fn search(
+    State(app): State<Shared>,
+    user: User,
+    Query(sq): Query<SearchQuery>,
+) -> Result<Response, AppError> {
     let q = sq.q.unwrap_or_default().trim().to_string();
     let conn = app.db()?;
     let (mut albums, mut artists, mut tracks) = (Vec::new(), Vec::new(), Vec::new());
     if !q.is_empty() {
-        albums = album_cards(&conn, &AlbumFilter { q: Some(q.clone()), sort: Some("artist".into()), ..Default::default() })?;
+        albums = album_cards(
+            &conn,
+            &AlbumFilter {
+                q: Some(q.clone()),
+                sort: Some("artist".into()),
+                ..Default::default()
+            },
+        )?;
         artists = conn
             .prepare(&format!(
                 "SELECT d.albumartist, count(DISTINCT {ALBUM_KEY}) FROM disc d
@@ -304,7 +361,12 @@ pub struct Flash {
     err: Option<String>,
 }
 
-pub async fn album(State(app): State<Shared>, user: User, Path(key): Path<String>, Query(flash): Query<Flash>) -> Result<Response, AppError> {
+pub async fn album(
+    State(app): State<Shared>,
+    user: User,
+    Path(key): Path<String>,
+    Query(flash): Query<Flash>,
+) -> Result<Response, AppError> {
     let conn = app.db()?;
     let head: Option<(String, String, String, Option<String>)> = conn
         .query_row(
@@ -318,7 +380,9 @@ pub async fn album(State(app): State<Shared>, user: User, Path(key): Path<String
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()?;
-    let Some((title, artist, date, cover)) = head else { return Ok(not_found()) };
+    let Some((title, artist, date, cover)) = head else {
+        return Ok(not_found());
+    };
     let thumb = cover.as_ref().map(|c| format!("/thumb/{c}"));
     let cover = cover.map(|c| format!("/cover/{c}"));
     let mut discs: Vec<Disc> = conn
@@ -367,20 +431,32 @@ pub async fn album(State(app): State<Shared>, user: User, Path(key): Path<String
         .prepare("SELECT collection_id FROM collection_album WHERE album_key = ?")?
         .query_map([&key], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    let member: Vec<&super::lists::Coll> = all_colls.iter().filter(|c| in_colls.contains(&c.id)).collect();
-    let targets: Vec<&super::lists::Coll> = all_colls.iter().filter(|c| c.editable && !in_colls.contains(&c.id)).collect();
+    let member: Vec<&super::lists::Coll> = all_colls
+        .iter()
+        .filter(|c| in_colls.contains(&c.id))
+        .collect();
+    let targets: Vec<&super::lists::Coll> = all_colls
+        .iter()
+        .filter(|c| c.editable && !in_colls.contains(&c.id))
+        .collect();
     let total: f64 = all.iter().map(|t| t.seconds).sum();
     let multi = discs.len() > 1;
     let ctx = minijinja::context! { user => Serde(&user), key, title => &title, artist, date, cover => &cover, discs => Serde(&discs), queue => Serde(&queue), total, multi, genres, msg => flash.msg, err => flash.err,
-        member => Serde(&member), targets => Serde(&targets) };
+    member => Serde(&member), targets => Serde(&targets) };
     Ok(app.render("album.html", ctx)?.into_response())
 }
 
 /// The disc's cover file and its path, if the index knows one.
 fn cover_path(app: &Shared, folder: &str) -> Result<Option<std::path::PathBuf>, AppError> {
-    let cover: Option<Option<String>> =
-        app.db()?.query_row("SELECT cover FROM disc WHERE folder = ?", [folder], |r| r.get(0)).optional()?;
-    Ok(cover.flatten().map(|c| app.cfg.library.join(folder).join(c)))
+    let cover: Option<Option<String>> = app
+        .db()?
+        .query_row("SELECT cover FROM disc WHERE folder = ?", [folder], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    Ok(cover
+        .flatten()
+        .map(|c| app.cfg.library.join(folder).join(c)))
 }
 
 fn image_response(bytes: Vec<u8>, path: &std::path::Path) -> Response {
@@ -390,26 +466,52 @@ fn image_response(bytes: Vec<u8>, path: &std::path::Path) -> Response {
         _ => "image/jpeg",
     };
     // URLs carry ?v=<folder fingerprint>, so a changed cover gets a new URL.
-    ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "private, max-age=31536000, immutable")], Body::from(bytes))
+    (
+        [
+            (header::CONTENT_TYPE, mime),
+            (
+                header::CACHE_CONTROL,
+                "private, max-age=31536000, immutable",
+            ),
+        ],
+        Body::from(bytes),
+    )
         .into_response()
 }
 
-pub async fn cover(State(app): State<Shared>, _user: User, Path(folder): Path<String>) -> Result<Response, AppError> {
-    let Some(path) = cover_path(&app, &folder)? else { return Ok(not_found()) };
+pub async fn cover(
+    State(app): State<Shared>,
+    _user: User,
+    Path(folder): Path<String>,
+) -> Result<Response, AppError> {
+    let Some(path) = cover_path(&app, &folder)? else {
+        return Ok(not_found());
+    };
     let bytes = tokio::fs::read(&path).await?;
     Ok(image_response(bytes, &path))
 }
 
 /// A 320 px JPEG thumbnail, made once with ffmpeg and cached under KHZ_DATA/thumbs.
 /// Full covers are ~1200 px; a grid of 1500 of them would be hundreds of megabytes.
-pub async fn thumb(State(app): State<Shared>, _user: User, Path(folder): Path<String>) -> Result<Response, AppError> {
-    let Some(path) = cover_path(&app, &folder)? else { return Ok(not_found()) };
+pub async fn thumb(
+    State(app): State<Shared>,
+    _user: User,
+    Path(folder): Path<String>,
+) -> Result<Response, AppError> {
+    let Some(path) = cover_path(&app, &folder)? else {
+        return Ok(not_found());
+    };
     let meta = tokio::fs::metadata(&path).await?;
-    let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
-    let key: String = Sha1::digest(format!("{}\t{}\t{mtime}", path.display(), meta.len()).as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs());
+    let key: String =
+        Sha1::digest(format!("{}\t{}\t{mtime}", path.display(), meta.len()).as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
     let dir = app.cfg.data.join("thumbs");
     let out = dir.join(format!("{key}.jpg"));
     if !out.exists() {
@@ -418,7 +520,14 @@ pub async fn thumb(State(app): State<Shared>, _user: User, Path(folder): Path<St
         let status = tokio::process::Command::new("ffmpeg")
             .args(["-v", "error", "-y", "-i"])
             .arg(&path)
-            .args(["-vf", "scale=320:320:force_original_aspect_ratio=decrease", "-frames:v", "1", "-q:v", "4"])
+            .args([
+                "-vf",
+                "scale=320:320:force_original_aspect_ratio=decrease",
+                "-frames:v",
+                "1",
+                "-q:v",
+                "4",
+            ])
             .arg(&tmp)
             .status()
             .await?;
