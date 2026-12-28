@@ -69,6 +69,7 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/split/{*id}", get(split::page))
         .route("/file/{*file}", get(split::file))
         .route("/api/split/{*file}", post(split::save))
+        .route("/api/envelope/{*file}", get(split::envelope))
         .route("/review", get(review::list))
         .route("/review/{id}", get(review::disc))
         .route("/review/{id}/match", post(review::do_match))

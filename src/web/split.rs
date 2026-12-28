@@ -73,6 +73,7 @@ pub async fn page(State(app): State<Shared>, user: User, Path(id): Path<String>)
     let data = json!({
         "file": f.file, "stem": f.stem, "total": f.total, "rate": f.rate, "frame": FRAME,
         "segments": segments, "src": format!("/file/{}", f.file), "save": format!("/api/split/{}", f.file),
+        "envelope": format!("/api/envelope/{}", f.file),
     });
     let ctx = minijinja::context! {
         user => Serde(&user), title => f.title, album => f.album, album_key => f.album_key, position => f.position,
@@ -88,6 +89,93 @@ pub async fn file(State(app): State<Shared>, _user: User, headers: HeaderMap, Pa
         return Ok(not_found());
     }
     super::stream::whole_file_response(&app.cfg.library.join(&file), &headers).await
+}
+
+/// Loudness per CD frame (588 samples), for the editor's waveform and its snap-to-quiet.
+/// One byte per frame: RMS level mapped from [-80 dBFS, 0 dBFS] to [0, 255]. Computed with
+/// ffmpeg once per file version and cached under KHZ_DATA/envelopes.
+pub async fn envelope(State(app): State<Shared>, _user: User, Path(file): Path<String>) -> Result<Response, AppError> {
+    let known: bool = app.db()?.query_row("SELECT count(*) > 0 FROM track WHERE file = ?", [&file], |r| r.get(0))?;
+    if !known {
+        return Ok(not_found());
+    }
+    let path = app.cfg.library.join(&file);
+    let cache_dir = app.cfg.data.join("envelopes");
+    let bytes = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
+        use sha1::{Digest, Sha1};
+        let meta = std::fs::metadata(&path)?;
+        let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+        let key: String = Sha1::digest(format!("{}\t{}\t{mtime}", path.display(), meta.len()).as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let cached = cache_dir.join(format!("{key}.env"));
+        if let Ok(b) = std::fs::read(&cached) {
+            return Ok(b);
+        }
+        let env = measure_envelope(&path)?;
+        std::fs::create_dir_all(&cache_dir)?;
+        let tmp = cached.with_extension("tmp");
+        std::fs::write(&tmp, &env)?;
+        std::fs::rename(&tmp, &cached)?;
+        Ok(env)
+    })
+    .await??;
+    use base64::Engine;
+    Ok(Json(json!({
+        "frame": FRAME, "floor_db": -80, "levels": base64::engine::general_purpose::STANDARD.encode(&bytes),
+    }))
+    .into_response())
+}
+
+fn measure_envelope(path: &std::path::Path) -> anyhow::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut child = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-nostdin", "-i"])
+        .arg(path)
+        .args(["-f", "s16le", "-acodec", "pcm_s16le", "-ac", "1", "-ar", "44100", "-"])
+        .stdout(std::process::Stdio::piped())
+        .stdin(std::process::Stdio::null())
+        .spawn()?;
+    let mut out = child.stdout.take().expect("piped");
+    let mut buf = vec![0u8; 588 * 2 * 64];
+    let (mut levels, mut sum, mut n) = (Vec::new(), 0f64, 0u64);
+    let mut carry: Option<u8> = None;
+    loop {
+        let got = out.read(&mut buf)?;
+        if got == 0 {
+            break;
+        }
+        let mut bytes: Vec<u8> = Vec::with_capacity(got + 1);
+        bytes.extend(carry.take());
+        bytes.extend_from_slice(&buf[..got]);
+        if bytes.len() % 2 == 1 {
+            carry = bytes.pop();
+        }
+        for pair in bytes.chunks_exact(2) {
+            let v = i16::from_le_bytes([pair[0], pair[1]]) as f64 / 32768.0;
+            sum += v * v;
+            n += 1;
+            if n == FRAME {
+                levels.push(level_byte(sum / n as f64));
+                sum = 0.0;
+                n = 0;
+            }
+        }
+    }
+    if n > 0 {
+        levels.push(level_byte(sum / n as f64));
+    }
+    if !child.wait()?.success() {
+        anyhow::bail!("ffmpeg couldn't decode {}", path.display());
+    }
+    Ok(levels)
+}
+
+/// Mean square → RMS dBFS → one byte over [-80, 0] dB.
+fn level_byte(mean_square: f64) -> u8 {
+    let db = 10.0 * mean_square.max(1e-12).log10();
+    (((db + 80.0) / 80.0).clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
 #[derive(Deserialize)]
@@ -182,5 +270,12 @@ mod tests {
         assert!(clean(vec![json!({"start": 588}), json!({"start": 1176})], 100_000).is_err(), "must start at 0");
         assert!(clean(vec![json!({"start": 0}), json!({"start": 200_000})], 100_000).is_err(), "cut past the end");
         assert_eq!(clean(vec![json!({"start": 0, "title": "Whole"})], 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn levels() {
+        assert_eq!(level_byte(0.0), 0);
+        assert_eq!(level_byte(1.0), 255); // full-scale square wave: 0 dBFS
+        assert_eq!(level_byte(1e-4), 128); // -40 dBFS sits in the middle
     }
 }
