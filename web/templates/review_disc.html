@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% block title %}#{{ id }} {{ album or folder }} · Review · 441khz{% endblock %}
+{% block main %}
+<p class="crumb"><a href="/review">Review</a></p>
+<header class="rd-head">
+  <h1>{{ album or "(no album tag)" }}</h1>
+  <p class="artist">{{ artist or "(no artist tag)" }}</p>
+  <p class="meta">#{{ id }} · {{ folder }}{% if disc_in_folder > 1 %} (disc {{ disc_in_folder }} in this folder){% endif %}
+    {% if discid %} · Disc ID <a href="https://musicbrainz.org/cdtoc/{{ discid }}" target="_blank" rel="noopener">{{ discid }}</a>{% endif %}
+    {% if mb_album_id %} · tagged as <a href="https://musicbrainz.org/release/{{ mb_album_id }}" target="_blank" rel="noopener">this release</a>{% endif %}</p>
+  {% if imported %}<p class="meta">In the library:
+    {% for f, key in imported %}{% if key %}<a href="/album/{{ key }}">{{ f }}</a>{% else %}{{ f }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}
+    {% if plan %}({% if plan[0] == "tags" %}with its own tags{% else %}decided by {{ plan[0] }}{% endif %}){% endif %}</p>{% endif %}
+</header>
+
+{% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
+{% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
+
+<section>
+  <h2>Flags</h2>
+  <ul class="flags">
+    {% for f in flags %}
+    <li class="{% if f.resolved_at %}closed{% elif f.blocking %}blocking{% else %}advisory{% endif %}">
+      <div><strong>{{ f.code|replace("_", " ") }}</strong>
+        {% if f.resolved_at %}<span class="closed-note">closed{% if f.resolution %} ({{ f.resolution|replace("_", " ") }}){% endif %} {{ f.resolved_at }}</span>{% endif %}</div>
+      <div class="fd">{{ f.detail }}</div>
+      {% if not f.resolved_at and f.about %}<div class="fa">{{ f.about }}</div>{% endif %}
+      {% if not f.resolved_at and not f.blocking and user.admin %}
+      <form method="post" action="/review/flag/{{ f.id }}/ignore" hx-disabled-elt="find button">
+        <input type="hidden" name="disc" value="{{ id }}"><button type="submit" class="small">Close</button>
+      </form>
+      {% endif %}
+    </li>
+    {% else %}
+    <li class="closed">No flags.</li>
+    {% endfor %}
+  </ul>
+</section>
+
+{% if user.admin and open_blocking %}
+<section class="decide">
+  <h2>Decide</h2>
+  <form method="post" action="/review/{{ id }}/match" class="paste" hx-disabled-elt="find button">
+    <label>MusicBrainz release URL or ID <input name="release" required placeholder="https://musicbrainz.org/release/…"></label>
+    <label class="med">Medium <input name="medium" inputmode="numeric" placeholder="auto"></label>
+    <button type="submit" class="primary">Use this release</button>
+  </form>
+  <p class="or">
+    <a href="https://musicbrainz.org/search?query={{ ((album or '') ~ ' ' ~ (artist or ''))|q }}&amp;type=release" target="_blank" rel="noopener">Search MusicBrainz</a>
+    {% if attach %} · <a href="{{ attach }}" target="_blank" rel="noopener">Add this Disc ID to MusicBrainz</a>{% endif %}
+  </p>
+  <form method="post" action="/review/{{ id }}/keep" hx-disabled-elt="find button"
+        hx-confirm="Keep the rip's own tags for this disc? It won't be asked about again.">
+    <button type="submit">Keep my tags</button>
+    <span class="hint">The tags in the files are right; stop asking.</span>
+  </form>
+  <p class="hint">Deciding imports the disc right away, which can take a minute while MusicBrainz is busy.</p>
+</section>
+{% endif %}
+
+{% if candidates %}
+<section>
+  <h2>Candidates <span class="count">{{ candidates|length }}</span></h2>
+  {% for c in candidates %}
+  <article class="cand">
+    <header>
+      <div>
+        <a href="https://musicbrainz.org/release/{{ c.release_id }}" target="_blank" rel="noopener" class="ct">{{ c.title }}</a>
+        <span class="ca">{{ c.artist }}</span>
+        <div class="cm">{{ c.date or "no date" }}{% if c.country %} · {{ c.country }}{% endif %}{% if c.format %} · {{ c.format }}{% endif %} · medium {{ c.medium }}
+          {% if c.exact %}<span class="badge good">Disc ID matches</span>{% endif %}
+          {% if c.tagged %}<span class="badge">tagged in files</span>{% endif %}
+          {% if c.score is not none %}<span class="badge">tags {{ (c.score * 100)|round|int }}%</span>{% endif %}
+          {% if c.max_diff_ms is not none %}<span class="badge {% if c.max_diff_ms <= 2000 %}good{% elif c.max_diff_ms > 5000 %}bad{% endif %}">lengths within {{ (c.max_diff_ms / 1000)|round(1) }} s</span>{% endif %}
+        </div>
+      </div>
+      {% if user.admin and open_blocking %}
+      <form method="post" action="/review/{{ id }}/match" hx-disabled-elt="find button">
+        <input type="hidden" name="release" value="{{ c.release_id }}"><input type="hidden" name="medium" value="{{ c.medium }}">
+        <button type="submit" class="primary">Use this</button>
+      </form>
+      {% endif %}
+    </header>
+    <details>
+      <summary>Compare tracks</summary>
+      <table class="cmp">
+        <thead><tr><th>#</th><th>Ours</th><th></th><th>MusicBrainz</th><th></th><th>Δ</th></tr></thead>
+        <tbody>
+        {% for r in c.rows %}
+        <tr class="{% if r.diff is not none and (r.diff > 2 or r.diff < -2) %}off{% endif %}">
+          <td>{{ r.n }}</td><td>{{ r.ours }}</td><td class="num">{% if r.ours_s is not none %}{{ r.ours_s|dur }}{% endif %}</td>
+          <td>{{ r.theirs }}</td><td class="num">{% if r.theirs_s is not none %}{{ r.theirs_s|dur }}{% endif %}</td>
+          <td class="num">{% if r.diff is not none %}{{ r.diff|round(1) }}{% endif %}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </details>
+  </article>
+  {% endfor %}
+</section>
+{% endif %}
+
+<section>
+  <h2>Files <span class="count">{{ tracks|length }}</span></h2>
+  <table class="cmp">
+    <thead><tr><th>#</th><th>File</th><th>Title tag</th><th></th></tr></thead>
+    <tbody>{% for t in tracks %}<tr><td>{{ t.n }}</td><td>{{ t.file }}</td><td>{{ t.title }}</td><td class="num">{{ t.seconds|dur }}</td></tr>{% endfor %}</tbody>
+  </table>
+</section>
+
+{% if fixes %}
+<section>
+  <h2>Done automatically</h2>
+  <ul class="fixes">{% for kind, detail, at in fixes %}<li><strong>{{ kind|replace("_", " ") }}</strong>: {{ detail }} <span class="when">{{ at }}</span></li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}

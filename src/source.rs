@@ -89,6 +89,28 @@ pub fn read_file(path: &Path) -> Result<SourceFile> {
                 tags.entry(k.to_uppercase()).or_default().extend(v.iter().cloned());
             }
         }
+    } else if !format.is_empty() {
+        // Other formats (downloads: MP3, M4A, …): tags under their Vorbis-style names and
+        // an approximate length. Never used for Disc IDs (inventory flags them not_cd).
+        if let Ok(f) = lofty::read_from_path(path) {
+            use lofty::prelude::*;
+            let props = f.properties();
+            stream = props.sample_rate().map(|rate| Stream {
+                sample_rate: rate,
+                channels: props.channels().unwrap_or(2),
+                bits: props.bit_depth().unwrap_or(16),
+                samples: (props.duration().as_secs_f64() * rate as f64).round() as u64,
+                md5: None,
+            });
+            if let Some(tag) = f.primary_tag().or(f.first_tag()) {
+                for item in tag.items() {
+                    let key = item.key().map_key(lofty::tag::TagType::VorbisComments);
+                    if let (Some(k), Some(v)) = (key, item.value().text()) {
+                        tags.entry(k.to_uppercase()).or_default().push(v.to_string());
+                    }
+                }
+            }
+        }
     }
     Ok(SourceFile { path: path.to_path_buf(), format, stream, tags })
 }

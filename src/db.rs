@@ -169,6 +169,8 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX disc_genre_genre ON disc_genre(genre);
     UPDATE disc SET fingerprint = '';
     "#,
+    // 10: how a flag was closed (matched | kept_tags | ignored), for the Review page.
+    "ALTER TABLE flag ADD COLUMN resolution TEXT;",
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

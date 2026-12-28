@@ -3,6 +3,7 @@
 
 mod auth;
 mod library;
+mod review;
 mod stream;
 
 pub use auth::set_password;
@@ -22,6 +23,8 @@ use std::sync::Arc;
 pub struct App {
     pub cfg: Config,
     env: Environment<'static>,
+    /// Held while anything changes library files, so changes never interleave.
+    pub writer: std::sync::Mutex<()>,
 }
 
 pub type Shared = Arc<App>;
@@ -40,13 +43,18 @@ impl App {
 
 pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
     db::open(&cfg.db_path())?; // apply migrations once, up front
-    let app = Arc::new(App { cfg, env: templates()? });
+    let app = Arc::new(App { cfg, env: templates()?, writer: std::sync::Mutex::new(()) });
     let router = Router::new()
         .route("/", get(library::albums))
         .route("/album/{*key}", get(library::album))
         .route("/artists", get(library::artists))
         .route("/genres", get(library::genres))
         .route("/search", get(library::search))
+        .route("/review", get(review::list))
+        .route("/review/{id}", get(review::disc))
+        .route("/review/{id}/match", post(review::do_match))
+        .route("/review/{id}/keep", post(review::keep))
+        .route("/review/flag/{id}/ignore", post(review::ignore))
         .route("/cover/{*folder}", get(library::cover))
         .route("/thumb/{*folder}", get(library::thumb))
         .route("/stream/{*id}", get(stream::stream))
@@ -72,7 +80,7 @@ macro_rules! templates {
 
 fn templates() -> Result<Environment<'static>> {
     let mut env = Environment::new();
-    templates!(env, "base.html", "login.html", "albums.html", "album.html", "artists.html", "genres.html", "search.html");
+    templates!(env, "base.html", "login.html", "albums.html", "album.html", "artists.html", "genres.html", "search.html", "review.html", "review_disc.html");
     env.add_filter("q", |s: String| library::encode(&s));
     env.add_filter("dur", |secs: f64| {
         let s = secs.round() as u64;

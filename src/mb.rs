@@ -20,6 +20,8 @@ pub struct Mb {
     pub requests: usize,
     pub cache_hits: usize,
     pub throttled: usize,
+    /// Read the cache only; anything not cached is treated as missing (web page views).
+    offline: bool,
 }
 
 impl Mb {
@@ -32,7 +34,12 @@ impl Mb {
             .into();
         let base = std::env::var("KHZ_MB_URL").unwrap_or_else(|_| DEFAULT_BASE.into());
         let base = if base.ends_with('/') { base } else { format!("{base}/") };
-        Mb { agent, base, last: None, requests: 0, cache_hits: 0, throttled: 0 }
+        Mb { agent, base, last: None, requests: 0, cache_hits: 0, throttled: 0, offline: false }
+    }
+
+    /// A client that never touches the network: cached responses or nothing.
+    pub fn offline() -> Mb {
+        Mb { offline: true, ..Mb::new() }
     }
 
     /// GET `path` (relative to /ws/2/, JSON is requested automatically). Returns `None`
@@ -46,6 +53,9 @@ impl Mb {
         if let Some((status, body)) = cached {
             self.cache_hits += 1;
             return parse(status, body.as_deref(), &url);
+        }
+        if self.offline {
+            return Ok(None);
         }
         let (status, body) = self.fetch(&url)?;
         if !matches!(status, 200 | 400 | 404) {

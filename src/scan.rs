@@ -57,6 +57,39 @@ pub fn run(cfg: &Config, conn: &mut Connection, full: bool) -> Result<Summary> {
     Ok(s)
 }
 
+/// Re-read just these library folders (after the web UI changed them). A folder that's
+/// gone is dropped from the index.
+pub fn rescan(cfg: &Config, conn: &mut Connection, folders: &[String]) -> Result<Summary> {
+    let mut s = Summary::default();
+    for folder in folders {
+        let dir = cfg.library.join(folder);
+        if !dir.starts_with(&cfg.library) {
+            bail!("{folder} is outside the library");
+        }
+        let mut files = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for f in entries {
+                let f = f?;
+                if f.file_type()?.is_file() {
+                    files.push((f.path(), f.metadata()?));
+                }
+            }
+        }
+        if !files.iter().any(|(p, _)| source::is_audio(p)) {
+            s.folders_removed += conn.execute("DELETE FROM disc WHERE folder = ?", [folder])?;
+            continue;
+        }
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        let fp = inventory::fingerprint(&files);
+        let tx = conn.transaction()?;
+        scan_folder(cfg, &tx, folder, &fp, &files, &mut s).with_context(|| format!("scanning {folder}"))?;
+        tx.commit()?;
+        s.folders_seen += 1;
+        s.folders_scanned += 1;
+    }
+    Ok(s)
+}
+
 /// `<library>/<media>/<name>/` folders holding audio, with all their files (audio,
 /// cover, splits.json) so that any change shows up in the fingerprint.
 fn library_folders(library: &Path) -> Result<Vec<(PathBuf, Vec<(PathBuf, std::fs::Metadata)>)>> {
@@ -318,7 +351,7 @@ pub fn check(conn: &Connection) -> Result<Check> {
         wrong_release: list(
             "SELECT d.folder || ': files say ' || coalesce(d.release_id, 'nothing') || ', plan says ' || p.release_id
              FROM import i JOIN disc d ON d.folder = i.folder JOIN plan p ON p.id = i.plan_id
-             WHERE p.release_id IS NOT d.release_id ORDER BY 1",
+             WHERE p.release_id IS NOT NULL AND p.release_id IS NOT d.release_id ORDER BY 1",
         )?,
         wrong_count: list(
             "SELECT d.folder || ': ' || (SELECT count(DISTINCT position) FROM track t WHERE t.folder = d.folder)

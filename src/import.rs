@@ -50,6 +50,8 @@ pub struct Summary {
     pub skipped: usize,
     /// Imported, but a file doesn't decode cleanly (flagged `damaged_audio`).
     pub damaged: usize,
+    /// Library folders written, for rescanning just those.
+    pub written: Vec<String>,
 }
 
 /// One library disc to write.
@@ -64,6 +66,8 @@ struct Job {
     /// Earlier imports of this disc whose plan is gone (a `khz match` replaced it, or it
     /// was imported with its own tags). This job rewrites or moves them.
     replaces: Vec<String>,
+    /// Not CD audio (flagged `not_cd`): with no release to say otherwise, it's a download.
+    not_cd: bool,
 }
 
 pub fn run(cfg: &Config, conn: &mut Connection, mb: &mut Mb, opts: &Options) -> Result<Summary> {
@@ -99,7 +103,7 @@ pub fn run(cfg: &Config, conn: &mut Connection, mb: &mut Mb, opts: &Options) -> 
                 println!("{} → {folder} (replacing {})", job.label, job.replaces.join(", "));
                 continue;
             }
-            replace_earlier(cfg, conn, &job, &dest)?;
+            replace_earlier(cfg, conn, &job, &dest, release.is_some())?;
         }
         let taken: Option<String> =
             conn.query_row("SELECT source FROM import WHERE folder = ?", [&folder], |r| r.get(0)).optional()?;
@@ -119,6 +123,7 @@ pub fn run(cfg: &Config, conn: &mut Connection, mb: &mut Mb, opts: &Options) -> 
             params![folder, job.plan_id, job.disc_id, job.label],
         )?;
         summary.imported += 1;
+        summary.written.push(folder.clone());
         if release.is_none() {
             summary.kept_tags += 1;
         }
@@ -152,7 +157,8 @@ fn jobs(conn: &Connection) -> Result<Vec<Job>> {
             .prepare("SELECT folder FROM import WHERE disc_id = ? AND plan_id IS NULL ORDER BY folder")?
             .query_map([disc_id], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
-        out.push(Job { plan_id: Some(plan_id), disc_id, release_id, medium, discid, files, label: folder, replaces });
+        let not_cd = not_cd(conn, disc_id)?;
+        out.push(Job { plan_id: Some(plan_id), disc_id, release_id, medium, discid, files, label: folder, replaces, not_cd });
     }
     let mut stmt = conn.prepare(
         "SELECT d.id, d.discid, d.folder FROM source_disc d
@@ -180,9 +186,14 @@ fn jobs(conn: &Connection) -> Result<Vec<Job>> {
             files,
             label: folder,
             replaces: Vec::new(),
+            not_cd: not_cd(conn, Some(disc_id))?,
         });
     }
     Ok(out)
+}
+
+fn not_cd(conn: &Connection, disc_id: Option<i64>) -> Result<bool> {
+    Ok(conn.query_row("SELECT count(*) > 0 FROM flag WHERE disc_id = ? AND code = 'not_cd'", [disc_id], |r| r.get(0))?)
 }
 
 /// `cd/<discid>` for CDs with a Disc ID; otherwise `<media>/<release>-d<N>`.
@@ -190,14 +201,28 @@ fn library_folder(job: &Job, release: Option<&Value>) -> String {
     let format = release
         .and_then(|r| matching::mediums(r).into_iter().find(|m| Some(m.position) == job.medium))
         .and_then(|m| m.format.map(str::to_string));
-    let media = media_dir(format.as_deref());
+    let media = match format {
+        None if job.not_cd => "digital",
+        _ => media_dir(format.as_deref()),
+    };
     match (&job.discid, media) {
         (Some(discid), "cd") => format!("cd/{discid}"),
         _ => match (&job.release_id, job.medium) {
             (Some(r), Some(m)) => format!("{media}/{r}-d{m}"),
-            _ => format!("{media}/{}", job.discid.clone().unwrap_or_else(|| "unknown".into())),
+            // No release and no Disc ID (kept tags on a partial or non-CD disc): a stable
+            // name from the source, so a re-run lands in the same place.
+            _ => match &job.discid {
+                Some(d) => format!("{media}/{d}"),
+                None => format!("{media}/local-{}", local_id(&job.label, job.disc_id)),
+            },
         },
     }
+}
+
+fn local_id(source: &str, disc: Option<i64>) -> String {
+    use sha1::{Digest, Sha1};
+    let h = Sha1::digest(format!("{source}\t{}", disc.unwrap_or(0)).as_bytes());
+    h.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
 fn media_dir(format: Option<&str>) -> &'static str {
@@ -275,7 +300,8 @@ fn write_disc(
             }
         }
     }
-    if let Some(d) = job.disc_id {
+    let flac = crate::source::extension(&written[0].2).as_deref() == Some("flac");
+    if let (Some(d), true) = (job.disc_id, flac) {
         let tag = metaflac::Tag::read_from_path(&written[0].2)?;
         if tag.get_vorbis("GENRE").is_none_or(|mut v| v.next().is_none()) {
             conn.execute(
@@ -304,7 +330,7 @@ fn write_disc(
 /// Make way for a re-decided disc: forget its earlier import rows, move an earlier
 /// library folder to the new location (same files, new name), and drop the old cover so
 /// the new release's is fetched. Tags are rewritten by the import itself.
-fn replace_earlier(cfg: &Config, conn: &Connection, job: &Job, dest: &Path) -> Result<()> {
+fn replace_earlier(cfg: &Config, conn: &Connection, job: &Job, dest: &Path, new_release: bool) -> Result<()> {
     for old in &job.replaces {
         if !old.starts_with("duplicate:") {
             let from = cfg.library.join(old);
@@ -315,7 +341,7 @@ fn replace_earlier(cfg: &Config, conn: &Connection, job: &Job, dest: &Path) -> R
                 std::fs::create_dir_all(dest.parent().unwrap_or(&cfg.library))?;
                 std::fs::rename(&from, dest)?;
             }
-            if dest.exists() {
+            if new_release && dest.exists() {
                 for e in std::fs::read_dir(dest)? {
                     let p = e?.path();
                     if p.file_stem().is_some_and(|s| s == "cover") {

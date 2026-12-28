@@ -15,6 +15,7 @@
     <a href="/">Albums</a>
     <a href="/artists">Artists</a>
     <a href="/genres">Genres</a>
+    {% if user.admin %}<a href="/review">Review</a>{% endif %}
   </nav>
   <form method="get" action="/search" class="search" role="search">
     <input type="search" name="q" placeholder="Search" aria-label="Search albums, artists and tracks" value="{{ q or '' }}">

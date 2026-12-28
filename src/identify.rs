@@ -6,6 +6,7 @@ use crate::mb::Mb;
 use anyhow::Result;
 use rusqlite::{Connection, params};
 use serde_json::Value;
+use serde::Serialize;
 use std::collections::BTreeMap;
 
 /// Flag codes this stage owns (cleared and recomputed on every decision).
@@ -89,7 +90,7 @@ fn pending(conn: &Connection, opts: &Options) -> Result<Vec<Disc>> {
     if opts.redo {
         // Undo automatic decisions, including Repair's: reopen the flags it resolved.
         conn.execute_batch(
-            "DELETE FROM plan WHERE via != 'human';
+            "DELETE FROM plan WHERE via NOT IN ('human', 'tags');
              UPDATE flag SET resolved_at = NULL
               WHERE resolved_at IS NOT NULL AND code IN ('bad_tracks', 'weak_match', 'not_in_musicbrainz')
                 AND disc_id IN (SELECT disc_id FROM autofix WHERE kind = 'regrouped' AND undone_at IS NULL);
@@ -314,4 +315,86 @@ fn record(conn: &mut Connection, d: &Disc, outcome: Outcome) -> Result<String> {
     };
     tx.commit()?;
     Ok(key)
+}
+
+/// One candidate medium, laid out for a human to compare with the disc.
+#[derive(Serialize, Debug)]
+pub struct Evidence {
+    pub release_id: String,
+    pub medium: u32,
+    pub title: String,
+    pub artist: String,
+    pub date: String,
+    pub country: String,
+    pub format: String,
+    /// The Disc ID is on this medium.
+    pub exact: bool,
+    /// The files' existing MUSICBRAINZ_ALBUMID.
+    pub tagged: bool,
+    pub score: Option<f64>,
+    pub max_diff_ms: Option<u64>,
+    pub tracks: Vec<(String, Option<u64>)>,
+}
+
+/// What identify saw for a disc, from the response cache only (no network): the Disc ID
+/// lookup's releases and the tagged release, as candidate mediums with the same track
+/// count. Best first.
+pub fn evidence(conn: &Connection, disc_id: i64) -> Result<(Local, Vec<Evidence>)> {
+    let (discid, toc, mb_album_id, album, artist): (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>) =
+        conn.query_row(
+            "SELECT discid, toc, mb_album_id, album, artist FROM source_disc WHERE id = ?",
+            [disc_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )?;
+    let local = load_local(conn, disc_id, album, artist)?;
+    let mut mb = Mb::offline();
+    let mut releases: Vec<Value> = Vec::new();
+    if let (Some(discid), Some(toc)) = (&discid, &toc) {
+        let path = format!("discid/{discid}?toc={toc}&cdstubs=no&inc=recordings+artist-credits+release-groups");
+        if let Some(resp) = mb.get(conn, &path)? {
+            releases.extend(resp["releases"].as_array().cloned().unwrap_or_default());
+        }
+    }
+    if let Some(id) = &mb_album_id {
+        for inc in ["recordings+artist-credits+release-groups+discids", crate::import::RELEASE_INC] {
+            if let Some(rel) = mb.get(conn, &format!("release/{id}?inc={inc}"))? {
+                releases.push(rel);
+                break;
+            }
+        }
+    }
+    let mut out: Vec<Evidence> = Vec::new();
+    for rel in &releases {
+        for m in matching::mediums(rel) {
+            let exact = discid.as_deref().is_some_and(|d| m.discids.contains(&d));
+            if !exact && m.tracks.len() != local.lengths_ms.len() {
+                continue;
+            }
+            let release_id = rel["id"].as_str().unwrap_or("").to_string();
+            if out.iter().any(|e| e.release_id == release_id && e.medium == m.position) {
+                continue;
+            }
+            out.push(Evidence {
+                tagged: mb_album_id.as_deref() == Some(release_id.as_str()),
+                release_id,
+                medium: m.position,
+                title: rel["title"].as_str().unwrap_or("?").to_string(),
+                artist: matching::artist_credit(rel),
+                date: rel["date"].as_str().unwrap_or("").to_string(),
+                country: rel["country"].as_str().unwrap_or("").to_string(),
+                format: m.format.unwrap_or("").to_string(),
+                exact,
+                score: matching::tag_score(&local, &m),
+                max_diff_ms: matching::max_length_diff(&local, &m),
+                tracks: m.tracks.iter().map(|t| (t.title.to_string(), t.length_ms)).collect(),
+            });
+        }
+    }
+    out.sort_by(|a, b| {
+        (b.exact, b.tagged)
+            .cmp(&(a.exact, a.tagged))
+            .then(b.score.unwrap_or(0.0).partial_cmp(&a.score.unwrap_or(0.0)).unwrap_or(std::cmp::Ordering::Equal))
+    });
+    out.truncate(12);
+    Ok((local, out))
 }

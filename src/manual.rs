@@ -122,11 +122,10 @@ pub fn run(
         "INSERT INTO plan_track (plan_id, position, path) SELECT ?, position, path FROM source_track WHERE disc_id = ?",
         params![plan, disc_id],
     )?;
-    let placeholders = identify::CODES.iter().map(|c| format!("'{c}'")).collect::<Vec<_>>().join(",");
+    // The human decided: every blocking question about this disc is answered.
     tx.execute(
-        &format!(
-            "UPDATE flag SET resolved_at = datetime('now') WHERE disc_id = ? AND resolved_at IS NULL AND code IN ({placeholders})"
-        ),
+        "UPDATE flag SET resolved_at = datetime('now'), resolution = 'matched'
+         WHERE disc_id = ? AND resolved_at IS NULL AND blocking = 1",
         [disc_id],
     )?;
     tx.commit()?;
@@ -179,4 +178,43 @@ mod tests {
         assert_eq!(parse_release(&id.to_uppercase()).as_deref(), Some(id));
         assert_eq!(parse_release("not-a-release"), None);
     }
+}
+
+/// "Keep my tags": the human says the rip's own tags are right. Recorded as a `tags`
+/// plan so identify never asks again; the disc's identify flags close as `kept_tags`.
+/// An existing original-tags import is linked to the plan; otherwise the next import
+/// writes it.
+pub fn keep_tags(conn: &mut Connection, disc_id: i64) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute("DELETE FROM plan WHERE disc_id = ? AND via != 'human'", [disc_id])?;
+    tx.execute(
+        "INSERT INTO plan (disc_id, release_id, medium, discid, via, score)
+         SELECT id, NULL, NULL, discid, 'tags', NULL FROM source_disc WHERE id = ?",
+        [disc_id],
+    )?;
+    let plan = tx.last_insert_rowid();
+    tx.execute(
+        "INSERT INTO plan_track (plan_id, position, path) SELECT ?, position, path FROM source_track WHERE disc_id = ?",
+        params![plan, disc_id],
+    )?;
+    tx.execute(
+        "UPDATE import SET plan_id = ? WHERE disc_id = ? AND plan_id IS NULL AND folder NOT LIKE 'duplicate:%'",
+        params![plan, disc_id],
+    )?;
+    tx.execute(
+        "UPDATE flag SET resolved_at = datetime('now'), resolution = 'kept_tags'
+         WHERE disc_id = ? AND resolved_at IS NULL AND blocking = 1",
+        [disc_id],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Close one flag without acting on it.
+pub fn ignore(conn: &Connection, flag_id: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE flag SET resolved_at = datetime('now'), resolution = 'ignored' WHERE id = ? AND resolved_at IS NULL",
+        [flag_id],
+    )?;
+    Ok(())
 }
