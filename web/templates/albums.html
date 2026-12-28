@@ -8,18 +8,56 @@
     <a href="{{ path }}?{% if base %}{{ base }}&amp;{% endif %}sort={{ k }}"{% if sort == k %} aria-current="true"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>
+  <button type="button" class="small" data-select-toggle aria-pressed="false">Select</button>
 </div>
-<ul class="grid">
-  {% for a in albums %}
-  <li>
-    <a href="/album/{{ a.key }}" class="card">
-      {% if a.cover %}<img src="{{ a.cover }}" alt="" loading="lazy" width="160" height="160">{% else %}<div class="nocover" aria-hidden="true">{{ a.album[:1] }}</div>{% endif %}
-      <span class="t">{{ a.album }}</span>
-      <span class="a">{{ a.artist }}{% if a.year %} · {{ a.year }}{% endif %}{% if a.discs > 1 %} · {{ a.discs }} discs{% endif %}</span>
-    </a>
-  </li>
-  {% else %}
-  <li class="empty">The library index is empty. Run <code>khz scan</code>.</li>
-  {% endfor %}
-</ul>
+{% if coll %}
+<div class="coll-head" data-tracks-url="/api/collection/{{ coll.id }}/tracks">
+  <span class="hint">{% if coll.owner %}{{ coll.owner }}'s collection{% else %}Public collection: anyone can edit it{% endif %}</span>
+  <button type="button" class="primary" data-act="play-url">&#9654; Play</button>
+  <button type="button" data-act="play-url" data-shuffle="1">Shuffle</button>
+  {% if coll.editable %}
+  <details class="manage"><summary>Manage</summary>
+    <form method="post" action="/collection/{{ coll.id }}"><input type="hidden" name="action" value="rename">
+      <input name="name" value="{{ coll.name }}" aria-label="Collection name"> <button type="submit" class="small">Rename</button></form>
+    {% if coll.mine %}<form method="post" action="/collection/{{ coll.id }}" hx-confirm="Make {{ coll.name }} public? Anyone will be able to edit it.">
+      <input type="hidden" name="action" value="public"><button type="submit" class="small">Make public</button></form>{% endif %}
+    <form method="post" action="/collection/{{ coll.id }}" hx-confirm="Delete the collection {{ coll.name }}? The albums stay in the library.">
+      <input type="hidden" name="action" value="delete"><button type="submit" class="small">Delete collection</button></form>
+  </details>
+  {% endif %}
+</div>
+{% endif %}
+{% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
+{% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
+<form method="post" action="/collections/add" class="pickform" id="pick">
+  <input type="hidden" name="back" value="{{ here }}">
+  <div class="picker">
+    <span><strong data-picked>0</strong> selected</span>
+    <label>Add to
+      <select name="collection" data-new-toggle>
+        {% for c in targets %}<option value="{{ c.id }}"{% if coll and c.id == coll.id %} disabled{% endif %}>{{ c.name }}{% if not c.owner %} (public){% elif not c.mine %} ({{ c.owner }}){% endif %}</option>{% endfor %}
+        <option value="new"{% if not targets %} selected{% endif %}>New collection…</option>
+      </select>
+    </label>
+    <input name="new_name" placeholder="New collection name" aria-label="New collection name" class="newname"{% if targets %} hidden{% endif %}>
+    <button type="submit" class="primary">Add</button>
+    {% if coll and coll.editable %}<input type="hidden" name="collection_here" value="{{ coll.id }}">
+    <button type="submit" formaction="/collections/remove" name="collection" value="{{ coll.id }}">Remove from {{ coll.name }}</button>{% endif %}
+    <button type="button" class="small" data-select-all>All</button>
+  </div>
+  <ul class="grid">
+    {% for a in albums %}
+    <li>
+      <input type="checkbox" name="album" value="{{ a.key }}" class="pick" aria-label="Select {{ a.album }}">
+      <a href="/album/{{ a.key }}" class="card">
+        {% if a.cover %}<img src="{{ a.cover }}" alt="" loading="lazy" width="160" height="160">{% else %}<div class="nocover" aria-hidden="true">{{ a.album[:1] }}</div>{% endif %}
+        <span class="t">{{ a.album }}</span>
+        <span class="a">{{ a.artist }}{% if a.year %} · {{ a.year }}{% endif %}{% if a.discs > 1 %} · {{ a.discs }} discs{% endif %}</span>
+      </a>
+    </li>
+    {% else %}
+    <li class="empty">{% if coll %}This collection is empty. Browse the library, press Select, tick albums and add them here.{% else %}No albums. Run <code>khz scan</code>.{% endif %}</li>
+    {% endfor %}
+  </ul>
+</form>
 {% endblock %}

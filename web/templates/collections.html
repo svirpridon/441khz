@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Collections · 441khz{% endblock %}
+{% block main %}
+<div class="bar"><h1>Collections <span class="count">{{ collections|length }}</span></h1></div>
+<form method="post" action="/collections" class="newcoll">
+  <input name="name" required placeholder="New collection, e.g. 80s" aria-label="New collection name">
+  <label><input type="checkbox" name="public" value="1"> Public (anyone can edit)</label>
+  <button type="submit" class="primary">Create</button>
+</form>
+<p class="hint">A collection is a chosen set of albums. Everyone can see and play every collection.
+  To fill one, open any album list (or another collection), press <strong>Select</strong>, tick albums and add them.</p>
+<ul class="colls">
+  {% for c in collections %}
+  <li><a href="/?in={{ c.id }}"><strong>{{ c.name }}</strong></a>
+    <span class="count">{{ c.albums }} album{% if c.albums != 1 %}s{% endif %}</span>
+    <span class="owner">{% if c.mine %}yours{% elif not c.owner %}public{% else %}{{ c.owner }}'s{% endif %}</span></li>
+  {% else %}
+  <li class="empty">No collections yet.</li>
+  {% endfor %}
+</ul>
+{% endblock %}

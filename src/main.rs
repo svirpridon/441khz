@@ -6,6 +6,7 @@ mod inventory;
 mod manual;
 mod matching;
 mod mb;
+mod playlist;
 mod repair;
 mod replaygain;
 mod scan;

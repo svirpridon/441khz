@@ -33,6 +33,11 @@ pub struct AlbumFilter {
     artist: Option<String>,
     genre: Option<String>,
     q: Option<String>,
+    /// A collection id: only its albums.
+    #[serde(rename = "in")]
+    in_: Option<String>,
+    msg: Option<String>,
+    err: Option<String>,
 }
 
 impl AlbumFilter {
@@ -50,6 +55,10 @@ impl AlbumFilter {
             conds.push("x.folder IN (SELECT folder FROM disc_genre WHERE genre = ?)");
             args.push(g.to_string());
         }
+        if let Some(c) = self.collection() {
+            conds.push("coalesce(x.release_id, x.folder) IN (SELECT album_key FROM collection_album WHERE collection_id = ?)");
+            args.push(c.to_string());
+        }
         if let Some(q) = self.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
             conds.push("(instr(lower(x.album), lower(?)) > 0 OR instr(lower(x.albumartist), lower(?)) > 0)");
             args.push(q.to_string());
@@ -64,10 +73,14 @@ impl AlbumFilter {
         )
     }
 
+    fn collection(&self) -> Option<i64> {
+        self.in_.as_deref().and_then(|c| c.trim().parse().ok())
+    }
+
     /// The query string minus `sort`, for the sort links.
     fn base_query(&self) -> String {
         let mut parts = Vec::new();
-        for (k, v) in [("artist", &self.artist), ("genre", &self.genre), ("q", &self.q)] {
+        for (k, v) in [("artist", &self.artist), ("genre", &self.genre), ("q", &self.q), ("in", &self.in_)] {
             if let Some(v) = v.as_deref().filter(|v| !v.is_empty()) {
                 parts.push(format!("{k}={}", encode(v)));
             }
@@ -121,14 +134,29 @@ fn album_cards(conn: &rusqlite::Connection, f: &AlbumFilter) -> Result<Vec<Album
 pub async fn albums(State(app): State<Shared>, user: User, Query(f): Query<AlbumFilter>) -> Result<Response, AppError> {
     let conn = app.db()?;
     let cards = album_cards(&conn, &f)?;
-    let heading = match (&f.artist, &f.genre) {
+    let coll = match f.collection() {
+        Some(id) => match super::lists::collection(&conn, &user, id)? {
+            Some(c) => Some(c),
+            None => return Ok(not_found()),
+        },
+        None => None,
+    };
+    let mut heading = match (&f.artist, &f.genre) {
         (Some(a), _) if !a.is_empty() => a.clone(),
         (_, Some(g)) if !g.is_empty() => format!("Genre: {g}"),
         _ => "Albums".to_string(),
     };
+    if let Some(c) = &coll {
+        heading = if heading == "Albums" { c.name.clone() } else { format!("{} in {}", heading, c.name) };
+    }
     let sort = f.sort.clone().unwrap_or_else(|| "artist".into());
+    // Collections you can add to (select mode), and the page's own address to come back to.
+    let targets: Vec<super::lists::Coll> = super::lists::collections(&conn, &user)?.into_iter().filter(|c| c.editable).collect();
+    let base = f.base_query();
+    let here = format!("/?{}", [base.as_str(), &format!("sort={sort}")].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join("&"));
     let ctx = minijinja::context! {
-        user => Serde(&user), albums => Serde(&cards), sort, heading, base => f.base_query(), path => "/"
+        user => Serde(&user), albums => Serde(&cards), sort, heading, base, path => "/",
+        coll => Serde(&coll), targets => Serde(&targets), here, msg => f.msg, err => f.err,
     };
     Ok(app.render("albums.html", ctx)?.into_response())
 }
@@ -334,9 +362,17 @@ pub async fn album(State(app): State<Shared>, user: User, Path(key): Path<String
         ))?
         .query_map([&key], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    let all_colls = super::lists::collections(&conn, &user)?;
+    let in_colls: Vec<i64> = conn
+        .prepare("SELECT collection_id FROM collection_album WHERE album_key = ?")?
+        .query_map([&key], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let member: Vec<&super::lists::Coll> = all_colls.iter().filter(|c| in_colls.contains(&c.id)).collect();
+    let targets: Vec<&super::lists::Coll> = all_colls.iter().filter(|c| c.editable && !in_colls.contains(&c.id)).collect();
     let total: f64 = all.iter().map(|t| t.seconds).sum();
     let multi = discs.len() > 1;
-    let ctx = minijinja::context! { user => Serde(&user), key, title => &title, artist, date, cover => &cover, discs => Serde(&discs), queue => Serde(&queue), total, multi, genres, msg => flash.msg, err => flash.err };
+    let ctx = minijinja::context! { user => Serde(&user), key, title => &title, artist, date, cover => &cover, discs => Serde(&discs), queue => Serde(&queue), total, multi, genres, msg => flash.msg, err => flash.err,
+        member => Serde(&member), targets => Serde(&targets) };
     Ok(app.render("album.html", ctx)?.into_response())
 }
 

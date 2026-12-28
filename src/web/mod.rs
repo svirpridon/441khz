@@ -4,6 +4,7 @@
 mod auth;
 mod edit;
 mod library;
+mod lists;
 mod review;
 mod split;
 mod stream;
@@ -57,6 +58,14 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
             "/cover-upload/{*key}",
             post(edit::cover).layer(axum::extract::DefaultBodyLimit::max(25 * 1024 * 1024)),
         )
+        .route("/collections", get(lists::list).post(lists::create))
+        .route("/collections/add", post(lists::add))
+        .route("/collections/remove", post(lists::remove))
+        .route("/collection/{id}", post(lists::manage))
+        .route("/api/collection/{id}/tracks", get(lists::collection_tracks))
+        .route("/playlists", get(lists::playlists))
+        .route("/playlist/{owner}/{name}", get(lists::playlist_page).post(lists::playlist_edit))
+        .route("/api/playlists", get(lists::my_playlists).post(lists::save_queue))
         .route("/split/{*id}", get(split::page))
         .route("/file/{*file}", get(split::file))
         .route("/api/split/{*file}", post(split::save))
@@ -90,7 +99,7 @@ macro_rules! templates {
 
 fn templates() -> Result<Environment<'static>> {
     let mut env = Environment::new();
-    templates!(env, "base.html", "login.html", "albums.html", "album.html", "artists.html", "genres.html", "search.html", "review.html", "review_disc.html", "split.html", "edit.html");
+    templates!(env, "base.html", "login.html", "albums.html", "album.html", "artists.html", "genres.html", "search.html", "review.html", "review_disc.html", "split.html", "edit.html", "collections.html", "playlists.html", "playlist.html");
     env.add_filter("q", |s: String| library::encode(&s));
     env.add_filter("dur", |secs: f64| {
         let s = secs.round() as u64;

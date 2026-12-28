@@ -198,3 +198,39 @@ a.button:hover { background: var(--hover); }
 .edit-grid input, .edit-tracks input { font: inherit; padding: .35rem .55rem; border: 1px solid var(--line); border-radius: 5px; background: var(--card); color: var(--fg); width: 100%; }
 .edit-tracks td:first-child { width: 2.5rem; color: var(--muted); }
 .edit-form h2 { font-size: 1rem; color: var(--muted); margin: 1.2rem 0 .2rem; }
+
+.coll-head { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; margin: -.4rem 0 1rem; }
+.coll-head button:not(.primary) { background: none; border: 1px solid var(--line); border-radius: 6px; padding: .45em 1.1em; }
+.manage summary { cursor: pointer; color: var(--muted); }
+.manage form { display: inline-flex; gap: .4rem; margin: .4rem .6rem 0 0; }
+.manage input, .newcoll input[name=name], .picker input, .picker select, .chip select { font: inherit; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: 5px; background: var(--card); color: var(--fg); }
+.picker { display: none; gap: .7rem; align-items: center; flex-wrap: wrap; position: sticky; top: 3.4rem; z-index: 4; background: var(--card);
+  border: 1px solid var(--line); border-radius: 8px; padding: .5rem .8rem; margin-bottom: 1rem; }
+.pickform.selecting .picker { display: flex; }
+.picker button:not(.primary) { background: none; border: 1px solid var(--line); border-radius: 6px; padding: .35em .9em; }
+.grid li { position: relative; }
+.grid input.pick { display: none; position: absolute; top: .4rem; left: .4rem; width: 1.3rem; height: 1.3rem; z-index: 2; accent-color: var(--accent); }
+.pickform.selecting input.pick { display: block; }
+.pickform.selecting .card img, .pickform.selecting .card .nocover { opacity: .75; }
+.pickform.selecting li:has(input.pick:checked) .card img, .pickform.selecting li:has(input.pick:checked) .nocover { opacity: 1; outline: 3px solid var(--accent); outline-offset: 2px; }
+.newcoll { display: flex; gap: .8rem; align-items: center; flex-wrap: wrap; margin-bottom: .6rem; }
+.newcoll label { color: var(--muted); }
+.colls { list-style: none; padding: 0; max-width: 800px; }
+.colls li { display: flex; gap: .8rem; align-items: baseline; padding: .5rem 0; border-bottom: 1px solid var(--line); }
+.colls a { text-decoration: none; } .colls a:hover strong { text-decoration: underline; }
+.colls .owner { margin-left: auto; color: var(--muted); font-size: .9rem; }
+.in-colls { display: flex; flex-wrap: wrap; gap: .4rem; margin: -.4rem 0 .8rem; }
+.chip { display: inline-flex; align-items: center; gap: .3rem; border: 1px solid var(--accent); border-radius: 999px; padding: .05rem .2rem .05rem .7rem; font-size: .85rem; }
+.chip a { text-decoration: none; }
+.chip.add { border-color: var(--line); padding-left: .2rem; }
+.chip select { font-size: .85rem; padding: .05rem .3rem; border: 0; }
+.chip .x { background: none; border: 0; color: var(--muted); padding: 0 .35rem; font-size: .85rem; }
+.chip .x:hover { color: var(--fg); }
+.pl .pl-ed { display: flex; gap: .2rem; }
+.pl .missing { flex: 1; display: grid; grid-template-columns: 3rem 1fr auto; gap: .5rem; padding: .55rem .4rem; color: var(--muted); font-style: italic; }
+.p-qbar { display: flex; gap: .4rem; padding: .2rem .6rem .4rem; border-bottom: 1px solid var(--line); }
+.p-queue ol { list-style: none; margin: 0; padding: 0; }
+#toast { position: fixed; left: 50%; bottom: calc(var(--player-h) + 14px); transform: translateX(-50%) translateY(8px); opacity: 0; transition: opacity .2s, transform .2s;
+  background: var(--fg); color: var(--bg); padding: .55rem 1rem; border-radius: 8px; z-index: 20; pointer-events: none; }
+#toast.show { opacity: 1; transform: translateX(-50%); }
+#toast.bad { background: var(--accent); color: var(--accent-fg); }

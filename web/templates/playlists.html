@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Playlists · 441khz{% endblock %}
+{% block main %}
+<div class="bar"><h1>Playlists <span class="count">{{ playlists|length }}</span></h1></div>
+<p class="hint">Make one from the player: queue tracks, open <strong>Queue</strong>, then <strong>Save as playlist</strong>.
+  Or use “Add to playlist” on an album. Playlists are M3U8 files in the library's <code>playlists/</code> folder, so other players can read them.</p>
+<ul class="colls">
+  {% for p in playlists %}
+  <li><a href="/playlist/{{ p.owner|q }}/{{ p.name|q }}"><strong>{{ p.name }}</strong></a>
+    <span class="count">{{ p.tracks }} track{% if p.tracks != 1 %}s{% endif %}</span>
+    <span class="owner">{% if p.mine %}yours{% else %}{{ p.owner }}'s{% endif %}</span></li>
+  {% else %}
+  <li class="empty">No playlists yet.</li>
+  {% endfor %}
+</ul>
+{% endblock %}

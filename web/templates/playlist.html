@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}{{ name }} · 441khz{% endblock %}
+{% block main %}
+<article data-tracks='{{ queue|tojson }}'>
+  <p class="crumb"><a href="/playlists">Playlists</a></p>
+  <h1 class="s-title">{{ name }}</h1>
+  <p class="meta hint">{{ owner }}'s playlist · {{ queue|length }} tracks · {{ total|dur }}</p>
+  <p class="actions">
+    <button type="button" data-act="play-all" class="primary">&#9654; Play</button>
+    <button type="button" data-act="queue-all">Add to queue</button>
+  </p>
+  {% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
+  {% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
+  {% set ns = namespace(q=0) %}
+  <ol class="tracks pl">
+    {% for r in rows %}
+    <li>
+      {% if r.item %}
+      <button type="button" class="row" data-act="play-from" data-i="{{ ns.q }}" data-id="{{ r.item.id }}">
+        <span class="n">{{ loop.index }}</span>
+        <span class="tt">{{ r.item.title or "(untitled)" }}<span class="ta"> · {{ r.item.artist }} · {{ r.item.album }}</span></span>
+        <span class="d">{{ r.item.seconds|dur }}</span>
+      </button>
+      {% set ns.q = ns.q + 1 %}
+      {% else %}
+      <span class="row missing"><span class="n">{{ loop.index }}</span><span class="tt">{{ r.title or "(missing)" }} <span class="ta">· not in the library any more</span></span><span></span></span>
+      {% endif %}
+      {% if editable %}
+      <form method="post" class="pl-ed">
+        <input type="hidden" name="i" value="{{ loop.index0 }}">
+        <button name="action" value="up" class="small" aria-label="Move up"{% if loop.first %} disabled{% endif %}>&#8593;</button>
+        <button name="action" value="down" class="small" aria-label="Move down"{% if loop.last %} disabled{% endif %}>&#8595;</button>
+        <button name="action" value="remove" class="small" aria-label="Remove">&#215;</button>
+      </form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% if editable %}
+  <details class="manage"><summary>Manage</summary>
+    <form method="post"><input type="hidden" name="action" value="rename">
+      <input name="name" value="{{ name }}" aria-label="Playlist name"> <button type="submit" class="small">Rename</button></form>
+    <form method="post" hx-confirm="Delete the playlist {{ name }}?"><input type="hidden" name="action" value="delete">
+      <button type="submit" class="small">Delete playlist</button></form>
+  </details>
+  {% endif %}
+</article>
+{% endblock %}

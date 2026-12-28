@@ -2,7 +2,7 @@
 // navigation; the queue is also kept in localStorage so a reload doesn't lose it.
 (() => {
   const $ = (id) => document.getElementById(id);
-  const audio = $("p-audio"), bar = $("p-bar"), list = $("p-queue");
+  const audio = $("p-audio"), bar = $("p-bar"), list = $("p-queue"), box = $("p-queue-box");
   let queue = [], cur = -1, seeking = false;
   const svg = (d) => `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="${d}"/></svg>`;
   const ICON_PLAY = svg("M7 4v16l13-8z"), ICON_PAUSE = svg("M6 4h4v16H6zM14 4h4v16h-4z");
@@ -62,9 +62,30 @@
   $("p-next").onclick = () => load(cur + 1);
   $("p-prev").onclick = () => (audio.currentTime > 3 ? (audio.currentTime = 0) : load(Math.max(0, cur - 1)));
   $("p-qbtn").onclick = () => {
-    list.hidden = !list.hidden;
-    $("p-qbtn").setAttribute("aria-expanded", String(!list.hidden));
+    box.hidden = !box.hidden;
+    $("p-qbtn").setAttribute("aria-expanded", String(!box.hidden));
   };
+  $("p-qclear").onclick = () => { queue = []; cur = -1; audio.pause(); audio.removeAttribute("src"); show(); save(); };
+  $("p-qsave").onclick = () => savePlaylist(queue.map((q) => q.id));
+
+  function toast(text, bad) {
+    let t = document.getElementById("toast");
+    if (!t) { t = document.createElement("div"); t.id = "toast"; t.setAttribute("role", "status"); document.body.append(t); }
+    t.textContent = text; t.className = bad ? "bad show" : "show";
+    clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.className = ""; }, 4000);
+  }
+  async function savePlaylist(ids) {
+    if (!ids.length) return toast("Nothing to save.", true);
+    let mine = [];
+    try { mine = await (await fetch("/api/playlists")).json(); } catch (_) { /* offer a new name only */ }
+    const hint = mine.length ? `\nYours: ${mine.join(", ")} (an existing name adds to it)` : "";
+    const name = prompt(`Playlist name${hint}`, localStorage.getItem("khz.lastPlaylist") || "");
+    if (!name) return;
+    localStorage.setItem("khz.lastPlaylist", name);
+    const r = await fetch("/api/playlists", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, ids }) });
+    const j = await r.json().catch(() => ({ message: `HTTP ${r.status}` }));
+    toast(j.message, !r.ok);
+  }
   audio.addEventListener("ended", () => load(cur + 1));
   audio.addEventListener("play", show);
   audio.addEventListener("pause", () => { show(); save(); });
@@ -83,12 +104,22 @@
   setInterval(() => { if (!audio.paused) save(); }, 5000);
 
   // Buttons on pages: data-act inside an element carrying data-tracks (JSON).
-  document.addEventListener("click", (e) => {
+  document.addEventListener("click", async (e) => {
     const b = e.target.closest("[data-act]");
     if (!b) return;
+    if (b.dataset.act === "play-url") {
+      const src = b.closest("[data-tracks-url]");
+      const r = await fetch(src.dataset.tracksUrl + (b.dataset.shuffle ? "?shuffle=1" : ""));
+      const tracks = await r.json();
+      if (!tracks.length) return toast("Nothing to play.", true);
+      queue = tracks; load(0);
+      if (tracks.length >= 5000) toast("Queued the first 5,000 tracks.");
+      return;
+    }
     const box = b.closest("[data-tracks]");
     if (!box) return;
     const tracks = JSON.parse(box.dataset.tracks);
+    if (b.dataset.act === "save-playlist") return savePlaylist(tracks.map((t) => t.id));
     const i = Number(b.dataset.i || 0);
     switch (b.dataset.act) {
       case "play-all": queue = tracks; load(0); break;
@@ -98,6 +129,44 @@
       case "queue-one": queue.push(tracks[i]); if (cur < 0) load(queue.length - 1); else { show(); save(); } break;
     }
   });
+  // Select mode on album lists: tick albums, then add them to a collection.
+  document.addEventListener("click", (e) => {
+    const toggle = e.target.closest("[data-select-toggle]");
+    const form = document.getElementById("pick");
+    if (toggle && form) {
+      const on = form.classList.toggle("selecting");
+      toggle.setAttribute("aria-pressed", String(on));
+      toggle.textContent = on ? "Done" : "Select";
+      return;
+    }
+    if (e.target.closest("[data-select-all]") && form) {
+      const boxes = [...form.querySelectorAll("input.pick")];
+      const all = boxes.every((c) => c.checked);
+      boxes.forEach((c) => { c.checked = !all; });
+      return countPicked();
+    }
+    const card = e.target.closest(".pickform.selecting .card");
+    if (card) {
+      e.preventDefault();
+      const cb = card.parentElement.querySelector("input.pick");
+      cb.checked = !cb.checked;
+      countPicked();
+    }
+  });
+  function countPicked() {
+    const form = document.getElementById("pick");
+    const n = form ? form.querySelectorAll("input.pick:checked").length : 0;
+    document.querySelectorAll("[data-picked]").forEach((el) => { el.textContent = String(n); });
+  }
+  document.addEventListener("change", (e) => {
+    if (e.target.matches("input.pick")) countPicked();
+    if (e.target.matches("select[data-new-toggle]")) {
+      const nn = e.target.form.querySelector(".newname");
+      nn.hidden = e.target.value !== "new";
+      if (!nn.hidden) nn.focus();
+    }
+  });
+
   // Re-mark the playing track after htmx swaps in a new page.
   document.body.addEventListener("htmx:afterSettle", show);
 

@@ -8,10 +8,27 @@
       <h1>{{ title }}</h1>
       <p class="artist"><a href="/?artist={{ artist|q }}">{{ artist }}</a></p>
       <p class="meta">{% if date %}{{ date }} · {% endif %}{{ queue|length }} tracks · {{ total|dur }}</p>
+      <div class="in-colls">
+        {% for c in member %}
+        <form method="post" action="/collections/remove" class="chip">
+          <a href="/?in={{ c.id }}">{{ c.name }}</a>
+          <input type="hidden" name="collection" value="{{ c.id }}"><input type="hidden" name="album" value="{{ key }}"><input type="hidden" name="back" value="/album/{{ key }}">
+          {% if c.editable %}<button type="submit" class="x" aria-label="Remove from {{ c.name }}">&#215;</button>{% endif %}
+        </form>
+        {% endfor %}
+        {% if targets %}
+        <form method="post" action="/collections/add" class="chip add">
+          <input type="hidden" name="album" value="{{ key }}"><input type="hidden" name="back" value="/album/{{ key }}">
+          <select name="collection" aria-label="Add to collection">{% for c in targets %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select>
+          <button type="submit" class="x">+ Add</button>
+        </form>
+        {% endif %}
+      </div>
       {% if genres %}<p class="chips">{% for g in genres %}<a href="/?genre={{ g|q }}">{{ g }}</a>{% endfor %}</p>{% endif %}
       <p class="actions">
         <button type="button" data-act="play-all" class="primary">&#9654; Play</button>
         <button type="button" data-act="queue-all">Add to queue</button>
+        <button type="button" data-act="save-playlist">Add to playlist</button>
         {% if user.admin %}<a href="/edit/{{ key }}" class="button">Edit tags &amp; cover</a>{% endif %}
       </p>
     </div>

@@ -15,6 +15,8 @@
     <a href="/">Albums</a>
     <a href="/artists">Artists</a>
     <a href="/genres">Genres</a>
+    <a href="/collections">Collections</a>
+    <a href="/playlists">Playlists</a>
     {% if user.admin %}<a href="/review">Review</a>{% endif %}
   </nav>
   <form method="get" action="/search" class="search" role="search">
@@ -44,8 +46,11 @@
     <input id="p-bar" type="range" min="0" max="1000" value="0" aria-label="Seek">
     <span id="p-dur">0:00</span>
   </div>
-  <button id="p-qbtn" type="button" class="link" aria-expanded="false" aria-controls="p-queue">Queue</button>
-  <ol id="p-queue" class="p-queue" hidden></ol>
+  <button id="p-qbtn" type="button" class="link" aria-expanded="false" aria-controls="p-queue-box">Queue</button>
+  <div id="p-queue-box" class="p-queue" hidden>
+    <div class="p-qbar"><button type="button" id="p-qsave" class="small">Save as playlist</button><button type="button" id="p-qclear" class="small">Clear</button></div>
+    <ol id="p-queue"></ol>
+  </div>
   <audio id="p-audio" preload="auto"></audio>
 </footer>
 </body>

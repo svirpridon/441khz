@@ -180,6 +180,23 @@ const MIGRATIONS: &[&str] = &[
     );
     INSERT INTO mb_clock (id, next_at) VALUES (1, 0);
     "#,
+    // 12: collections: chosen sets of albums. Owned by a user (who edits it) or public
+    // (owner NULL: anyone edits). Everyone sees and plays every collection.
+    r#"
+    CREATE TABLE collection (
+        id         INTEGER PRIMARY KEY,
+        name       TEXT NOT NULL,
+        owner      INTEGER REFERENCES user(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE collection_album (
+        collection_id INTEGER NOT NULL REFERENCES collection(id) ON DELETE CASCADE,
+        album_key     TEXT NOT NULL,         -- release MBID, or library folder when none
+        added_at      TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (collection_id, album_key)
+    );
+    CREATE INDEX collection_album_key ON collection_album(album_key);
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {
