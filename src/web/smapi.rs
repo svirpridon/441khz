@@ -185,6 +185,9 @@ struct Ctx<'a> {
     conn: &'a Connection,
     key: &'a [u8],
     speakers: &'a str,
+    /// Where covers are fetched from: the phone app loads them, and iOS wants HTTPS, so
+    /// the public address Sonos reached us on (through the proxy); else the LAN one.
+    images: &'a str,
     user: i64,
 }
 
@@ -202,7 +205,7 @@ impl Ctx<'_> {
         let path = format!("/thumb/{}", path_enc(folder));
         format!(
             "{}{}",
-            self.speakers,
+            self.images,
             sign(self.key, &path, 30 * 86_400, 86_400)
         )
     }
@@ -451,12 +454,22 @@ impl Ctx<'_> {
     /// Changes whenever browsing could look different, so Sonos refreshes its cache.
     fn catalog_version(&self) -> anyhow::Result<String> {
         Ok(self.conn.query_row(
-            "SELECT (SELECT count(*) FROM track) || '-' || coalesce((SELECT max(scanned_at) FROM disc), '') || '-' ||
+            "SELECT 'v2-' || (SELECT count(*) FROM track) || '-' || coalesce((SELECT max(scanned_at) FROM disc), '') || '-' ||
                     (SELECT count(*) FROM collection_album) || '-' || (SELECT count(*) FROM station)",
             [],
             |r| r.get(0),
         )?)
     }
+}
+
+/// `https://<host>` when the request came through an HTTPS proxy.
+fn public_base(headers: &HeaderMap) -> Option<String> {
+    let get = |h: &str| headers.get(h).and_then(|v| v.to_str().ok());
+    let proto = get("x-forwarded-proto")?;
+    let host = get("x-forwarded-host").or_else(|| get("host"))?;
+    let ok = |c: char| c.is_ascii_alphanumeric() || ".-:[]".contains(c);
+    (proto == "https" && !host.is_empty() && host.chars().all(ok))
+        .then(|| format!("https://{host}"))
 }
 
 /// `<tag>…</tag>` → `…`.
@@ -532,12 +545,13 @@ pub async fn post(
             "KHZ_SPEAKER_URL is not set: speakers need a LAN address to stream from",
         ));
     };
+    let images = public_base(&headers).unwrap_or_else(|| speakers.clone());
     tokio::task::spawn_blocking(move || -> anyhow::Result<Response> {
         let conn = app.db()?;
         let Some(user) = acting_user(&conn)? else {
             return Ok(fault("Server", "no admin user yet"));
         };
-        let cx = Ctx { conn: &conn, key: &app.sign_key, speakers: &speakers, user };
+        let cx = Ctx { conn: &conn, key: &app.sign_key, speakers: &speakers, images: &images, user };
         let track_id = id.strip_prefix("tr:").unwrap_or(&id);
         Ok(match m.as_str() {
             "getMetadata" => match cx.get_metadata(&id, index, count)? {
