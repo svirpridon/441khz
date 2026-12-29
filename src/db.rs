@@ -315,6 +315,25 @@ const MIGRATIONS: &[&str] = &[
     CREATE TRIGGER collection_ratings_gone AFTER DELETE ON collection
     BEGIN DELETE FROM rating WHERE scope = 'collection:' || old.id; END;
     "#,
+    // 19: Sonos accounts (Phase 5). Adding 441khz in the Sonos app gets a link code; you
+    // confirm it signed in on our /sonos/link page; Sonos then collects a token, which it
+    // sends with every request. Only a hash of the token is kept.
+    r#"
+    CREATE TABLE sonos_link_code (
+        code       TEXT PRIMARY KEY,
+        device     TEXT NOT NULL,            -- secret Sonos echoes back (linkDeviceId)
+        household  TEXT NOT NULL,
+        user_id    INTEGER REFERENCES user(id) ON DELETE CASCADE,  -- set when confirmed
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE sonos_link (
+        token_hash TEXT PRIMARY KEY,         -- SHA-1 of the token, hex
+        user_id    INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+        household  TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        last_used  TEXT
+    );
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

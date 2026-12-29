@@ -358,3 +358,5 @@ kbd { font: inherit; font-size: .75em; border: 1px solid currentColor; border-ra
 .rate.inherited button[aria-pressed="true"] { opacity: .5; }
 .p-queue li.dj { color: var(--muted); }
 .p-dj[hidden] { display: none; }
+.sonos-link { max-width: 640px; margin-bottom: 1.5rem; }
+.sonos-link .code { font-family: ui-monospace, monospace; letter-spacing: .08em; }

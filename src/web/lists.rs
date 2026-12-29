@@ -365,7 +365,7 @@ pub async fn playlists(State(app): State<Shared>, user: User) -> Result<Response
 }
 
 /// An entry as the index knows it now: by our ID, else by file (and start, for segments).
-fn resolve(conn: &Connection, e: &Entry) -> anyhow::Result<Option<Item>> {
+pub fn resolve(conn: &Connection, e: &Entry) -> anyhow::Result<Option<Item>> {
     if let Some(id) = &e.id
         && let Some(i) = conn
             .query_row(&format!("{ITEM_SELECT} WHERE t.id = ?"), [id], item)

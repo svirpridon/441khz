@@ -11,6 +11,7 @@ mod ratings;
 mod review;
 mod signed;
 mod smapi;
+mod sonos;
 mod split;
 mod stations;
 mod stats;
@@ -139,6 +140,9 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/users", get(users::list).post(users::create))
         .route("/users/{id}", post(users::manage))
         .route("/smapi", get(smapi::get).post(smapi::post))
+        .route("/sonos", get(sonos::page))
+        .route("/sonos/link", get(sonos::link_page).post(sonos::link))
+        .route("/sonos/unlink/{id}", post(sonos::unlink))
         .route("/healthz", get(healthz))
         .route("/login", get(auth::login_page).post(auth::login))
         .route("/logout", post(auth::logout))
@@ -236,7 +240,8 @@ fn templates() -> Result<Environment<'static>> {
         "stats.html",
         "listen_nav.html",
         "stations.html",
-        "station.html"
+        "station.html",
+        "sonos.html"
     );
     env.add_global("version", crate::version::long());
     env.add_filter("q", |s: String| library::encode(&s));

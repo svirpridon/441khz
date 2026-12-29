@@ -1,0 +1,138 @@
+//! Linking Sonos to your 441khz account. Adding 441khz in the Sonos app opens
+//! `/sonos/link?code=…` on your phone; you confirm it signed in, and Sonos collects a
+//! token for your account (smapi.rs). `/sonos` lists your linked systems.
+
+use super::auth::User;
+use super::{AppError, Shared};
+use axum::Form;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Redirect, Response};
+use minijinja::value::Serde;
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize)]
+struct Link {
+    id: i64,
+    owner: String,
+    household: String,
+    created_at: String,
+    last_used: Option<String>,
+    mine: bool,
+}
+
+fn links(conn: &rusqlite::Connection, user: &User) -> rusqlite::Result<Vec<Link>> {
+    conn.prepare(
+        "SELECT l.rowid, u.name, l.household, l.created_at, l.last_used, l.user_id = ?1
+         FROM sonos_link l JOIN user u ON u.id = l.user_id
+         WHERE l.user_id = ?1 OR ?2 ORDER BY l.user_id != ?1, u.name, l.created_at",
+    )?
+    .query_map(params![user.id, user.admin], |r| {
+        Ok(Link {
+            id: r.get(0)?,
+            owner: r.get(1)?,
+            household: r.get(2)?,
+            created_at: r.get(3)?,
+            last_used: r.get(4)?,
+            mine: r.get(5)?,
+        })
+    })?
+    .collect()
+}
+
+#[derive(Deserialize)]
+pub struct PageQuery {
+    code: Option<String>,
+    msg: Option<String>,
+}
+
+fn render(
+    app: &Shared,
+    user: &User,
+    code: Option<String>,
+    state: &str,
+    msg: Option<String>,
+) -> Result<Response, AppError> {
+    let conn = app.db()?;
+    let ctx = minijinja::context! {
+        user => Serde(user), links => Serde(&links(&conn, user)?), code, state, msg,
+    };
+    Ok(app.render("sonos.html", ctx)?.into_response())
+}
+
+pub async fn page(
+    State(app): State<Shared>,
+    user: User,
+    Query(q): Query<PageQuery>,
+) -> Result<Response, AppError> {
+    render(&app, &user, None, "", q.msg)
+}
+
+/// Is this code waiting to be confirmed? `fresh` = asked for in the last hour, unclaimed.
+fn code_state(conn: &rusqlite::Connection, code: &str) -> rusqlite::Result<&'static str> {
+    use rusqlite::OptionalExtension;
+    let row: Option<Option<i64>> = conn
+        .query_row(
+            "SELECT user_id FROM sonos_link_code WHERE code = ? AND created_at >= datetime('now', '-1 hour')",
+            [code],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(match row {
+        None => "unknown",
+        Some(None) => "fresh",
+        Some(Some(_)) => "claimed",
+    })
+}
+
+pub async fn link_page(
+    State(app): State<Shared>,
+    user: User,
+    Query(q): Query<PageQuery>,
+) -> Result<Response, AppError> {
+    let code = q.code.unwrap_or_default().trim().to_uppercase();
+    let state = code_state(&app.db()?, &code)?;
+    render(&app, &user, Some(code), state, None)
+}
+
+#[derive(Deserialize)]
+pub struct LinkForm {
+    code: String,
+}
+
+pub async fn link(
+    State(app): State<Shared>,
+    user: User,
+    Form(f): Form<LinkForm>,
+) -> Result<Response, AppError> {
+    let code = f.code.trim().to_uppercase();
+    let n = app.db()?.execute(
+        "UPDATE sonos_link_code SET user_id = ? WHERE code = ? AND user_id IS NULL AND created_at >= datetime('now', '-1 hour')",
+        params![user.id, code],
+    )?;
+    let state = if n == 1 {
+        "done"
+    } else {
+        code_state(&app.db()?, &code)?
+    };
+    render(&app, &user, Some(code), state, None)
+}
+
+pub async fn unlink(
+    State(app): State<Shared>,
+    user: User,
+    Path(id): Path<i64>,
+) -> Result<Response, AppError> {
+    let n = app.db()?.execute(
+        "DELETE FROM sonos_link WHERE rowid = ? AND (user_id = ? OR ?)",
+        params![id, user.id, user.admin],
+    )?;
+    if n == 0 {
+        return Ok((StatusCode::NOT_FOUND, "No such link.").into_response());
+    }
+    Ok(
+        Redirect::to("/sonos?msg=Unlinked.+That+Sonos+system+will+ask+you+to+sign+in+again.")
+            .into_response(),
+    )
+}

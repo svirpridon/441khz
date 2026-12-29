@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Sonos · 441khz{% endblock %}
+{% block main %}
+<div class="bar"><h1>Sonos</h1></div>
+{% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
+{% if code is not none %}
+<section class="sonos-link">
+  {% if state == "fresh" %}
+  <p>Link the Sonos system that asked for code <strong class="code">{{ code }}</strong> to your account,
+    <strong>{{ user.name }}</strong>? It will play your music, stations and ratings as you.</p>
+  <form method="post" action="/sonos/link"><input type="hidden" name="code" value="{{ code }}">
+    <button type="submit" class="primary">Link to {{ user.name }}</button></form>
+  <form method="post" action="/logout" hx-boost="false" class="hint">Not you?
+    <button type="submit" class="link">Sign out</button>, sign in as yourself, and open the link from the Sonos app again.</form>
+  {% elif state == "done" %}
+  <p class="note ok" role="status">Linked. Go back to the Sonos app: it finishes adding 441khz by itself in a few seconds.</p>
+  {% elif state == "claimed" %}
+  <p class="note">That code has already been confirmed. Go back to the Sonos app.</p>
+  {% else %}
+  <p class="note bad" role="alert">That link code isn't known or has expired (codes last an hour). Start adding 441khz in the Sonos app again.</p>
+  {% endif %}
+</section>
+{% endif %}
+<h2>Linked Sonos systems</h2>
+<table class="cmp">
+  <thead><tr>{% if user.admin %}<th>Account</th>{% endif %}<th>Sonos household</th><th>Linked</th><th>Last used</th><th></th></tr></thead>
+  <tbody>
+  {% for l in links %}
+  <tr>{% if user.admin %}<td>{{ l.owner }}{% if l.mine %} <span class="hint">(you)</span>{% endif %}</td>{% endif %}
+    <td class="hint">{{ l.household }}</td><td class="hint">{{ l.created_at }}</td><td class="hint">{{ l.last_used or "never" }}</td>
+    <td><form method="post" action="/sonos/unlink/{{ l.id }}" hx-confirm="Unlink this Sonos system? It will ask to sign in again.">
+      <button type="submit" class="small">Unlink</button></form></td></tr>
+  {% else %}
+  <tr><td colspan="5" class="hint">None yet. In the Sonos app: Settings → Services → add 441khz, then sign in on the page it opens.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

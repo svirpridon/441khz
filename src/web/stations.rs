@@ -229,10 +229,20 @@ pub struct DjRequest {
 
 impl DjRequest {
     /// The next `n` for a station, with nothing queued (Sonos programmed radio).
-    pub fn new(station: i64, n: usize) -> Self {
+    pub fn station(id: i64, n: usize) -> Self {
         DjRequest {
-            station: Some(station),
+            station: Some(id),
             collection: None,
+            n: Some(n),
+            upcoming: Vec::new(),
+        }
+    }
+
+    /// The next `n` from one collection.
+    pub fn collection(id: i64, n: usize) -> Self {
+        DjRequest {
+            station: None,
+            collection: Some(id),
             n: Some(n),
             upcoming: Vec::new(),
         }
