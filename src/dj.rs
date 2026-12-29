@@ -165,14 +165,12 @@ impl Station {
         }
     }
 
-    pub fn len(&self) -> usize {
+    /// How many songs it can play.
+    pub fn songs(&self) -> usize {
         self.tiers.iter().map(Vec::len).sum()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
+    #[cfg(test)]
     pub fn spacing(&self) -> Spacing {
         self.spacing
     }
@@ -266,6 +264,7 @@ impl<'a> Clear<'a> {
 pub struct Rng(u64);
 
 impl Rng {
+    #[cfg(test)]
     pub fn seeded(seed: u64) -> Self {
         Rng(seed)
     }
@@ -406,7 +405,7 @@ mod tests {
         dup.tiers = vec![0, 1];
         c.push(dup);
         let st = Station::new(&[50, 50], c);
-        assert_eq!(st.len(), 30);
+        assert_eq!(st.songs(), 30);
         assert_eq!(st.tiers[0].len(), 1);
         assert_eq!(st.tiers[0][0].track, "b-dup");
     }
@@ -419,7 +418,7 @@ mod tests {
         c[1].rating = 1; // top already: twice as likely
         c[20].rating = 1; // moves up into the top collection
         let st = Station::new(&[50, 50], c);
-        assert_eq!(st.len(), 39);
+        assert_eq!(st.songs(), 39);
         assert_eq!(st.tiers[0].len(), 20);
         assert!(st.tiers[0].iter().any(|s| s.track == "b0-0-0"));
         assert_eq!(

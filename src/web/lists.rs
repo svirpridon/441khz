@@ -26,12 +26,12 @@ pub struct Item {
     pub seconds: f64,
 }
 
-const ITEM_SELECT: &str = "SELECT t.id, coalesce(t.title, ''), coalesce(t.artist, ''), coalesce(d.album, d.folder),
+pub const ITEM_SELECT: &str = "SELECT t.id, coalesce(t.title, ''), coalesce(t.artist, ''), coalesce(d.album, d.folder),
         CASE WHEN d.cover IS NOT NULL THEN '/thumb/' || d.folder || '?v=' || substr(d.fingerprint, 1, 8) END,
         coalesce(t.samples, 0) * 1.0 / coalesce(t.sample_rate, 44100)
      FROM track t JOIN disc d ON d.folder = t.folder";
 
-fn item(r: &rusqlite::Row) -> rusqlite::Result<Item> {
+pub fn item(r: &rusqlite::Row) -> rusqlite::Result<Item> {
     Ok(Item {
         id: r.get(0)?,
         title: r.get(1)?,

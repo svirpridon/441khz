@@ -509,7 +509,7 @@ pub async fn album(
         .collect::<rusqlite::Result<_>>()?;
     let mut stmt = conn.prepare(&format!(
         "SELECT id, position, segment, coalesce(title, ''), coalesce(artist, ''), coalesce(samples, 0), coalesce(sample_rate, 44100),
-                s, coalesce((SELECT value FROM rating WHERE user_id = ?2 AND subject = s), 0)
+                s, coalesce((SELECT value FROM rating WHERE user_id = ?2 AND scope = '' AND subject = s), 0)
          FROM (SELECT t.*, {} AS s FROM track t WHERE t.folder = ?1) ORDER BY position, segment",
         super::ratings::SUBJECT
     ))?;

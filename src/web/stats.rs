@@ -243,6 +243,10 @@ pub fn export(conn: &Connection, library: &std::path::Path, user: &User) -> anyh
     let ratings = rows(
         conn,
         "SELECT r.subject, r.value, r.at,
+                CASE WHEN r.scope = '' THEN 'general'
+                     WHEN r.scope LIKE 'collection:%' THEN 'collection: ' || coalesce((SELECT c.name FROM collection c WHERE 'collection:' || c.id = r.scope), r.scope)
+                     WHEN r.scope LIKE 'station:%' THEN 'station: ' || coalesce((SELECT s.name FROM station s WHERE 'station:' || s.id = r.scope), r.scope)
+                     ELSE r.scope END AS level,
                 (SELECT t.title FROM track t WHERE 'rec:' || t.recording_id = r.subject
                     OR 'track:' || t.file || '#' || coalesce(t.start_sample, 0) = r.subject LIMIT 1) AS title,
                 (SELECT t.artist FROM track t WHERE 'rec:' || t.recording_id = r.subject
@@ -284,6 +288,23 @@ pub fn export(conn: &Connection, library: &std::path::Path, user: &User) -> anyh
         o.insert("albums".into(), Value::Array(albums));
         o.insert("guide_answers".into(), Value::Array(decisions));
     }
+    let mut stations = rows(
+        conn,
+        "SELECT id, name, created_at FROM station WHERE owner = ? ORDER BY id",
+        [user.id],
+    )?;
+    for st in &mut stations {
+        let id = st["id"].as_i64().unwrap_or(-1);
+        let sources = rows(
+            conn,
+            "SELECT c.name AS collection, ss.share FROM station_source ss JOIN collection c ON c.id = ss.collection_id
+             WHERE ss.station_id = ? ORDER BY ss.position",
+            [id],
+        )?;
+        let o = st.as_object_mut().expect("rows are objects");
+        o.remove("id");
+        o.insert("collections".into(), Value::Array(sources));
+    }
     let playlists: Vec<Value> = crate::playlist::list(library, &user.name)?
         .into_iter()
         .map(|name| json!({ "name": name, "file": format!("playlists/{}/{name}.m3u8", user.name) }))
@@ -295,10 +316,12 @@ pub fn export(conn: &Connection, library: &std::path::Path, user: &User) -> anyh
         "server_version": crate::version::long(),
         "notes": "Ratings and events name songs by MusicBrainz recording ('rec:<id>') or by library file \
                   and start sample ('track:<file>#<sample>'). Albums are keyed by MusicBrainz release ID, \
-                  or library folder when unknown. Playlists are M3U8 files in the library.",
+                  or library folder when unknown. A rating's level is general, or a collection or station \
+                  it was given in (the most specific one counts there). Playlists are M3U8 files in the library.",
         "ratings": ratings,
         "events": events,
         "collections": collections,
+        "stations": stations,
         "playlists": playlists,
     }))
 }

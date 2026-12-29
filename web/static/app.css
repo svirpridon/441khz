@@ -337,3 +337,15 @@ kbd { font: inherit; font-size: .75em; border: 1px solid currentColor; border-ra
 .stats-grid { grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); }
 .stats .tt .sub { display: block; color: var(--muted); font-size: .85rem; }
 .stats .row { align-items: center; }
+.stations li > button { flex: none; }
+.station-ed > label { display: block; margin-bottom: .6rem; }
+.station-ed input { font: inherit; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: 5px; background: var(--card); color: var(--fg); }
+.station-ed select { font: inherit; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: 5px; background: var(--card); color: var(--fg); }
+.sources { border-collapse: collapse; margin: .6rem 0; min-width: min(640px, 100%); }
+.sources th { text-align: left; color: var(--muted); font-weight: normal; font-size: .9rem; padding: .3rem .6rem .3rem 0; }
+.sources td { padding: .4rem .6rem .4rem 0; border-top: 1px solid var(--line); }
+.sources input[type=number] { width: 5.5rem; }
+.sources .pct { color: var(--muted); min-width: 3rem; }
+.sources .moves { white-space: nowrap; }
+.station-actions { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
+.station-actions .add { display: inline-flex; gap: .4rem; margin-left: auto; }

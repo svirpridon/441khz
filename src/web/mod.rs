@@ -10,6 +10,7 @@ mod lists;
 mod ratings;
 mod review;
 mod split;
+mod stations;
 mod stats;
 mod stream;
 mod users;
@@ -100,6 +101,9 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/collections/remove", post(lists::remove))
         .route("/collection/{id}", post(lists::manage))
         .route("/api/collection/{id}/tracks", get(lists::collection_tracks))
+        .route("/stations", get(stations::list).post(stations::create))
+        .route("/stations/{id}", get(stations::page).post(stations::manage))
+        .route("/api/dj", post(stations::dj))
         .route("/playlists", get(lists::playlists))
         .route(
             "/playlist/{owner}/{name}",
@@ -223,7 +227,9 @@ fn templates() -> Result<Environment<'static>> {
         "rate.html",
         "scopenav.html",
         "stats.html",
-        "listen_nav.html"
+        "listen_nav.html",
+        "stations.html",
+        "station.html"
     );
     env.add_global("version", crate::version::long());
     env.add_filter("q", |s: String| library::encode(&s));

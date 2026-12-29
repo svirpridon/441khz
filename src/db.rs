@@ -282,6 +282,39 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (user_id, subject)
     );
     "#,
+    // 18: DJ stations (Phase 4): ordered collections, each with a share of the picks.
+    // Ratings gain a scope: '' (general), 'collection:<id>' or 'station:<id>'. The DJ
+    // uses the most specific one there is. Existing ratings become general.
+    r#"
+    CREATE TABLE station (
+        id         INTEGER PRIMARY KEY,
+        name       TEXT NOT NULL,
+        owner      INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE station_source (
+        station_id    INTEGER NOT NULL REFERENCES station(id) ON DELETE CASCADE,
+        collection_id INTEGER NOT NULL REFERENCES collection(id) ON DELETE CASCADE,
+        position      INTEGER NOT NULL,      -- 0 = top
+        share         INTEGER NOT NULL CHECK (share > 0),
+        PRIMARY KEY (station_id, collection_id)
+    );
+    CREATE TABLE rating_scoped (
+        user_id INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+        scope   TEXT NOT NULL DEFAULT '',
+        subject TEXT NOT NULL,
+        value   INTEGER NOT NULL CHECK (value IN (-1, 1)),
+        at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        PRIMARY KEY (user_id, scope, subject)
+    );
+    INSERT INTO rating_scoped (user_id, subject, value, at) SELECT user_id, subject, value, at FROM rating;
+    DROP TABLE rating;
+    ALTER TABLE rating_scoped RENAME TO rating;
+    CREATE TRIGGER station_ratings_gone AFTER DELETE ON station
+    BEGIN DELETE FROM rating WHERE scope = 'station:' || old.id; END;
+    CREATE TRIGGER collection_ratings_gone AFTER DELETE ON collection
+    BEGIN DELETE FROM rating WHERE scope = 'collection:' || old.id; END;
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

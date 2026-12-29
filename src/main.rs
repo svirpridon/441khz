@@ -1,6 +1,5 @@
 mod config;
 mod db;
-#[allow(dead_code)] // wired up by stations (Phase 4 step 2)
 mod dj;
 mod identify;
 mod import;
