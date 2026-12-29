@@ -80,13 +80,15 @@ pub struct Coll {
     pub albums: i64,
     pub editable: bool,
     pub mine: bool,
+    /// The user's own "My music": rating while playing it is general.
+    pub main: bool,
 }
 
 /// Every collection: yours, then public ones, then everyone else's.
 pub fn collections(conn: &Connection, user: &User) -> anyhow::Result<Vec<Coll>> {
     Ok(conn
         .prepare(
-            "SELECT c.id, c.name, u.name, c.owner, (SELECT count(*) FROM collection_album a WHERE a.collection_id = c.id)
+            "SELECT c.id, c.name, u.name, c.owner, (SELECT count(*) FROM collection_album a WHERE a.collection_id = c.id), c.main
              FROM collection c LEFT JOIN user u ON u.id = c.owner
              ORDER BY CASE WHEN c.owner = ?1 THEN 0 WHEN c.owner IS NULL THEN 1 ELSE 2 END, lower(c.name)",
         )?
@@ -99,6 +101,7 @@ pub fn collections(conn: &Connection, user: &User) -> anyhow::Result<Vec<Coll>> 
                 albums: r.get(4)?,
                 editable: user.admin || owner_id.is_none() || owner_id == Some(user.id),
                 mine: owner_id == Some(user.id),
+                main: owner_id == Some(user.id) && r.get::<_, i64>(5)? == 1,
             })
         })?
         .collect::<rusqlite::Result<_>>()?)

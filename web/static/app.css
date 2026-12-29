@@ -203,7 +203,7 @@ a.button:hover { background: var(--hover); }
 .coll-head button:not(.primary) { background: none; border: 1px solid var(--line); border-radius: 6px; padding: .45em 1.1em; }
 .manage summary { cursor: pointer; color: var(--muted); }
 .manage form { display: inline-flex; gap: .4rem; margin: .4rem .6rem 0 0; }
-.manage input, .newcoll input[name=name], .picker input, .picker select, .chip select { font: inherit; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: 5px; background: var(--card); color: var(--fg); }
+.manage input, .newcoll input[name=name], .newcoll select, .picker input, .picker select, .chip select { font: inherit; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: 5px; background: var(--card); color: var(--fg); }
 .picker { display: none; gap: .7rem; align-items: center; flex-wrap: wrap; position: sticky; top: 3.4rem; z-index: 4; background: var(--card);
   border: 1px solid var(--line); border-radius: 8px; padding: .5rem .8rem; margin-bottom: 1rem; }
 .pickform.selecting .picker { display: flex; }
@@ -349,3 +349,12 @@ kbd { font: inherit; font-size: .75em; border: 1px solid currentColor; border-ra
 .sources .moves { white-space: nowrap; }
 .station-actions { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
 .station-actions .add { display: inline-flex; gap: .4rem; margin-left: auto; }
+.p-dj { display: inline-flex; align-items: center; gap: .3rem; font-size: .85rem; color: var(--muted); white-space: nowrap; }
+.p-dj .tag { border: 1px solid var(--accent); color: var(--accent); border-radius: 4px; padding: 0 .3rem; font-size: .75rem; font-weight: 600; }
+.p-dj button { background: none; border: 0; color: var(--muted); padding: 0 .25rem; }
+.p-dj button:hover { color: var(--fg); }
+#p-rate { display: inline-flex; align-items: center; gap: .2rem; }
+.rate-at { font-size: .8rem; color: var(--muted); white-space: nowrap; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; }
+.rate.inherited button[aria-pressed="true"] { opacity: .5; }
+.p-queue li.dj { color: var(--muted); }
+.p-dj[hidden] { display: none; }

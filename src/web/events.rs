@@ -68,7 +68,8 @@ pub fn record(
     user: i64,
     batch: Vec<Incoming>,
 ) -> anyhow::Result<(usize, Vec<String>)> {
-    let tx = conn.transaction()?;
+    // Immediate: it reads tracks before writing, and a read lock can't wait its turn to write.
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let mut stored = 0;
     let mut rejected = Vec::new();
     {

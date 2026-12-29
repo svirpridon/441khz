@@ -159,8 +159,14 @@ fn rate(
     }
     let top: HashMap<String, usize> = top.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
     let station_scope = station.map(|s| Level::Station(s).scope());
+    let main = super::lists::main_collection(conn, user)?;
     for c in cands.iter_mut() {
-        let coll = Level::Collection(collections[top[&c.subject]]).scope();
+        let id = collections[top[&c.subject]];
+        let coll = if Some(id) == main {
+            String::new()
+        } else {
+            Level::Collection(id).scope()
+        };
         let get = |scope: &str| {
             ratings
                 .get(&(scope.to_string(), c.subject.clone()))
@@ -258,6 +264,7 @@ pub fn next(
     let Some(label) = level.name(conn)? else {
         return Ok(None);
     };
+    let level = level.for_user(conn, user)?;
     let mut cands = if collections.is_empty() {
         Vec::new()
     } else {
@@ -459,7 +466,7 @@ pub async fn manage(
     }
     let add = field("add").and_then(|v| v.parse().ok());
     let list = apply(list, &action, add);
-    let tx = conn.transaction()?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if let Some(name) = field("name").filter(|n| !n.is_empty()) {
         tx.execute(
             "UPDATE station SET name = ? WHERE id = ?",

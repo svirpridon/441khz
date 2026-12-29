@@ -6,6 +6,9 @@
   let queue = [], cur = -1, seeking = false;
   // The track now loaded, and whether its "start" was reported (once per play, not per pause).
   let curTrack = null, started = false;
+  // DJ mode: {req: {station} | {collection}, label, ctx}. The DJ keeps 10 songs queued
+  // after the current one; anything that replaces the queue ends it.
+  let dj = null;
   const svg = (d) => `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="${d}"/></svg>`;
   const ICON_PLAY = svg("M7 4v16l13-8z"), ICON_PAUSE = svg("M6 4h4v16H6zM14 4h4v16h-4z");
 
@@ -14,7 +17,7 @@
     const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = String(s % 60).padStart(2, "0");
     return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
   };
-  const save = () => localStorage.setItem("khz.queue", JSON.stringify({ queue, cur, t: audio.currentTime || 0, started }));
+  const save = () => localStorage.setItem("khz.queue", JSON.stringify({ queue, cur, t: audio.currentTime || 0, started, dj }));
 
   // ---- The listening log: what happened to each track, sent to /api/events. Events wait
   // in localStorage until the server has them, so a dropped connection loses nothing;
@@ -84,11 +87,13 @@
     const img = $("p-cover");
     if (t && t.cover) { img.src = t.cover; img.hidden = false; } else { img.hidden = true; }
     document.title = t ? `${t.title} · 441khz` : document.title;
+    $("p-dj").hidden = !dj;
+    $("p-dj-name").textContent = dj ? dj.label : "";
     $("p-play").innerHTML = audio.paused ? ICON_PLAY : ICON_PAUSE;
     $("p-play").setAttribute("aria-label", audio.paused ? "Play" : "Pause");
     list.replaceChildren(...queue.map((q, i) => {
       const li = document.createElement("li");
-      li.className = i === cur ? "cur" : "";
+      li.className = (i === cur ? "cur" : "") + (q.dj && i > cur ? " dj" : "");
       const name = document.createElement("span");
       name.textContent = `${q.title || "(untitled)"} — ${q.artist || ""}`;
       const rm = document.createElement("button");
@@ -104,25 +109,35 @@
 
   // ---- 👍/👎. A rating belongs to the recording, so every box showing the same subject
   // (the player bar, album rows) is repainted together.
-  const rateBar = $("p-rate"), rateBox = rateBar.querySelector(".rate");
-  function paintRate(box, value) {
+  // Ratings have a level: general, or the collection or station now playing ("👍 in
+  // Evening"). With none of its own at that level, the box shows what it inherits, dimmed.
+  const rateBar = $("p-rate"), rateBox = rateBar.querySelector(".rate"), rateAt = $("p-rate-at");
+  function paintRate(box, value, inherited = 0) {
     box.dataset.value = String(value);
-    box.querySelectorAll("[data-rate]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.rate) === value)));
+    const shown = value || inherited;
+    box.classList.toggle("inherited", !value && !!inherited);
+    box.querySelectorAll("[data-rate]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.rate) === shown)));
   }
-  const repaint = (subject, value) => document.querySelectorAll(".rate").forEach((b) => { if (b.dataset.subject === subject) paintRate(b, value); });
+  const repaint = (subject, scope, value) => document.querySelectorAll(".rate").forEach((b) => {
+    if (b.dataset.subject === subject && (b.dataset.scope || "") === scope) paintRate(b, value);
+  });
   const enc = (id) => id.split("/").map(encodeURIComponent).join("/");
   async function showRating(t) {
     rateBar.hidden = !t;
     rateBox.dataset.subject = "";
+    rateBox.dataset.scope = (t && t.scope) || "";
+    rateAt.textContent = "";
     paintRate(rateBox, 0);
     if (!t) return;
     rateBox.dataset.track = t.id;
     try {
-      const r = await fetch("/api/rating/" + enc(t.id));
+      const r = await fetch("/api/rating/" + enc(t.id) + "?scope=" + encodeURIComponent(rateBox.dataset.scope));
       if (!r.ok || rateBox.dataset.track !== t.id) return; // a missing track, or moved on already
       const j = await r.json();
       rateBox.dataset.subject = j.subject;
-      paintRate(rateBox, j.value);
+      rateBox.dataset.scope = j.scope;
+      rateAt.textContent = j.label ? `in ${j.label}` : "";
+      paintRate(rateBox, j.value, j.inherited);
     } catch (_) { /* offline: the buttons still work when it's back */ }
   }
   document.addEventListener("click", async (e) => {
@@ -131,13 +146,18 @@
     if (!box || !box.dataset.track) return;
     const want = Number(b.dataset.rate);
     const value = Number(box.dataset.value) === want ? 0 : want;
+    const scope = box.dataset.scope || "";
     try {
       const r = await fetch("/api/rating/" + enc(box.dataset.track), {
-        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ value }) });
+        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ value, scope }) });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const j = await r.json();
-      if (box === rateBox) box.dataset.subject = j.subject;
-      repaint(j.subject, j.value);
+      if (box === rateBox) { box.dataset.subject = j.subject; paintRate(box, j.value, j.inherited); }
+      repaint(j.subject, j.scope, j.value);
+      // A general rating changes what the player bar inherits.
+      if (box !== rateBox && rateBox.dataset.subject === j.subject && rateBox.dataset.scope !== j.scope) showRating(curTrack);
+      // 👎 on the DJ: it won't play here again, so don't make you sit through it now.
+      if (box === rateBox && dj && j.value === -1 && curTrack && curTrack.dj) next();
     } catch (_) { toast("Couldn't save that rating; try again.", true); }
   });
 
@@ -150,8 +170,58 @@
     if (at) audio.addEventListener("loadedmetadata", () => { audio.currentTime = at; }, { once: true });
     if (autoplay) audio.play().catch(() => {});
     show(); save();
+    if (dj) topUp();
   }
   const play = (i) => load(i);
+
+  // ---- The DJ. It asks the server for songs, telling it what's already queued so the
+  // repeat rules see those too. Played songs beyond the last 20 drop off the front.
+  let filling = null;
+  async function djFetch(n) {
+    const upcoming = queue.slice(Math.max(cur, 0)).map((q) => q.id);
+    const r = await fetch("/api/dj", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...dj.req, n, upcoming }) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const j = await r.json();
+    return { label: j.label, items: j.items.map((t) => ({ ...t, ctx: dj.ctx, dj: true })) };
+  }
+  function topUp() {
+    if (!dj) return Promise.resolve();
+    if (filling) return filling;
+    if (cur > 20) { queue.splice(0, cur - 20); cur = 20; show(); save(); }
+    const ahead = queue.length - cur - 1;
+    if (ahead >= 10) return Promise.resolve();
+    const want = dj;
+    filling = djFetch(10 - ahead)
+      .then(({ items }) => { if (dj === want) { queue.push(...items); show(); save(); } })
+      .catch(() => { /* offline: try again on the next song */ })
+      .finally(() => { filling = null; });
+    return filling;
+  }
+  async function startDj(req, ctx) {
+    const was = dj;
+    dj = { req, label: "", ctx };
+    const prevQueue = queue, prevCur = cur;
+    queue = []; cur = -1;
+    try {
+      const { label, items } = await djFetch(11);
+      if (!items.length) throw new Error("empty");
+      dj.label = label;
+      queue = items;
+      load(0);
+    } catch (e) {
+      dj = was; queue = prevQueue; cur = prevCur;
+      toast(e.message === "empty" ? "Nothing to play: the station's collections are empty." : "Couldn't start the DJ.", true);
+    }
+  }
+  // Stop the DJ: what it had lined up goes; what's playing and anything you queued stays.
+  function stopDj() {
+    if (!dj) return;
+    dj = null;
+    queue = queue.filter((q, i) => i <= cur || !q.dj);
+    show(); save();
+  }
+  $("p-dj-stop").onclick = stopDj;
   // Removing the src alone doesn't stop a browser that already buffered audio.
   function stop() {
     leave("other");
@@ -193,7 +263,7 @@
     box.hidden = !box.hidden;
     $("p-qbtn").setAttribute("aria-expanded", String(!box.hidden));
   };
-  $("p-qclear").onclick = () => { queue = []; stop(); show(); save(); };
+  $("p-qclear").onclick = () => { dj = null; queue = []; stop(); show(); save(); };
   $("p-qsave").onclick = () => savePlaylist(queue.map((q) => q.id));
 
   function toast(text, bad) {
@@ -214,7 +284,11 @@
     const j = await r.json().catch(() => ({ message: `HTTP ${r.status}` }));
     toast(j.message, !r.ok);
   }
-  audio.addEventListener("ended", () => { leave("end"); load(cur + 1); });
+  audio.addEventListener("ended", async () => {
+    leave("end");
+    if (dj && cur + 1 >= queue.length) await topUp();
+    load(cur + 1);
+  });
   audio.addEventListener("play", show);
   audio.addEventListener("playing", () => {
     if (!started && curTrack) { started = true; report("start", curTrack, audio.currentTime); save(); }
@@ -241,13 +315,17 @@
   document.addEventListener("click", async (e) => {
     const b = e.target.closest("[data-act]");
     if (!b) return;
+    if (b.dataset.act === "dj") {
+      const req = b.dataset.station ? { station: Number(b.dataset.station) } : { collection: Number(b.dataset.collection) };
+      return startDj(req, b.dataset.station ? `/stations/${b.dataset.station}` : `/?in=${b.dataset.collection}`);
+    }
     if (b.dataset.act === "play-url") {
       const src = b.closest("[data-tracks-url]");
       const r = await fetch(src.dataset.tracksUrl + (b.dataset.shuffle ? "?shuffle=1" : ""));
-      const ctx = location.pathname + location.search;
-      const tracks = (await r.json()).map((t) => ({ ...t, ctx }));
+      const ctx = location.pathname + location.search, scope = src.dataset.scope || "";
+      const tracks = (await r.json()).map((t) => ({ ...t, ctx, scope }));
       if (!tracks.length) return toast("Nothing to play.", true);
-      queue = tracks; load(0);
+      dj = null; queue = tracks; load(0);
       if (tracks.length >= 5000) toast("Queued the first 5,000 tracks.");
       return;
     }
@@ -257,12 +335,19 @@
     const tracks = JSON.parse(box.dataset.tracks).map((t) => ({ ...t, ctx }));
     if (b.dataset.act === "save-playlist") return savePlaylist(tracks.map((t) => t.id));
     const i = Number(b.dataset.i || 0);
+    // While the DJ plays, what you queue goes ahead of its picks.
+    const slot = () => {
+      if (!dj) return queue.length;
+      const k = queue.findIndex((q, j) => j > cur && q.dj);
+      return k < 0 ? queue.length : k;
+    };
+    const add = (items) => { const at = slot(); queue.splice(at, 0, ...items); return at; };
     switch (b.dataset.act) {
-      case "play-all": queue = tracks; load(0); break;
-      case "play-from": queue = tracks; load(i); break;
+      case "play-all": dj = null; queue = tracks; load(0); break;
+      case "play-from": dj = null; queue = tracks; load(i); break;
       case "play-one": queue.splice(cur + 1, 0, tracks[i]); load(cur + 1); break;
-      case "queue-all": queue.push(...tracks); if (cur < 0) load(0); else { show(); save(); } break;
-      case "queue-one": queue.push(tracks[i]); if (cur < 0) load(queue.length - 1); else { show(); save(); } break;
+      case "queue-all": { const at = add(tracks); if (cur < 0) load(at); else { show(); save(); } break; }
+      case "queue-one": { const at = add([tracks[i]]); if (cur < 0) load(at); else { show(); save(); } break; }
     }
   });
   // Select mode on album lists: tick albums, then add them to a collection.
@@ -325,7 +410,7 @@
 
   try {
     const s = JSON.parse(localStorage.getItem("khz.queue") || "null");
-    if (s && Array.isArray(s.queue)) { queue = s.queue; if (s.cur >= 0) { load(s.cur, s.t, false); started = !!s.started; } }
+    if (s && Array.isArray(s.queue)) { queue = s.queue; dj = s.dj || null; if (s.cur >= 0) { load(s.cur, s.t, false); started = !!s.started; } }
   } catch (_) { /* a bad saved queue just starts empty */ }
   show();
   flush();

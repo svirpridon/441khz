@@ -43,12 +43,14 @@
     <div id="p-title" class="p-title">Nothing playing</div>
     <div id="p-sub" class="p-sub"></div>
   </div>
+  <div id="p-dj" class="p-dj" hidden><span class="tag">DJ</span> <span id="p-dj-name"></span>
+    <button type="button" id="p-dj-stop" aria-label="Stop the DJ" title="Stop the DJ (keeps what's playing)">&#215;</button></div>
   <div class="p-ctl">
     <button id="p-prev" type="button" aria-label="Previous track"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
     <button id="p-play" type="button" aria-label="Play" class="p-play"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M7 4v16l13-8z"/></svg></button>
     <button id="p-next" type="button" aria-label="Next track"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
   </div>
-  <div id="p-rate" hidden>{{ rate() }}</div>
+  <div id="p-rate" hidden>{{ rate() }}<span id="p-rate-at" class="rate-at"></span></div>
   <div class="p-seek">
     <span id="p-pos">0:00</span>
     <input id="p-bar" type="range" min="0" max="1000" value="0" aria-label="Seek">

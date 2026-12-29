@@ -47,6 +47,16 @@ impl Level {
         }
     }
 
+    /// Your own main collection ("My music") is the general level.
+    pub fn for_user(self, conn: &Connection, user: i64) -> rusqlite::Result<Level> {
+        Ok(match self {
+            Level::Collection(id) if super::lists::main_collection(conn, user)? == Some(id) => {
+                Level::General
+            }
+            l => l,
+        })
+    }
+
     /// The collection or station's name, for "👍 in Evening"; `None` for general or
     /// one that no longer exists.
     pub fn name(self, conn: &Connection) -> rusqlite::Result<Option<String>> {
@@ -111,7 +121,12 @@ pub fn inherited(
         Level::Collection(_) => general(),
         Level::Station(id) => {
             if let Some(c) = counts_in(conn, id, subject)? {
-                let v = value(conn, user, Level::Collection(c), subject)?;
+                let v = value(
+                    conn,
+                    user,
+                    Level::Collection(c).for_user(conn, user)?,
+                    subject,
+                )?;
                 if v != 0 {
                     return Ok(v);
                 }
@@ -181,6 +196,7 @@ pub async fn get(
         return Ok(bad_scope());
     };
     let conn = app.db()?;
+    let level = level.for_user(&conn, user.id)?;
     Ok(match subject_of(&conn, &track)? {
         Some(subject) => Json(describe(&conn, user.id, level, subject)?).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
@@ -208,6 +224,7 @@ pub async fn put(
         return Ok(bad_scope());
     };
     let conn = app.db()?;
+    let level = level.for_user(&conn, user.id)?;
     let Some(subject) = subject_of(&conn, &track)? else {
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
