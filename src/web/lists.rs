@@ -104,6 +104,17 @@ pub fn collections(conn: &Connection, user: &User) -> anyhow::Result<Vec<Coll>> 
         .collect::<rusqlite::Result<_>>()?)
 }
 
+/// The user's main collection ("My music"), which the home tab shows.
+pub fn main_collection(conn: &Connection, user: i64) -> rusqlite::Result<Option<i64>> {
+    use rusqlite::OptionalExtension;
+    conn.query_row(
+        "SELECT id FROM collection WHERE owner = ? AND main = 1 ORDER BY id LIMIT 1",
+        [user],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
 pub fn collection(conn: &Connection, user: &User, id: i64) -> anyhow::Result<Option<Coll>> {
     Ok(collections(conn, user)?.into_iter().find(|c| c.id == id))
 }

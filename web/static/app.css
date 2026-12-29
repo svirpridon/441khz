@@ -326,3 +326,7 @@ kbd { font: inherit; font-size: .75em; border: 1px solid currentColor; border-ra
 .tracks li:hover .rate button, .tracks .rate button:focus-visible, .tracks .rate button[aria-pressed="true"] { opacity: 1; }
 @media (hover: none) { .tracks .rate button { opacity: .45; } }
 #p-rate[hidden] { display: none; }
+.top nav a[aria-current] { color: var(--fg); font-weight: 600; }
+.scopenav { margin: -.3rem 0 .8rem; }
+.hits .from .lib { color: var(--muted); font-size: .85em; }
+.top nav a { white-space: nowrap; }

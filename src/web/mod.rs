@@ -83,6 +83,9 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/album/{*key}", get(library::album))
         .route("/artists", get(library::artists))
         .route("/genres", get(library::genres))
+        .route("/library", get(library::library_albums))
+        .route("/library/artists", get(library::library_artists))
+        .route("/library/genres", get(library::library_genres))
         .route("/search", get(library::search))
         .route("/edit/{*key}", get(edit::page).post(edit::save))
         .route(
@@ -214,7 +217,8 @@ fn templates() -> Result<Environment<'static>> {
         "guide.html",
         "users.html",
         "history.html",
-        "rate.html"
+        "rate.html",
+        "scopenav.html"
     );
     env.add_global("version", crate::version::long());
     env.add_filter("q", |s: String| library::encode(&s));

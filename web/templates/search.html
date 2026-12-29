@@ -3,18 +3,31 @@
 {% block main %}
 {% if not q %}
 <p class="empty">Type in the search box above: album titles, artists, and track titles all match.</p>
-{% elif not albums and not artists and not tracks %}
+{% elif not my_albums and not albums and not artists and not tracks %}
 <p class="empty">Nothing matches “{{ q }}”.</p>
 {% else %}
 {% if artists %}
 <section>
   <h2>Artists <span class="count">{{ artists|length }}</span></h2>
-  <ul class="names">{% for a in artists %}<li><a href="/?artist={{ a.name|q }}">{{ a.name }}</a> <span class="count">{{ a.albums }}</span></li>{% endfor %}</ul>
+  <ul class="names">{% for a in artists %}<li><a href="/library?artist={{ a.name|q }}">{{ a.name }}</a> <span class="count">{{ a.albums }}</span></li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% if my_albums %}
+<section>
+  <h2>In my music <span class="count">{{ my_albums|length }}</span></h2>
+  <ul class="grid">
+    {% for a in my_albums %}
+    <li><a href="/album/{{ a.key }}" class="card">
+      {% if a.cover %}<img src="{{ a.cover }}" alt="" loading="lazy" width="160" height="160">{% else %}<div class="nocover" aria-hidden="true">{{ a.album[:1] }}</div>{% endif %}
+      <span class="t">{{ a.album }}</span><span class="a">{{ a.artist }}{% if a.year %} · {{ a.year }}{% endif %}</span>
+    </a></li>
+    {% endfor %}
+  </ul>
 </section>
 {% endif %}
 {% if albums %}
 <section>
-  <h2>Albums <span class="count">{{ albums|length }}</span></h2>
+  <h2>{% if my_albums %}Elsewhere in the library{% else %}Albums in the library{% endif %} <span class="count">{{ albums|length }}</span></h2>
   <ul class="grid">
     {% for a in albums %}
     <li><a href="/album/{{ a.key }}" class="card">
@@ -35,7 +48,7 @@
         <span class="tt">{{ t.title or "(untitled)" }}<span class="ta"> · {{ t.artist }}</span></span>
         <span class="d">{{ t.seconds|dur }}</span>
       </button>
-      <a class="from" href="/album/{{ t.album_key }}">{{ t.album }}</a>
+      <a class="from" href="/album/{{ t.album_key }}">{{ t.album }}{% if not t.mine %} <span class="lib" title="Not in your music">· library</span>{% endif %}</a>
       <button type="button" class="add" data-act="queue-one" data-i="{{ loop.index0 }}" aria-label="Add {{ t.title }} to queue">+</button>
     </li>
     {% endfor %}

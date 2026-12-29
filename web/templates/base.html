@@ -14,9 +14,8 @@
 <header class="top">
   <a href="/" class="brand" title="441khz {{ version }}">441<span>khz</span></a>
   <nav>
-    <a href="/">Albums</a>
-    <a href="/artists">Artists</a>
-    <a href="/genres">Genres</a>
+    <a href="/"{% if section == "mine" %} aria-current="page"{% endif %}>My music</a>
+    <a href="/library"{% if section == "library" %} aria-current="page"{% endif %}>Library</a>
     <a href="/collections">Collections</a>
     <a href="/playlists">Playlists</a>
     <a href="/history">History</a>

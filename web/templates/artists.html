@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Artists · 441khz{% endblock %}
 {% block main %}
+{% set page = "artists" %}{% include "scopenav.html" %}
 <div class="bar">
   <h1>Artists <span class="count">{{ total }}</span></h1>
   <nav class="letters" aria-label="Jump to letter">
@@ -11,10 +12,10 @@
 <section class="letter" id="letter-{{ l.letter }}">
   <h2>{{ l.letter }}</h2>
   <ul class="names">
-    {% for a in l.items %}<li><a href="/?artist={{ a.name|q }}">{{ a.name }}</a> <span class="count">{{ a.albums }}</span></li>{% endfor %}
+    {% for a in l.items %}<li><a href="{{ path }}?artist={{ a.name|q }}">{{ a.name }}</a> <span class="count">{{ a.albums }}</span></li>{% endfor %}
   </ul>
 </section>
 {% else %}
-<p class="empty">No artists yet. Run <code>khz scan</code>.</p>
+<p class="empty">{% if section == "mine" %}No artists in your music yet: add albums from the <a href="/library">Library</a> or with the guide.{% else %}No artists yet. Run <code>khz scan</code>.{% endif %}</p>
 {% endfor %}
 {% endblock %}
