@@ -734,7 +734,7 @@ fn mime(segment: bool, file: &str) -> &'static str {
 
 /// Before anyone has linked an account, requests act as the first admin (the anonymous
 /// spike setup). Once someone links, every request needs a token.
-fn anonymous_user(conn: &Connection) -> rusqlite::Result<Option<i64>> {
+pub(super) fn anonymous_user(conn: &Connection) -> rusqlite::Result<Option<i64>> {
     conn.query_row(
         "SELECT CASE WHEN EXISTS (SELECT 1 FROM sonos_link) THEN NULL ELSE (SELECT min(id) FROM user WHERE admin = 1) END",
         [],
@@ -751,7 +751,7 @@ pub fn token_hash(token: &str) -> String {
 }
 
 /// The user a token belongs to (and note that it was used).
-fn token_user(conn: &Connection, token: &str) -> rusqlite::Result<Option<i64>> {
+pub(super) fn token_user(conn: &Connection, token: &str) -> rusqlite::Result<Option<i64>> {
     let hash = token_hash(token);
     let user = conn
         .query_row(

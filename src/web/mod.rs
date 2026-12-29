@@ -12,6 +12,7 @@ mod review;
 mod signed;
 mod smapi;
 mod sonos;
+mod sonos_reports;
 mod split;
 mod stations;
 mod stats;
@@ -140,6 +141,7 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/users", get(users::list).post(users::create))
         .route("/users/{id}", post(users::manage))
         .route("/smapi", get(smapi::get).post(smapi::post))
+        .route("/smapi/{*rest}", post(sonos_reports::post))
         .route("/sonos", get(sonos::page))
         .route("/sonos/link", get(sonos::link_page).post(sonos::link))
         .route("/sonos/unlink/{id}", post(sonos::unlink))

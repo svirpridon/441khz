@@ -18,15 +18,15 @@ const MAX_BATCH: usize = 500;
 
 #[derive(Deserialize)]
 pub struct Incoming {
-    uuid: String,
-    kind: String,
-    track: String,
-    position: Option<f64>,
-    duration: Option<f64>,
-    at: String,
-    context: Option<String>,
-    device: Option<String>,
-    source: Option<String>,
+    pub uuid: String,
+    pub kind: String,
+    pub track: String,
+    pub position: Option<f64>,
+    pub duration: Option<f64>,
+    pub at: String,
+    pub context: Option<String>,
+    pub device: Option<String>,
+    pub source: Option<String>,
 }
 
 /// Why an event can't be stored; the batch keeps the rest.
@@ -148,6 +148,7 @@ struct Play {
     outcome: Vec<Outcome>,
     returned: bool,
     context: Option<String>,
+    sonos: bool,
 }
 
 /// "played", "skipped at 0:41", …; `mood` is good / bad / "" for the badge colour.
@@ -163,6 +164,7 @@ struct Row {
     position: Option<f64>,
     at: String,
     context: Option<String>,
+    source: String,
 }
 
 fn clock(s: f64) -> String {
@@ -197,9 +199,9 @@ pub async fn history(
     let rows: Vec<Row> = match &oldest {
         None => Vec::new(),
         Some(from) => conn
-            .prepare("SELECT kind, track_id, position_s, at, context FROM event WHERE user_id = ? AND at >= ? AND at < ? ORDER BY at, rowid")?
+            .prepare("SELECT kind, track_id, position_s, at, context, source FROM event WHERE user_id = ? AND at >= ? AND at < ? ORDER BY at, rowid")?
             .query_map(params![user.id, from, before], |r| {
-                Ok(Row { kind: r.get(0)?, track: r.get(1)?, position: r.get(2)?, at: r.get(3)?, context: r.get(4)? })
+                Ok(Row { kind: r.get(0)?, track: r.get(1)?, position: r.get(2)?, at: r.get(3)?, context: r.get(4)?, source: r.get(5)? })
             })?
             .collect::<rusqlite::Result<_>>()?,
     };
@@ -240,6 +242,7 @@ fn group(conn: &Connection, rows: Vec<Row>) -> anyhow::Result<Vec<Play>> {
                     outcome: Vec::new(),
                     returned,
                     context: r.context,
+                    sonos: r.source == "sonos",
                 });
             }
             "return" => pending_return = Some(r.track),
@@ -312,6 +315,7 @@ mod tests {
             position: Some(pos),
             at: String::new(),
             context: None,
+            source: "web".into(),
         };
         let plays = group(
             &conn,
