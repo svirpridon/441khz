@@ -10,6 +10,7 @@ mod lists;
 mod ratings;
 mod review;
 mod split;
+mod stats;
 mod stream;
 mod users;
 
@@ -123,6 +124,8 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/api/events", post(events::post))
         .route("/api/rating/{*track}", get(ratings::get).put(ratings::put))
         .route("/history", get(events::history))
+        .route("/history/stats", get(stats::page))
+        .route("/api/export", get(stats::download))
         .route("/users", get(users::list).post(users::create))
         .route("/users/{id}", post(users::manage))
         .route("/healthz", get(healthz))
@@ -218,7 +221,9 @@ fn templates() -> Result<Environment<'static>> {
         "users.html",
         "history.html",
         "rate.html",
-        "scopenav.html"
+        "scopenav.html",
+        "stats.html",
+        "listen_nav.html"
     );
     env.add_global("version", crate::version::long());
     env.add_filter("q", |s: String| library::encode(&s));

@@ -330,3 +330,10 @@ kbd { font: inherit; font-size: .75em; border: 1px solid currentColor; border-ra
 .scopenav { margin: -.3rem 0 .8rem; }
 .hits .from .lib { color: var(--muted); font-size: .85em; }
 .top nav a { white-space: nowrap; }
+.stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 1rem 2.5rem; }
+.stats-grid h2 { font-size: 1.1rem; margin: .6rem 0 .3rem; }
+.stats-grid .hint { margin: 0 0 .3rem; }
+.top-artists { display: block; }
+.stats-grid { grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); }
+.stats .tt .sub { display: block; color: var(--muted); font-size: .85rem; }
+.stats .row { align-items: center; }

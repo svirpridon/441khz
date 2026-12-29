@@ -1,0 +1,5 @@
+<nav class="sort scopenav" aria-label="Your listening">
+  <a href="/history"{% if page == "recent" %} aria-current="page"{% endif %}>Recent</a>
+  <a href="/history/stats"{% if page == "stats" %} aria-current="page"{% endif %}>Stats</a>
+  <a href="/api/export" hx-boost="false" download>Download my data (JSON)</a>
+</nav>

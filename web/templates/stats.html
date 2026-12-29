@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Your listening · 441khz{% endblock %}
+{% macro songs(list, what) %}
+<ol class="tracks hits stats" data-tracks='{{ list|tojson }}'>
+  {% for s in list %}
+  <li>
+    <button type="button" class="row" data-act="play-one" data-i="{{ loop.index0 }}" data-id="{{ s.id }}">
+      <span class="tt">{{ s.title or "(untitled)" }}<span class="sub">{{ s.artist }}{% if s.artist and s.album %} · {% endif %}{{ s.album }}</span></span>
+      <span class="d">{% if what == "played" %}{{ s.completes }}×{% elif what == "skipped" %}{{ s.skips }} of {{ s.plays }}{% if s.skip_at is not none %} · at {{ s.skip_at|dur }}{% endif %}{% else %}{{ s.again }}×{% endif %}</span>
+    </button>
+    <button type="button" class="add" data-act="queue-one" data-i="{{ loop.index0 }}" aria-label="Add {{ s.title }} to queue">+</button>
+  </li>
+  {% endfor %}
+</ol>
+{% endmacro %}
+{% block main %}
+{% set page = "stats" %}{% include "listen_nav.html" %}
+<div class="bar">
+  <h1>Your listening</h1>
+  <nav class="sort" aria-label="Period">
+    {% for k, label in [("30", "30 days"), ("365", "Year"), ("all", "All time")] %}
+    <a href="/history/stats{% if k != 'all' %}?days={{ k }}{% endif %}"{% if period == k %} aria-current="true"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+</div>
+{% if not totals.plays %}
+<p class="empty">Nothing played {% if period == "all" %}yet{% else %}in this period{% endif %}.</p>
+{% else %}
+<p class="meta">{{ totals.plays }} plays of {{ totals.songs }} songs · {{ totals.completes }} played through · {{ totals.skips }} skipped · {{ "%.1f"|format(totals.hours) }} hours</p>
+<div class="stats-grid">
+  <section><h2>Most played</h2>
+    {% if played %}{{ songs(played, "played") }}{% else %}<p class="empty">Nothing played to the end yet.</p>{% endif %}</section>
+  <section><h2>Most skipped</h2>
+    {% if skipped %}{{ songs(skipped, "skipped") }}{% else %}<p class="empty">No skips.</p>{% endif %}</section>
+  <section><h2>Went back for</h2>
+    <p class="hint">Restarted, or gone back to with the previous-track button.</p>
+    {% if again %}{{ songs(again, "again") }}{% else %}<p class="empty">None yet.</p>{% endif %}</section>
+  <section><h2>Top artists</h2>
+    {% if artists %}<ol class="names top-artists">{% for a in artists %}<li><a href="/library?artist={{ a.name|q }}">{{ a.name }}</a> <span class="count">{{ a.completes }}</span></li>{% endfor %}</ol>
+    {% else %}<p class="empty">None yet.</p>{% endif %}</section>
+</div>
+{% endif %}
+{% endblock %}
