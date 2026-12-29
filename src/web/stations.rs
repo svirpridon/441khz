@@ -238,6 +238,12 @@ impl DjRequest {
         }
     }
 
+    /// With what's already queued, so the picks are spaced from it.
+    pub fn with_upcoming(mut self, upcoming: Vec<String>) -> Self {
+        self.upcoming = upcoming;
+        self
+    }
+
     /// The next `n` from one collection.
     pub fn collection(id: i64, n: usize) -> Self {
         DjRequest {

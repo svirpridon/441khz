@@ -14,7 +14,7 @@
 
 use super::events::{self, Incoming};
 use super::{AppError, Shared};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -45,7 +45,16 @@ struct Report {
     position_millis: u64,
     #[serde(default)]
     time_since_playback_millis: u64,
+    /// v2.1 marks a skip as `"skip": {}`; v2.3 as `"actions": [{"skip": [...]}]`.
     skip: Option<serde_json::Value>,
+    #[serde(default)]
+    actions: Vec<serde_json::Value>,
+}
+
+impl Report {
+    fn skipped(&self) -> bool {
+        self.skip.is_some() || self.actions.iter().any(|a| a.get("skip").is_some())
+    }
 }
 
 /// `album:<key>` → `/album/<key>`, `station:3` → `/stations/3`; other menus as `sonos:<id>`.
@@ -53,9 +62,11 @@ fn context(container: &str) -> Option<String> {
     if container.is_empty() {
         return None;
     }
+    if let Some(p) = super::sonos_queue::Program::parse(container) {
+        return Some(p.context());
+    }
     Some(match container.split_once(':') {
         Some(("album", k)) => format!("/album/{k}"),
-        Some(("station", n)) => format!("/stations/{n}"),
         _ => format!("sonos:{container}"),
     })
 }
@@ -63,7 +74,7 @@ fn context(container: &str) -> Option<String> {
 /// What a final report means, given the track's length (ms) if known.
 fn outcome(r: &Report, length_ms: Option<u64>) -> Option<&'static str> {
     let near_end = length_ms.is_some_and(|l| r.position_millis + END_SLACK_MS >= l);
-    match (near_end, r.skip.is_some()) {
+    match (near_end, r.skipped()) {
         (true, _) => Some("complete"),
         (false, true) => Some("skip"),
         (false, false) => None,
@@ -163,13 +174,55 @@ fn now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-/// `POST /smapi/<version>/timePlayed` (and anything else posted under `/smapi/`).
+/// Reports (a `timePlayed` body) from `user`, received now: store them as events and
+/// say what happened, for the log.
+pub(super) fn ingest(
+    conn: &mut Connection,
+    user: i64,
+    body: &str,
+    now: i64,
+) -> anyhow::Result<String> {
+    let items = match serde_json::from_str::<TimePlayed>(body) {
+        Ok(t) => t.items,
+        Err(e) => return Ok(format!("unreadable ({e})")),
+    };
+    let batch = convert(conn, user, &items, now)?;
+    let kinds: Vec<String> = batch
+        .iter()
+        .map(|e| format!("{} {}", e.kind, e.track))
+        .collect();
+    let (stored, rejected) = events::record(conn, user, batch)?;
+    Ok(format!(
+        "user {user}: {} report(s) → {stored} event(s) [{}]{}",
+        items.len(),
+        kinds.join(", "),
+        if rejected.is_empty() {
+            String::new()
+        } else {
+            format!(" rejected {rejected:?}")
+        }
+    ))
+}
+
+/// `POST /smapi/<version>/timePlayed`; `/smapi/radio/…` is the cloud queue.
 pub async fn post(
     State(app): State<Shared>,
     Path(rest): Path<String>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
     headers: HeaderMap,
     body: String,
 ) -> Result<Response, AppError> {
+    if rest.starts_with("radio/") {
+        return super::sonos_queue::handle(
+            app,
+            axum::http::Method::POST,
+            rest,
+            query,
+            headers,
+            body,
+        )
+        .await;
+    }
     let reply = || ([(header::CONTENT_TYPE, "application/json")], REPLY).into_response();
     if !rest.ends_with("timePlayed") {
         eprintln!("smapi report /{rest}: not handled");
@@ -185,7 +238,6 @@ pub async fn post(
         .unwrap_or(auth)
         .trim()
         .to_string();
-    let parsed: Result<TimePlayed, _> = serde_json::from_str(&body);
     let now = now_ms();
     let summary = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
         let mut conn = app.db()?;
@@ -197,26 +249,7 @@ pub async fn post(
         let Some(user) = user else {
             return Ok("no account for this token".into());
         };
-        let items = match parsed {
-            Ok(t) => t.items,
-            Err(e) => return Ok(format!("unreadable ({e})")),
-        };
-        let batch = convert(&conn, user, &items, now)?;
-        let kinds: Vec<String> = batch
-            .iter()
-            .map(|e| format!("{} {}", e.kind, e.track))
-            .collect();
-        let (stored, rejected) = events::record(&mut conn, user, batch)?;
-        Ok(format!(
-            "user {user}: {} report(s) → {stored} event(s) [{}]{}",
-            items.len(),
-            kinds.join(", "),
-            if rejected.is_empty() {
-                String::new()
-            } else {
-                format!(" rejected {rejected:?}")
-            }
-        ))
+        ingest(&mut conn, user, &body, now)
     })
     .await??;
     eprintln!("smapi report {summary}");
@@ -295,7 +328,16 @@ mod tests {
         let r = report(r#"{"type":"final","skip":{},"positionMillis":195000}"#);
         assert_eq!(outcome(&r, Some(200_000)), Some("complete"));
         assert_eq!(outcome(&r, None), Some("skip"));
-        assert_eq!(context("cdj:4").as_deref(), Some("sonos:cdj:4"));
+        let v23 = report(
+            r#"{"type":"final","actions":[{"skip":[{"positionMillis":2341}]}],"positionMillis":2341}"#,
+        );
+        assert_eq!(outcome(&v23, Some(200_000)), Some("skip"));
+        assert_eq!(context("cdj:4").as_deref(), Some("/?in=4"));
+        assert_eq!(context("smapicontainer:2").as_deref(), Some("/stations/2"));
+        assert_eq!(
+            context("artist:lib:X").as_deref(),
+            Some("sonos:artist:lib:X")
+        );
         assert_eq!(context(""), None);
     }
 }

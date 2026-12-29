@@ -8,6 +8,7 @@
 
 use super::lists::main_collection;
 use super::signed::sign;
+use super::sonos_queue::Program;
 use super::{AppError, Shared};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
@@ -138,15 +139,15 @@ impl Coll {
     }
 }
 
-struct Track {
+pub(super) struct Track {
     id: String,
-    title: String,
-    artist: String,
-    album: String,
-    seconds: i64,
-    number: i64,
-    mime: &'static str,
-    art: Option<String>,
+    pub(super) title: String,
+    pub(super) artist: String,
+    pub(super) album: String,
+    pub(super) seconds: i64,
+    pub(super) number: i64,
+    pub(super) mime: &'static str,
+    pub(super) art: Option<String>,
 }
 
 impl Track {
@@ -181,7 +182,7 @@ fn list(index: i64, total: i64, items: &[String]) -> String {
 
 // ---------- the library as Sonos sees it ----------
 
-struct Ctx<'a> {
+pub(super) struct Ctx<'a> {
     conn: &'a Connection,
     key: &'a [u8],
     speakers: &'a str,
@@ -200,7 +201,52 @@ fn path_enc(s: &str) -> String {
         .join("/")
 }
 
-impl Ctx<'_> {
+impl<'a> Ctx<'a> {
+    pub(super) fn new(
+        conn: &'a Connection,
+        app: &'a Shared,
+        speakers: &'a str,
+        images: &'a str,
+        user: i64,
+    ) -> Self {
+        Ctx {
+            conn,
+            key: &app.sign_key,
+            speakers,
+            images,
+            library: &app.cfg.library,
+            user,
+        }
+    }
+
+    pub(super) fn conn(&self) -> &Connection {
+        self.conn
+    }
+
+    /// The DJ's next song IDs (`None` if no such station or collection).
+    pub(super) fn dj_track_ids(
+        &self,
+        req: &super::stations::DjRequest,
+    ) -> anyhow::Result<Option<Vec<String>>> {
+        Ok(super::stations::next(self.conn, self.user, req)?.map(|o| {
+            o["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|i| i["id"].as_str().map(str::to_string))
+                .collect()
+        }))
+    }
+
+    /// The station or collection's name, as the DJ labels it.
+    pub(super) fn dj_label(
+        &self,
+        req: &super::stations::DjRequest,
+    ) -> anyhow::Result<Option<String>> {
+        Ok(super::stations::next(self.conn, self.user, req)?
+            .and_then(|o| o["label"].as_str().map(str::to_string)))
+    }
+
     fn art(&self, folder: &str) -> String {
         // A month, rounded to a day: stable URLs, so Sonos can cache the images.
         let path = format!("/thumb/{}", path_enc(folder));
@@ -211,7 +257,7 @@ impl Ctx<'_> {
         )
     }
 
-    fn stream(&self, track: &str) -> String {
+    pub(super) fn stream(&self, track: &str) -> String {
         let path = format!("/stream/{}", path_enc(track));
         format!("{}{}", self.speakers, sign(self.key, &path, 86_400, 3_600))
     }
@@ -375,7 +421,7 @@ impl Ctx<'_> {
         )
     }
 
-    fn track(&self, id: &str) -> anyhow::Result<Option<Track>> {
+    pub(super) fn track(&self, id: &str) -> anyhow::Result<Option<Track>> {
         Ok(self.track_rows("WHERE t.id = ?", id)?.pop())
     }
 
@@ -390,7 +436,7 @@ impl Ctx<'_> {
             .into_iter()
             .map(|(id, name)| {
                 Coll {
-                    id: format!("station:{id}"),
+                    id: Program::Station(id).id(),
                     kind: "program",
                     title: name,
                     artist: None,
@@ -519,7 +565,10 @@ impl Ctx<'_> {
             "coll" => {
                 let mut items = vec![
                     Coll {
-                        id: format!("cdj:{rest}"),
+                        id: rest.parse().map_or_else(
+                            |_| format!("cdj:{rest}"),
+                            |c| Program::Collection(c).id(),
+                        ),
                         kind: "program",
                         title: "DJ".into(),
                         artist: None,
@@ -564,17 +613,12 @@ impl Ctx<'_> {
                         .collect(),
                 )
             }
-            "station" => {
-                let Ok(sid) = rest.parse() else {
+            "station" | "smapicontainer" | "cdj" => {
+                // Programs: a speaker without the cloud queue asks for a batch here.
+                let Some(p) = Program::parse(id) else {
                     return Ok(None);
                 };
-                return dj(super::stations::DjRequest::station(sid, DJ_BATCH));
-            }
-            "cdj" => {
-                let Ok(cid) = rest.parse() else {
-                    return Ok(None);
-                };
-                return dj(super::stations::DjRequest::collection(cid, DJ_BATCH));
+                return dj(p.dj(DJ_BATCH, Vec::new()));
             }
             _ => return Ok(None),
         }))
@@ -606,15 +650,13 @@ impl Ctx<'_> {
                 art: None,
             }),
             "coll" => named("SELECT name FROM collection WHERE id = ?", rest)?.map(|n| menu(id, &n)),
-            "cdj" => named("SELECT name FROM collection WHERE id = ?", rest)?.map(|n| Coll {
-                id: id.into(),
-                kind: "program",
-                title: format!("DJ: {n}"),
-                artist: None,
-                art: None,
-            }),
-            "station" => named("SELECT name FROM station WHERE id = ?", rest)?
-                .map(|n| Coll { id: id.into(), kind: "program", title: n, artist: None, art: None }),
+            "station" | "smapicontainer" | "cdj" => match Program::parse(id) {
+                Some(Program::Station(n)) => named("SELECT name FROM station WHERE id = ?", &n.to_string())?
+                    .map(|t| Coll { id: id.into(), kind: "program", title: t, artist: None, art: None }),
+                Some(Program::Collection(n)) => named("SELECT name FROM collection WHERE id = ?", &n.to_string())?
+                    .map(|t| Coll { id: id.into(), kind: "program", title: format!("DJ: {t}"), artist: None, art: None }),
+                None => None,
+            },
             "pl" => rest.split_once('/').map(|(o, n)| Coll {
                 id: id.into(),
                 kind: "playlist",
@@ -646,7 +688,7 @@ impl Ctx<'_> {
     /// `v` prefix when the shape of what we return changes.
     fn catalog_version(&self) -> anyhow::Result<String> {
         Ok(self.conn.query_row(
-            "SELECT 'v3-' || (SELECT count(*) FROM track) || '-' || coalesce((SELECT max(scanned_at) FROM disc), '') || '-' ||
+            "SELECT 'v5-' || (SELECT count(*) FROM track) || '-' || coalesce((SELECT max(scanned_at) FROM disc), '') || '-' ||
                     (SELECT count(*) FROM collection_album) || '-' || (SELECT count(*) FROM collection) || '-' ||
                     (SELECT count(*) FROM station)",
             [],
@@ -699,7 +741,7 @@ impl Filter {
 }
 
 /// `https://<host>` when the request came through an HTTPS proxy.
-fn public_base(headers: &HeaderMap) -> Option<String> {
+pub(super) fn public_base(headers: &HeaderMap) -> Option<String> {
     let get = |h: &str| headers.get(h).and_then(|v| v.to_str().ok());
     let proto = get("x-forwarded-proto")?;
     let host = get("x-forwarded-host").or_else(|| get("host"))?;

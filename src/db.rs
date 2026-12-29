@@ -334,6 +334,28 @@ const MIGRATIONS: &[&str] = &[
         last_used  TEXT
     );
     "#,
+    // 20: Sonos cloud queues (Phase 5). One per room: the speaker playing a station asks
+    // us for its upcoming songs, so what's coming lives here, where the DJ tops it up and
+    // the web UI can show and change it.
+    r#"
+    CREATE TABLE sonos_queue (
+        id         INTEGER PRIMARY KEY,
+        player     TEXT NOT NULL UNIQUE,     -- RINCON_… (group coordinator), or user:<id>
+        user_id    INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+        container  TEXT NOT NULL,            -- what's playing, e.g. smapicontainer:3
+        version    INTEGER NOT NULL DEFAULT 1,   -- bumped when the queue changes under the speaker
+        current    INTEGER,                  -- sonos_queue_item.id the speaker is on
+        dropped    INTEGER NOT NULL DEFAULT 0,   -- items forgotten off the front
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE sonos_queue_item (
+        id       INTEGER PRIMARY KEY AUTOINCREMENT,  -- the speaker sees it as q<id>; never reused
+        queue_id INTEGER NOT NULL REFERENCES sonos_queue(id) ON DELETE CASCADE,
+        pos      INTEGER NOT NULL,           -- order in the queue
+        track_id TEXT NOT NULL
+    );
+    CREATE INDEX sonos_queue_item_order ON sonos_queue_item(queue_id, pos);
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {
