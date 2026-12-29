@@ -408,6 +408,46 @@ impl Ctx<'_> {
         }))
     }
 
+    /// A menu, album or station by ID, for metadata requests about containers (the
+    /// current Sonos app asks getMediaMetadata about albums too).
+    fn collection(&self, id: &str) -> anyhow::Result<Option<Coll>> {
+        let menu = |title: &str| Coll {
+            id: id.into(),
+            kind: "container",
+            title: title.into(),
+            artist: None,
+            art: None,
+        };
+        Ok(match id.split_once(':').unwrap_or((id, "")) {
+            ("root", _) => Some(menu("441khz")),
+            ("mine", _) => Some(menu("My music")),
+            ("library", _) => Some(menu("Library")),
+            ("stations", _) => Some(menu("Stations")),
+            ("album", key) => self
+                .conn
+                .query_row(
+                    "SELECT coalesce(min(album), min(folder)), min(albumartist), min(folder), max(cover IS NOT NULL)
+                     FROM disc WHERE coalesce(release_id, folder) = ? HAVING count(*) > 0",
+                    [key],
+                    |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get::<_, String>(2)?, r.get::<_, bool>(3)?)),
+                )
+                .optional()?
+                .map(|(title, artist, folder, cover)| Coll {
+                    id: id.into(),
+                    kind: "album",
+                    title,
+                    artist,
+                    art: cover.then(|| self.art(&folder)),
+                }),
+            ("station", sid) => self
+                .conn
+                .query_row("SELECT name FROM station WHERE id = ?", [sid], |r| r.get::<_, String>(0))
+                .optional()?
+                .map(|name| Coll { id: id.into(), kind: "program", title: name, artist: None, art: None }),
+            _ => None,
+        })
+    }
+
     /// Changes whenever browsing could look different, so Sonos refreshes its cache.
     fn catalog_version(&self) -> anyhow::Result<String> {
         Ok(self.conn.query_row(
@@ -417,6 +457,14 @@ impl Ctx<'_> {
             |r| r.get(0),
         )?)
     }
+}
+
+/// `<tag>…</tag>` → `…`.
+fn unwrap(xml: &str, tag: &str) -> String {
+    xml.strip_prefix(&format!("<{tag}>"))
+        .and_then(|x| x.strip_suffix(&format!("</{tag}>")))
+        .unwrap_or(xml)
+        .to_string()
 }
 
 fn mime(segment: bool, file: &str) -> &'static str {
@@ -496,18 +544,28 @@ pub async fn post(
                 Some(x) => reply(&m, &format!("<getMetadataResult>{x}</getMetadataResult>")),
                 None => fault("Client.ItemNotFound", &format!("no such item: {id}")),
             },
-            "getMediaMetadata" => match cx.track(track_id)? {
-                Some(t) => {
-                    // The same element, renamed: getMediaMetadataResult is a mediaMetadata.
-                    let x = t.xml().replacen("<mediaMetadata>", "", 1).replace("</mediaMetadata>", "");
-                    reply(&m, &format!("<getMediaMetadataResult>{x}</getMediaMetadataResult>"))
+            // The result element *is* the item: unwrap it. Containers get their collection
+            // fields, which the current app reads even though the old schema says track.
+            "getMediaMetadata" => {
+                let inner = match cx.track(track_id)? {
+                    Some(t) => Some(unwrap(&t.xml(), "mediaMetadata")),
+                    None => cx.collection(&id)?.map(|c| unwrap(&c.xml(), "mediaCollection")),
+                };
+                match inner {
+                    Some(x) => reply(&m, &format!("<getMediaMetadataResult>{x}</getMediaMetadataResult>")),
+                    None => fault("Client.ItemNotFound", &format!("no such item: {id}")),
                 }
-                None => fault("Client.ItemNotFound", &format!("no such track: {id}")),
-            },
-            "getExtendedMetadata" => match cx.track(track_id)? {
-                Some(t) => reply(&m, &format!("<getExtendedMetadataResult>{}</getExtendedMetadataResult>", t.xml())),
-                None => fault("Client.ItemNotFound", &format!("no extended metadata for {id}")),
-            },
+            }
+            "getExtendedMetadata" => {
+                let item = match cx.track(track_id)? {
+                    Some(t) => Some(t.xml()),
+                    None => cx.collection(&id)?.map(|c| c.xml()),
+                };
+                match item {
+                    Some(x) => reply(&m, &format!("<getExtendedMetadataResult>{x}</getExtendedMetadataResult>")),
+                    None => fault("Client.ItemNotFound", &format!("no such item: {id}")),
+                }
+            }
             "getMediaURI" => match cx.track(track_id)? {
                 Some(t) => reply(
                     &m,
@@ -528,6 +586,8 @@ pub async fn post(
                 "<reportPlaySecondsResult><interval>30</interval></reportPlaySecondsResult>",
             ),
             "reportPlayStatus" | "setPlayedSeconds" => reply(&m, ""),
+            // Sent when an account is added or removed; nothing to do.
+            "reportAccountAction" => reply(&m, ""),
             other => fault("Client.NotSupported", &format!("{other} is not supported")),
         })
     })
