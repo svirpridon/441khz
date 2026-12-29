@@ -809,8 +809,8 @@ fn app_link(conn: &Connection, household: &str, base: &str) -> anyhow::Result<St
     )?;
     let url = format!("{base}/sonos/link?code={code}");
     Ok(format!(
-        "<getAppLinkResult><authorizeAccount><appUrlStringId>SIGN_IN</appUrlStringId><deviceLink>\
-         <regUrl>{}</regUrl><linkCode>{code}</linkCode><showLinkCode>false</showLinkCode>\
+        "<getAppLinkResult><authorizeAccount><appUrl>{0}</appUrl><appUrlStringId>SIGN_IN</appUrlStringId><deviceLink>\
+         <regUrl>{0}</regUrl><linkCode>{code}</linkCode><showLinkCode>true</showLinkCode>\
          <linkDeviceId>{device}</linkDeviceId></deviceLink></authorizeAccount></getAppLinkResult>",
         esc(&url)
     ))

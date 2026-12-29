@@ -20,6 +20,32 @@
   <p class="note bad" role="alert">That link code isn't known or has expired (codes last an hour). Start adding 441khz in the Sonos app again.</p>
   {% endif %}
 </section>
+{% else %}
+{% if waiting %}
+<section class="sonos-link">
+  <h2>Waiting to link</h2>
+  <p class="hint">Sonos systems that started adding 441khz in the last 10 minutes. Linking one
+    lets it play your music, stations and ratings as <strong>{{ user.name }}</strong>.</p>
+  <table class="cmp">
+    <tbody>
+    {% for w in waiting %}
+    <tr><td class="hint">{{ w.household }}</td><td class="hint">{{ w.created_at }}</td>
+      <td>{% if not w.known %}<span class="note bad">Unrecognised Sonos home: only link it if you just started adding 441khz on a new system.</span>{% endif %}</td>
+      <td><form method="post" action="/sonos/link"><input type="hidden" name="code" value="{{ w.code }}">
+        <button type="submit" class="{% if w.known %}primary{% else %}small{% endif %}">Link to {{ user.name }}</button></form></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% else %}
+<p class="hint">Adding 441khz in the Sonos app? Start it there (Continue, then leave it spinning), then reload this page: it shows up here to link.</p>
+{% endif %}
+<form method="get" action="/sonos/link" class="sonos-code">
+  <label>Sonos link code <input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false"
+    maxlength="8" size="10" placeholder="e.g. 2T8S3V5X" required></label>
+  <button type="submit">Continue</button>
+  <span class="hint">If you have a link code.</span>
+</form>
 {% endif %}
 <h2>Linked Sonos systems</h2>
 <table class="cmp">
@@ -31,7 +57,7 @@
     <td><form method="post" action="/sonos/unlink/{{ l.id }}" hx-confirm="Unlink this Sonos system? It will ask to sign in again.">
       <button type="submit" class="small">Unlink</button></form></td></tr>
   {% else %}
-  <tr><td colspan="5" class="hint">None yet. In the Sonos app: Settings → Services → add 441khz, then sign in on the page it opens.</td></tr>
+  <tr><td colspan="5" class="hint">None yet. In the Sonos app: Settings → Services → add 441khz, then link it here.</td></tr>
   {% endfor %}
   </tbody>
 </table>

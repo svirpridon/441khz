@@ -1,6 +1,12 @@
 //! Linking Sonos to your 441khz account. Adding 441khz in the Sonos app opens
 //! `/sonos/link?code=…` on your phone; you confirm it signed in, and Sonos collects a
 //! token for your account (smapi.rs). `/sonos` lists your linked systems.
+//!
+//! The current Sonos app (iOS, late 2026) never opens that page, so `/sonos` also lists
+//! Sonos systems waiting to link right now. A household ID looks like
+//! `Sonos_<home>_<account>`; attempts from a home that's already linked here get a Link
+//! button, others are shown to admins only, with a warning (anyone on the internet can
+//! start a link).
 
 use super::auth::User;
 use super::{AppError, Shared};
@@ -41,6 +47,55 @@ fn links(conn: &rusqlite::Connection, user: &User) -> rusqlite::Result<Vec<Link>
     .collect()
 }
 
+#[derive(Serialize)]
+struct Waiting {
+    code: String,
+    household: String,
+    created_at: String,
+    known: bool,
+}
+
+/// `Sonos_<home>_<account>` → `Sonos_<home>`.
+fn home(household: &str) -> &str {
+    match household.rsplit_once('_') {
+        Some((h, _)) if h.contains('_') => h,
+        _ => household,
+    }
+}
+
+/// Unclaimed codes from the last 10 minutes; unknown homes only for admins.
+fn waiting(conn: &rusqlite::Connection, user: &User) -> rusqlite::Result<Vec<Waiting>> {
+    let homes: Vec<String> = conn
+        .prepare("SELECT DISTINCT household FROM sonos_link")?
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let homes: Vec<&str> = homes.iter().map(|h| home(h)).collect();
+    let all: Vec<Waiting> = conn
+        .prepare(
+            "SELECT code, household, created_at FROM sonos_link_code
+             WHERE user_id IS NULL AND created_at >= datetime('now', '-10 minutes')
+             ORDER BY created_at DESC LIMIT 20",
+        )?
+        .query_map([], |r| {
+            let household: String = r.get(1)?;
+            Ok(Waiting {
+                code: r.get(0)?,
+                known: false,
+                household,
+                created_at: r.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(all
+        .into_iter()
+        .map(|w| Waiting {
+            known: homes.contains(&home(&w.household)),
+            ..w
+        })
+        .filter(|w| w.known || user.admin)
+        .collect())
+}
+
 #[derive(Deserialize)]
 pub struct PageQuery {
     code: Option<String>,
@@ -57,6 +112,7 @@ fn render(
     let conn = app.db()?;
     let ctx = minijinja::context! {
         user => Serde(user), links => Serde(&links(&conn, user)?), code, state, msg,
+        waiting => Serde(&waiting(&conn, user)?),
     };
     Ok(app.render("sonos.html", ctx)?.into_response())
 }
@@ -135,4 +191,14 @@ pub async fn unlink(
         Redirect::to("/sonos?msg=Unlinked.+That+Sonos+system+will+ask+you+to+sign+in+again.")
             .into_response(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn home_strips_the_account_suffix() {
+        assert_eq!(super::home("Sonos_abc_12ef"), "Sonos_abc");
+        assert_eq!(super::home("Sonos_abc"), "Sonos_abc");
+        assert_eq!(super::home("x"), "x");
+    }
 }
