@@ -17,6 +17,9 @@ services:
       # MusicBrainz asks every client for a contact. Defaults to the project URL; set an
       # email or URL here to be the contact yourself.
       KHZ_MB_CONTACT: ${KHZ_MB_CONTACT:-}
+      # Sonos: this server's LAN address, which speakers stream from (e.g.
+      # http://192.168.1.10:4410). Leave empty to turn Sonos off.
+      KHZ_SPEAKER_URL: ${KHZ_SPEAKER_URL:-}
     volumes:
       # Source rips and library share one btrfs mount so imports can reflink.
       - ${KHZ_MUSIC:-/srv/music}:/music

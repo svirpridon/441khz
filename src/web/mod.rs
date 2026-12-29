@@ -9,6 +9,8 @@ mod library;
 mod lists;
 mod ratings;
 mod review;
+mod signed;
+mod smapi;
 mod split;
 mod stations;
 mod stats;
@@ -34,6 +36,8 @@ pub struct App {
     env: Environment<'static>,
     /// Held while anything changes library files, so changes never interleave.
     pub writer: std::sync::Mutex<()>,
+    /// Signs links for speakers (see signed.rs).
+    pub sign_key: Vec<u8>,
 }
 
 pub type Shared = Arc<App>;
@@ -75,10 +79,12 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         pill.map(|h| minijinja::Value::from(minijinja::value::Serde(h)))
             .unwrap_or(minijinja::Value::from(()))
     });
+    let sign_key = signed::load_key(&cfg.data)?;
     let app = Arc::new(App {
         cfg,
         env,
         writer: std::sync::Mutex::new(()),
+        sign_key,
     });
     let router = Router::new()
         .route("/", get(library::albums))
@@ -132,6 +138,7 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/api/export", get(stats::download))
         .route("/users", get(users::list).post(users::create))
         .route("/users/{id}", post(users::manage))
+        .route("/smapi", get(smapi::get).post(smapi::post))
         .route("/healthz", get(healthz))
         .route("/login", get(auth::login_page).post(auth::login))
         .route("/logout", post(auth::logout))

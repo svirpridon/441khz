@@ -3,7 +3,7 @@
 //! support `Range`, so the browser can seek: for WAV, a byte offset maps straight to a
 //! sample offset because the header is a fixed 44 bytes.
 
-use super::auth::User;
+use super::signed::Allowed;
 use super::{AppError, Shared, not_found};
 use axum::body::Body;
 use axum::extract::{Path, State};
@@ -27,7 +27,7 @@ struct Span {
 
 pub async fn stream(
     State(app): State<Shared>,
-    _user: User,
+    _ok: Allowed,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Response, AppError> {

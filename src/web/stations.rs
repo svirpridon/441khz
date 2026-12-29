@@ -227,6 +227,18 @@ pub struct DjRequest {
     upcoming: Vec<String>,
 }
 
+impl DjRequest {
+    /// The next `n` for a station, with nothing queued (Sonos programmed radio).
+    pub fn new(station: i64, n: usize) -> Self {
+        DjRequest {
+            station: Some(station),
+            collection: None,
+            n: Some(n),
+            upcoming: Vec::new(),
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct DjItem {
     #[serde(flatten)]

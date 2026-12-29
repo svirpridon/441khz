@@ -1,5 +1,6 @@
 /target
 /data
+/.env
 # Working notes (planning, progress, questions for the owner): kept locally, not published.
 /PLAN.md
 /docs/plans/

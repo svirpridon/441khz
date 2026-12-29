@@ -624,7 +624,7 @@ pub async fn cover(
 /// Full covers are ~1200 px; a grid of 1500 of them would be hundreds of megabytes.
 pub async fn thumb(
     State(app): State<Shared>,
-    _user: User,
+    _ok: super::signed::Allowed,
     Path(folder): Path<String>,
 ) -> Result<Response, AppError> {
     let Some(path) = cover_path(&app, &folder)? else {
