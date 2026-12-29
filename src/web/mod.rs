@@ -9,6 +9,7 @@ mod library;
 mod lists;
 mod ratings;
 mod review;
+mod rooms;
 mod signed;
 mod smapi;
 mod sonos;
@@ -110,6 +111,8 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/collections/remove", post(lists::remove))
         .route("/collection/{id}", post(lists::manage))
         .route("/api/collection/{id}/tracks", get(lists::collection_tracks))
+        .route("/rooms", get(rooms::page))
+        .route("/rooms/{id}", post(rooms::act))
         .route("/stations", get(stations::list).post(stations::create))
         .route("/stations/{id}", get(stations::page).post(stations::manage))
         .route("/api/dj", post(stations::dj))
@@ -247,7 +250,8 @@ fn templates() -> Result<Environment<'static>> {
         "listen_nav.html",
         "stations.html",
         "station.html",
-        "sonos.html"
+        "sonos.html",
+        "rooms.html"
     );
     env.add_global("version", crate::version::long());
     env.add_filter("q", |s: String| library::encode(&s));

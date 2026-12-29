@@ -1,0 +1,505 @@
+//! `/rooms`: the Sonos rooms on the LAN, what each plays, and control from the web:
+//! play/pause, skip, volume, start a station or a collection's DJ, and, when a room
+//! plays one of ours, its upcoming songs (from the cloud queue, sonos_queue.rs) to
+//! remove or reorder. A queue change bumps its version; the speaker checks that as each
+//! song ends, so it takes effect from the next song.
+
+use super::auth::User;
+use super::sonos_queue::{Program, item_number};
+use super::{AppError, Shared};
+use crate::upnp::{self, Account, Group, NowPlaying};
+use axum::Form;
+use axum::extract::{Path, State};
+use axum::response::{IntoResponse, Response};
+use minijinja::value::Serde;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// Rooms change rarely; look again after this long (or when a speaker stops answering).
+const TOPOLOGY_TTL: Duration = Duration::from_secs(120);
+const UPCOMING_SHOWN: usize = 15;
+
+struct Cache {
+    at: Instant,
+    groups: Vec<Group>,
+}
+
+static ROOMS: Mutex<Option<Cache>> = Mutex::new(None);
+
+/// The rooms, from the cache or the network.
+fn groups(fresh: bool) -> Vec<Group> {
+    if !fresh
+        && let Some(c) = ROOMS.lock().unwrap().as_ref()
+        && c.at.elapsed() < TOPOLOGY_TTL
+    {
+        return c.groups.clone();
+    }
+    // Ask speakers we already know first, then whoever answers a search.
+    let mut ips: Vec<String> = ROOMS
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|c| c.groups.iter().map(|g| g.coordinator.ip.clone()).collect())
+        .unwrap_or_default();
+    if ips.is_empty() {
+        ips = upnp::search(Duration::from_millis(1500));
+    }
+    for ip in ips.iter().take(4) {
+        if let Ok(g) = upnp::topology(ip) {
+            *ROOMS.lock().unwrap() = Some(Cache {
+                at: Instant::now(),
+                groups: g.clone(),
+            });
+            return g;
+        }
+    }
+    // None answered: search afresh once.
+    for ip in upnp::search(Duration::from_millis(1500)).iter().take(4) {
+        if let Ok(g) = upnp::topology(ip) {
+            *ROOMS.lock().unwrap() = Some(Cache {
+                at: Instant::now(),
+                groups: g.clone(),
+            });
+            return g;
+        }
+    }
+    Vec::new()
+}
+
+#[derive(Serialize)]
+struct Upcoming {
+    item: i64,
+    title: String,
+    artist: String,
+    /// The next song: the speaker has it already.
+    locked: bool,
+}
+
+#[derive(Serialize)]
+struct Room {
+    id: String,
+    name: String,
+    now: Option<NowPlaying>,
+    /// `1:02 / 4:19`.
+    clock: Option<String>,
+    playing: bool,
+    /// The station or DJ, when the room plays one of ours.
+    program: Option<String>,
+    program_owner: Option<String>,
+    upcoming: Vec<Upcoming>,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Choice {
+    id: String,
+    name: String,
+}
+
+/// `x-sonosapi-radio:smapicontainer%3a1?…` → the program.
+fn program_of(uri: &str) -> Option<Program> {
+    let id = uri
+        .strip_prefix("x-sonosapi-radio:")?
+        .split('?')
+        .next()?
+        .replace("%3a", ":")
+        .replace("%3A", ":");
+    Program::parse(&id).filter(|_| id.starts_with("smapicontainer:"))
+}
+
+fn program_name(conn: &Connection, p: Program) -> rusqlite::Result<Option<String>> {
+    Ok(match p {
+        Program::Station(n) => conn
+            .query_row("SELECT name FROM station WHERE id = ?", [n], |r| r.get(0))
+            .optional()?,
+        Program::Collection(n) => conn
+            .query_row("SELECT name FROM collection WHERE id = ?", [n], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()?
+            .map(|n| format!("DJ: {n}")),
+    })
+}
+
+/// Speakers playing from 441khz say which account they use; remember its serial number
+/// so the web can start programs on that account.
+fn learn_account(conn: &Connection, now: &NowPlaying) -> rusqlite::Result<()> {
+    let (Some((sid, serial)), Some(key)) = (
+        upnp::uri_account(&now.source_uri),
+        upnp::desc_account(&now.source_account),
+    ) else {
+        return Ok(());
+    };
+    conn.execute(
+        "UPDATE sonos_link SET sid = ?1, serial = ?2
+         WHERE substr(household, -length(?3) - 1) = '_' || ?3 AND (sid IS NOT ?1 OR serial IS NOT ?2)",
+        params![sid, serial, key],
+    )?;
+    Ok(())
+}
+
+/// This user's account as Sonos knows it, if we've seen it play.
+fn account(conn: &Connection, user: i64) -> rusqlite::Result<Option<Account>> {
+    conn.query_row(
+        "SELECT sid, serial, household FROM sonos_link
+         WHERE user_id = ? AND sid IS NOT NULL AND serial IS NOT NULL
+         ORDER BY last_used DESC LIMIT 1",
+        [user],
+        |r| {
+            let household: String = r.get(2)?;
+            Ok(Account {
+                sid: r.get(0)?,
+                serial: r.get(1)?,
+                key: household.rsplit('_').next().unwrap_or("").to_string(),
+            })
+        },
+    )
+    .optional()
+}
+
+/// The queue holding item `playing` (what the room plays now): its id, owner, and the
+/// position of that item.
+fn queue_of(conn: &Connection, playing: i64) -> rusqlite::Result<Option<(i64, String, i64)>> {
+    conn.query_row(
+        "SELECT q.id, u.name, i.pos FROM sonos_queue_item i
+           JOIN sonos_queue q ON q.id = i.queue_id JOIN user u ON u.id = q.user_id
+         WHERE i.id = ?",
+        [playing],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .optional()
+}
+
+/// What follows `playing`. The first one is already on its way to the speaker (it picks
+/// its next song before it checks for changes), so it's locked.
+fn upcoming(conn: &Connection, playing: i64) -> rusqlite::Result<(Option<String>, Vec<Upcoming>)> {
+    let Some((queue, owner, pos)) = queue_of(conn, playing)? else {
+        return Ok((None, Vec::new()));
+    };
+    let mut list: Vec<Upcoming> = conn
+        .prepare(
+            "SELECT i.id, coalesce(t.title, ''), coalesce(t.artist, '')
+             FROM sonos_queue_item i LEFT JOIN track t ON t.id = i.track_id
+             WHERE i.queue_id = ?1 AND i.pos > ?2
+             ORDER BY i.pos, i.id LIMIT ?3",
+        )?
+        .query_map(params![queue, pos, UPCOMING_SHOWN as i64], |r| {
+            Ok(Upcoming {
+                item: r.get(0)?,
+                title: r.get(1)?,
+                artist: r.get(2)?,
+                locked: false,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    if let Some(first) = list.first_mut() {
+        first.locked = true;
+    }
+    Ok((Some(owner), list))
+}
+
+fn rooms(conn: &Connection, fresh: bool) -> anyhow::Result<Vec<Room>> {
+    let groups = groups(fresh);
+    // Ask every room at once: each is a few HTTP calls on the LAN.
+    let states: Vec<anyhow::Result<NowPlaying>> = std::thread::scope(|s| {
+        let handles: Vec<_> = groups
+            .iter()
+            .map(|g| s.spawn(|| upnp::now_playing(&g.coordinator.ip)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| {
+                h.join()
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("panicked")))
+            })
+            .collect()
+    });
+    let mut out = Vec::new();
+    for (g, st) in groups.iter().zip(states) {
+        let mut room = Room {
+            id: g.coordinator.uuid.clone(),
+            name: g.name(),
+            now: None,
+            clock: None,
+            playing: false,
+            program: None,
+            program_owner: None,
+            upcoming: Vec::new(),
+            error: None,
+        };
+        match st {
+            Ok(now) => {
+                learn_account(conn, &now)?;
+                room.playing = now.state == "PLAYING" || now.state == "TRANSITIONING";
+                if let Some(p) = program_of(&now.source_uri) {
+                    room.program = program_name(conn, p)?;
+                    if let Some(n) = now.item.as_deref().and_then(item_number) {
+                        let (owner, list) = upcoming(conn, n)?;
+                        room.program_owner = owner;
+                        room.upcoming = list;
+                    }
+                }
+                if now.duration > 0 {
+                    let c = |s: u32| format!("{}:{:02}", s / 60, s % 60);
+                    room.clock = Some(format!("{} / {}", c(now.position), c(now.duration)));
+                }
+                room.now = Some(now);
+            }
+            Err(e) => room.error = Some(format!("{e:#}")),
+        }
+        out.push(room);
+    }
+    Ok(out)
+}
+
+fn choices(conn: &Connection, user: i64) -> rusqlite::Result<Vec<Choice>> {
+    let mut v: Vec<Choice> = conn
+        .prepare("SELECT id, name FROM station ORDER BY owner != ?, lower(name)")?
+        .query_map([user], |r| {
+            Ok(Choice {
+                id: Program::Station(r.get(0)?).id(),
+                name: r.get(1)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    v.extend(
+        conn.prepare(
+            "SELECT id, name FROM collection
+             ORDER BY CASE WHEN owner = ?1 THEN 0 WHEN owner IS NULL THEN 1 ELSE 2 END, main DESC, lower(name)",
+        )?
+        .query_map([user], |r| {
+            Ok(Choice {
+                id: Program::Collection(r.get(0)?).id(),
+                name: format!("DJ: {}", r.get::<_, String>(1)?),
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?,
+    );
+    Ok(v)
+}
+
+fn render(
+    app: &Shared,
+    user: &User,
+    msg: Option<String>,
+    err: Option<String>,
+) -> Result<Response, AppError> {
+    let conn = app.db()?;
+    let fresh = err.is_some();
+    let rooms = rooms(&conn, fresh)?;
+    let ctx = minijinja::context! {
+        user => Serde(user), rooms => Serde(&rooms), choices => Serde(&choices(&conn, user.id)?),
+        can_start => account(&conn, user.id)?.is_some(), msg, err,
+    };
+    Ok(app.render("rooms.html", ctx)?.into_response())
+}
+
+pub async fn page(State(app): State<Shared>, user: User) -> Result<Response, AppError> {
+    tokio::task::spawn_blocking(move || render(&app, &user, None, None)).await?
+}
+
+#[derive(Deserialize)]
+pub struct Act {
+    action: String,
+    volume: Option<u8>,
+    program: Option<String>,
+    item: Option<i64>,
+}
+
+/// Bump a queue's version so the speaker refetches its window.
+fn changed(conn: &Connection, queue: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE sonos_queue SET version = version + 1, updated_at = datetime('now') WHERE id = ?",
+        [queue],
+    )?;
+    Ok(())
+}
+
+/// Remove or move `item` in the queue the room is playing `playing` from; `false` if
+/// it can't be (played, playing, already on its way, or not in that queue).
+fn edit_queue(
+    conn: &mut Connection,
+    playing: i64,
+    action: &str,
+    item: i64,
+) -> anyhow::Result<bool> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let Some((queue, _, playing_pos)) = queue_of(&tx, playing)? else {
+        return Ok(false);
+    };
+    // The song after the one playing is locked: edits start after it.
+    let floor: i64 = tx.query_row(
+        "SELECT coalesce(min(pos), ?2) FROM sonos_queue_item WHERE queue_id = ?1 AND pos > ?2",
+        params![queue, playing_pos],
+        |r| r.get(0),
+    )?;
+    let pos: Option<i64> = tx
+        .query_row(
+            "SELECT pos FROM sonos_queue_item WHERE id = ? AND queue_id = ?",
+            params![item, queue],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(pos) = pos.filter(|p| *p > floor) else {
+        return Ok(false);
+    };
+    match action {
+        "remove" => {
+            tx.execute("DELETE FROM sonos_queue_item WHERE id = ?", [item])?;
+        }
+        "up" | "down" => {
+            let neighbour: Option<(i64, i64)> = tx
+                .query_row(
+                    if action == "up" {
+                        "SELECT id, pos FROM sonos_queue_item WHERE queue_id = ?1 AND pos < ?2 AND pos > ?3 ORDER BY pos DESC LIMIT 1"
+                    } else {
+                        "SELECT id, pos FROM sonos_queue_item WHERE queue_id = ?1 AND pos > ?2 AND ?3 = ?3 ORDER BY pos LIMIT 1"
+                    },
+                    params![queue, pos, floor],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let Some((other, other_pos)) = neighbour else {
+                return Ok(true);
+            };
+            tx.execute(
+                "UPDATE sonos_queue_item SET pos = ? WHERE id = ?",
+                params![other_pos, item],
+            )?;
+            tx.execute(
+                "UPDATE sonos_queue_item SET pos = ? WHERE id = ?",
+                params![pos, other],
+            )?;
+        }
+        _ => return Ok(false),
+    }
+    changed(&tx, queue)?;
+    tx.commit()?;
+    Ok(true)
+}
+
+/// `POST /rooms/<coordinator uuid>` with an `action`.
+pub async fn act(
+    State(app): State<Shared>,
+    user: User,
+    Path(room): Path<String>,
+    Form(f): Form<Act>,
+) -> Result<Response, AppError> {
+    tokio::task::spawn_blocking(move || {
+        let outcome: anyhow::Result<Option<String>> = (|| {
+            let Some(g) = groups(false).into_iter().find(|g| g.coordinator.uuid == room) else {
+                anyhow::bail!("That room isn't there any more; the list has been refreshed.");
+            };
+            let ip = g.coordinator.ip.clone();
+            let mut conn = app.db()?;
+            match f.action.as_str() {
+                "play" => upnp::play(&ip)?,
+                "pause" => upnp::pause(&ip)?,
+                "next" => upnp::next(&ip)?,
+                "volume" => upnp::set_volume(&ip, f.volume.unwrap_or(0))?,
+                "start" => {
+                    let id = f.program.unwrap_or_default();
+                    let Some(p) = Program::parse(&id) else {
+                        anyhow::bail!("Pick a station or DJ to start.");
+                    };
+                    let Some(acct) = account(&conn, user.id)? else {
+                        anyhow::bail!(
+                            "441khz hasn't seen your Sonos account play yet. Play anything from 441khz in the Sonos app once, open this page while it plays, then try again."
+                        );
+                    };
+                    let name = program_name(&conn, p)?.unwrap_or_else(|| "441khz".into());
+                    upnp::start_program(&ip, &acct, &p.id(), &name)?;
+                    return Ok(Some(format!("Started {name} in {}.", g.name())));
+                }
+                "remove" | "up" | "down" => {
+                    let item = f.item.unwrap_or(0);
+                    // The room's queue is the one holding the song it's playing now.
+                    let playing = upnp::now_playing(&ip)?
+                        .item
+                        .as_deref()
+                        .and_then(item_number)
+                        .unwrap_or(0);
+                    if !edit_queue(&mut conn, playing, &f.action, item)? {
+                        anyhow::bail!("That song is next, already played, or no longer in this room's queue.");
+                    }
+                }
+                _ => anyhow::bail!("Unknown action."),
+            }
+            Ok(None)
+        })();
+        match outcome {
+            Ok(msg) => render(&app, &user, msg, None),
+            Err(e) => render(&app, &user, None, Some(format!("{e:#}"))),
+        }
+    })
+    .await?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn programs_are_read_from_room_uris() {
+        assert_eq!(
+            program_of("x-sonosapi-radio:smapicontainer%3ac1?sid=1895&flags=0&sn=154"),
+            Some(Program::Collection(1))
+        );
+        assert_eq!(
+            program_of("x-sonosapi-radio:smapicontainer%3a3?sid=1895"),
+            Some(Program::Station(3))
+        );
+        assert_eq!(program_of("x-rincon-queue:RINCON_X#0"), None);
+        assert_eq!(program_of("x-sonosapi-radio:station%3a1?sid=1895"), None);
+    }
+
+    #[test]
+    fn upcoming_songs_can_be_removed_and_moved() {
+        let dir = std::env::temp_dir().join(format!("khz-rooms-test-{}", std::process::id()));
+        let mut conn = crate::db::open(&dir.join("t.db")).unwrap();
+        conn.execute_batch(
+            "INSERT INTO user (name, password_hash) VALUES ('a', 'x');
+             INSERT INTO sonos_queue (id, player, user_id, container) VALUES
+               (1, 'RINCON_X:1', 1, 'smapicontainer:1'), (2, 'RINCON_X:2', 1, 'smapicontainer:2');
+             INSERT INTO sonos_queue_item (id, queue_id, pos, track_id) VALUES
+               (1, 1, 1, 'a'), (2, 1, 2, 'b'), (3, 1, 3, 'c'), (4, 1, 4, 'd'), (5, 1, 5, 'e'),
+               (6, 2, 1, 'x');",
+        )
+        .unwrap();
+        let order = |c: &Connection| -> Vec<String> {
+            c.prepare("SELECT track_id FROM sonos_queue_item WHERE queue_id = 1 ORDER BY pos")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        // Playing b (item 2): a has played, c is on its way; d and e can change.
+        for locked in [1, 2, 3] {
+            assert!(!edit_queue(&mut conn, 2, "remove", locked).unwrap());
+        }
+        assert!(edit_queue(&mut conn, 2, "up", 5).unwrap());
+        assert_eq!(order(&conn), ["a", "b", "c", "e", "d"]);
+        // Up stops below the locked song.
+        assert!(edit_queue(&mut conn, 2, "up", 5).unwrap());
+        assert_eq!(order(&conn), ["a", "b", "c", "e", "d"]);
+        assert!(edit_queue(&mut conn, 2, "remove", 4).unwrap());
+        assert_eq!(order(&conn), ["a", "b", "c", "e"]);
+        // Another session's song can't be touched from this room.
+        assert!(!edit_queue(&mut conn, 2, "remove", 6).unwrap());
+        let (_, list) = upcoming(&conn, 2).unwrap();
+        assert_eq!(
+            list.iter().map(|u| (u.item, u.locked)).collect::<Vec<_>>(),
+            [(3, true), (5, false)]
+        );
+        let v: i64 = conn
+            .query_row("SELECT version FROM sonos_queue WHERE id = 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(v, 1 + 2); // a move and a removal; the move that went nowhere changed nothing
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

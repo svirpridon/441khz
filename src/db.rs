@@ -340,7 +340,7 @@ const MIGRATIONS: &[&str] = &[
     r#"
     CREATE TABLE sonos_queue (
         id         INTEGER PRIMARY KEY,
-        player     TEXT NOT NULL UNIQUE,     -- RINCON_… (group coordinator), or user:<id>
+        player     TEXT NOT NULL UNIQUE,     -- playback session: RINCON_<speaker>:<session>
         user_id    INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
         container  TEXT NOT NULL,            -- what's playing, e.g. smapicontainer:3
         version    INTEGER NOT NULL DEFAULT 1,   -- bumped when the queue changes under the speaker
@@ -355,6 +355,13 @@ const MIGRATIONS: &[&str] = &[
         track_id TEXT NOT NULL
     );
     CREATE INDEX sonos_queue_item_order ON sonos_queue_item(queue_id, pos);
+    "#,
+    // 21: how a Sonos household knows a linked account: the service ID and the account's
+    // serial number, seen when a room plays from 441khz. Starting a station from the web
+    // needs both.
+    r#"
+    ALTER TABLE sonos_link ADD COLUMN sid INTEGER;
+    ALTER TABLE sonos_link ADD COLUMN serial INTEGER;
     "#,
 ];
 

@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Rooms · 441khz{% endblock %}
+{% block main %}
+<div class="bar"><h1>Rooms <span class="count">{{ rooms|length }}</span></h1></div>
+<p class="hint">Your Sonos rooms. Start a station or a collection's DJ in a room, and when a room plays one of
+  ours, see what's coming and change it. The song right after the current one is already on its way to the speaker;
+  changes apply to the ones after it.</p>
+{# Refreshes itself every 5 s; actions answer with the same block. #}
+<div id="rooms" hx-get="/rooms" hx-trigger="every 5s [!this.contains(document.activeElement)]" hx-select="#rooms" hx-target="this" hx-swap="outerHTML">
+{% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
+{% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
+<ul class="rooms">
+  {% for r in rooms %}
+  <li class="room{% if r.playing %} playing{% endif %}">
+    <div class="room-head">
+      <strong>{{ r.name }}</strong>
+      {% if r.program %}<span class="tag good" title="{% if r.program_owner %}Playing as {{ r.program_owner }}{% endif %}">{{ r.program }}</span>{% endif %}
+    </div>
+    {% if r.error %}
+    <p class="hint">Not answering: {{ r.error }}</p>
+    {% elif r.now %}
+    <div class="room-now">
+      {% if r.now.art %}<img src="{{ r.now.art }}" alt="" width="56" height="56" loading="lazy">{% endif %}
+      <div>
+        {% if r.now.title %}<div><strong>{{ r.now.title }}</strong>{% if r.now.artist %} — {{ r.now.artist }}{% endif %}</div>
+        <div class="hint">{{ r.now.album }}{% if r.clock %} · {{ r.clock }}{% endif %}</div>
+        {% else %}<div class="hint">Nothing playing</div>{% endif %}
+      </div>
+    </div>
+    <form method="post" action="/rooms/{{ r.id }}" class="room-ctl" hx-post="/rooms/{{ r.id }}" hx-select="#rooms" hx-target="#rooms" hx-swap="outerHTML">
+      {% if r.playing %}
+      <button type="submit" name="action" value="pause" class="small" aria-label="Pause {{ r.name }}">&#10074;&#10074; Pause</button>
+      {% else %}
+      <button type="submit" name="action" value="play" class="small" aria-label="Play {{ r.name }}">&#9654; Play</button>
+      {% endif %}
+      <button type="submit" name="action" value="next" class="small" aria-label="Skip in {{ r.name }}">&#9197; Skip</button>
+    </form>
+    {% if r.now.volume is not none %}
+    <form method="post" action="/rooms/{{ r.id }}" class="room-vol" hx-post="/rooms/{{ r.id }}" hx-trigger="change" hx-select="#rooms" hx-target="#rooms" hx-swap="outerHTML">
+      <input type="hidden" name="action" value="volume">
+      <label>Volume <input type="range" name="volume" min="0" max="100" value="{{ r.now.volume }}" aria-label="Volume in {{ r.name }}"></label>
+    </form>
+    {% endif %}
+    {% endif %}
+    <form method="post" action="/rooms/{{ r.id }}" class="room-start" hx-post="/rooms/{{ r.id }}" hx-select="#rooms" hx-target="#rooms" hx-swap="outerHTML">
+      <input type="hidden" name="action" value="start">
+      <select name="program" aria-label="Station or DJ to start in {{ r.name }}">
+        {% for c in choices %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}
+      </select>
+      <button type="submit" class="small"{% if not can_start %} title="Play anything from 441khz in the Sonos app once first"{% endif %}>Start here</button>
+    </form>
+    {% if r.upcoming %}
+    <details class="room-queue" open>
+      <summary>Up next <span class="count">{{ r.upcoming|length }}</span></summary>
+      <ol>
+        {% for u in r.upcoming %}
+        <li{% if u.locked %} class="locked"{% endif %}><span><strong>{{ u.title or "(untitled)" }}</strong>{% if u.artist %} — {{ u.artist }}{% endif %}</span>
+          {% if u.locked %}<span class="hint" title="The speaker has picked this song already; changes apply after it">next</span>
+          {% else %}<form method="post" action="/rooms/{{ r.id }}" hx-post="/rooms/{{ r.id }}" hx-select="#rooms" hx-target="#rooms" hx-swap="outerHTML">
+            <input type="hidden" name="item" value="{{ u.item }}">
+            <button type="submit" name="action" value="up" class="small" aria-label="Move up"{% if loop.index == 2 %} disabled{% endif %}>&#8593;</button>
+            <button type="submit" name="action" value="down" class="small" aria-label="Move down"{% if loop.last %} disabled{% endif %}>&#8595;</button>
+            <button type="submit" name="action" value="remove" class="small" aria-label="Remove from the queue">&#215;</button>
+          </form>{% endif %}</li>
+        {% endfor %}
+      </ol>
+    </details>
+    {% endif %}
+  </li>
+  {% else %}
+  <li class="empty">No Sonos rooms found on the network.</li>
+  {% endfor %}
+</ul>
+</div>
+{% endblock %}

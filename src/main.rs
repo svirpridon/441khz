@@ -13,6 +13,7 @@ mod replaygain;
 mod scan;
 mod source;
 mod toc;
+mod upnp;
 mod version;
 mod web;
 

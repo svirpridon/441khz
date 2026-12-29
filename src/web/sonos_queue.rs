@@ -4,9 +4,9 @@
 //! getMetadata instead). It then asks `GET …/<container>/context`, `…/version` and
 //! `…/itemWindow`, and posts `…/timePlayed`.
 //!
-//! Each room (the `X-Sonos-Playback-Id` header starts with the playing speaker's
-//! `RINCON_…` ID) has one queue in the database (migration 20). The DJ tops it up; the
-//! web UI can read and change it, bumping its version so the speaker refetches.
+//! Each playback session (the `X-Sonos-Playback-Id` header) has one queue in the database
+//! (migration 20). The DJ tops it up; the web UI finds a room's queue from the item the
+//! room is playing, and can change it, bumping its version so the speaker refetches.
 
 use super::smapi::{Ctx, anonymous_user, public_base, token_user};
 use super::stations::DjRequest;
@@ -182,15 +182,18 @@ fn append(conn: &Connection, queue: i64, tracks: &[String]) -> rusqlite::Result<
 }
 
 /// `q12` → 12.
-fn item_number(id: &str) -> Option<i64> {
+pub(super) fn item_number(id: &str) -> Option<i64> {
     id.strip_prefix('q')?.parse().ok()
 }
 
-/// The room a request is for: the speaker in `X-Sonos-Playback-Id`, else the account.
-fn player_of(playback: &str, user: i64) -> String {
-    match playback.split(':').next() {
-        Some(p) if p.starts_with("RINCON_") => p.to_string(),
-        _ => format!("user:{user}"),
+/// Which queue a request is for: the playback session (`RINCON_<speaker>:<session>`,
+/// unique per start of a program). Not the speaker alone: two rooms started from one
+/// account both arrive as the same speaker. Without the header, the account and program.
+fn player_of(playback: &str, user: i64, container: &str) -> String {
+    if playback.starts_with("RINCON_") {
+        playback.to_string()
+    } else {
+        format!("user:{user}:{container}")
     }
 }
 
@@ -249,7 +252,7 @@ pub async fn handle(
         let Some(user) = user else {
             return Ok(error(StatusCode::UNAUTHORIZED, "authError"));
         };
-        let player = player_of(&playback, user);
+        let player = player_of(&playback, user, &container);
         match (method.as_str(), resource.as_str()) {
             ("GET", "version") => {
                 let v = queue(&conn, &player)?
@@ -515,10 +518,13 @@ mod tests {
         assert_eq!(Program::parse("album:x"), None);
         assert_eq!(Program::parse("smapicontainer:cx"), None);
         assert_eq!(
-            player_of("RINCON_F0F6C1A5CA9001400:606716232", 1),
-            "RINCON_F0F6C1A5CA9001400"
+            player_of("RINCON_F0F6C1A5CA9001400:606716232", 1, "smapicontainer:1"),
+            "RINCON_F0F6C1A5CA9001400:606716232"
         );
-        assert_eq!(player_of("", 4), "user:4");
+        assert_eq!(
+            player_of("", 4, "smapicontainer:1"),
+            "user:4:smapicontainer:1"
+        );
     }
 
     #[test]
