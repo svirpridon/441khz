@@ -40,6 +40,8 @@ pub(super) fn allowed(path: &str) -> bool {
         || p == "/logout"
         || p == "/healthz"
         || p.starts_with("/static/")
+        // Covers: signed URLs (or a session), checked by the handler.
+        || p.starts_with("/thumb/")
 }
 
 /// A new home key, `<home>.<secret>`, and the SHA-256 (hex) of the whole key, which the
@@ -260,6 +262,7 @@ mod tests {
             "/sonos/link?code=abc",
             "/login",
             "/static/app.css",
+            "/thumb/Some%20Album?exp=1&sig=x",
         ] {
             assert!(allowed(p), "{p}");
         }
@@ -269,6 +272,7 @@ mod tests {
             "/sonoslink",
             "/stream/1",
             "/cover/a",
+            "/thumb",
             "/users",
             "/history",
             "/rooms",

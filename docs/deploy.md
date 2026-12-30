@@ -118,8 +118,9 @@ through the gateway instead (next section), so nothing needs to be open to the i
 Sonos speakers and the Sonos app call the music service from Sonos's cloud. Rather than
 opening a port, the server keeps a WebSocket open *out* to a small Cloudflare Worker
 (the separate `441khz-cloudflare` repo), and the Worker passes requests for the Sonos paths (`/smapi`, `/sonos`,
-`/login`, `/static`) down it. Nothing else is reachable that way. Audio and covers still
-go straight from the server to the speakers on the LAN.
+`/login`, `/static`, and signed cover thumbnails under `/thumb`) down it. Nothing else is
+reachable that way. Audio still goes straight from the server to the speakers on the LAN;
+covers go through the gateway because the Sonos app only loads them over HTTPS.
 
 1. Make a key for this home: `podman-compose run --rm khz gateway-key home`. It prints
    `KHZ_GATEWAY_KEY=…` and the key's hash.
