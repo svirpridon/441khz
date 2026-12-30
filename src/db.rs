@@ -383,6 +383,17 @@ const MIGRATIONS: &[&str] = &[
         found       INTEGER NOT NULL
     );
     "#,
+    // 23: API tokens for the MCP endpoint (`khz user token`); only a hash is kept.
+    r#"
+    CREATE TABLE api_token (
+        id         INTEGER PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,     -- SHA-256 hex of the token
+        user_id    INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+        label      TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        last_used  TEXT
+    );
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

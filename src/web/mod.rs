@@ -9,6 +9,7 @@ mod gateway;
 mod guide;
 mod library;
 mod lists;
+mod mcp;
 mod ratings;
 mod review;
 mod rooms;
@@ -25,6 +26,7 @@ mod users;
 
 pub use auth::set_password;
 pub use gateway::new_key as new_gateway_key;
+pub use mcp::{new_token, revoke_token, tokens};
 
 use crate::config::Config;
 use crate::db;
@@ -159,6 +161,7 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/sonos", get(sonos::page))
         .route("/sonos/link", get(sonos::link_page).post(sonos::link))
         .route("/sonos/unlink/{id}", post(sonos::unlink))
+        .route("/mcp", post(mcp::post).get(mcp::other).delete(mcp::other))
         .route("/healthz", get(healthz))
         .route("/login", get(auth::login_page).post(auth::login))
         .route("/logout", post(auth::logout))

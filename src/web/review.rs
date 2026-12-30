@@ -23,7 +23,7 @@ struct CodeCount {
 }
 
 /// What each flag means and what to do about it, in a sentence.
-fn about(code: &str) -> &'static str {
+pub(super) fn about(code: &str) -> &'static str {
     match code {
         "not_in_musicbrainz" => {
             "MusicBrainz has no release with this disc's Disc ID. Paste a release URL if you find one, or keep the rip's own tags."
@@ -50,6 +50,9 @@ fn about(code: &str) -> &'static str {
         "no_cover" => "Neither the Cover Art Archive nor the files had a cover.",
         "no_genre" => "Neither MusicBrainz nor the files had a genre.",
         "duplicate_file" => "Two files in the folder were the same track; one was kept.",
+        "note" => {
+            "A note left on the disc through the MCP endpoint. Close it once it's dealt with."
+        }
         _ => "",
     }
 }

@@ -64,6 +64,21 @@ podman-compose run --rm khz user add <name>           # a non-admin; re-run to r
 
 Later: Authelia in front (see PLAN.md, Users and visibility).
 
+## MCP (an assistant working through the library)
+
+`/mcp` is a Model Context Protocol endpoint for an assistant such as Claude Code. It can
+read the library and Review, offer covers (they wait on Review → Covers) and leave notes
+in Review; nothing else changes. It needs an admin's API token, and the gateway never
+passes it, so it's reachable only on your network (or tailnet).
+
+```sh
+podman-compose run --rm khz user token <admin>    # prints the token once
+podman-compose run --rm khz user tokens           # list them
+podman-compose run --rm khz user revoke <id>
+claude mcp add --transport http khz http://<server>:4410/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
 ## CLI commands next to the running server
 
 ```sh

@@ -133,6 +133,18 @@ enum UserCommand {
         #[arg(long)]
         admin: bool,
     },
+    /// Make an API token for an admin, for the MCP endpoint (/mcp). Printed once; only a
+    /// hash is kept.
+    Token {
+        name: String,
+        /// What it's for, as shown by `khz user tokens`.
+        #[arg(long, default_value = "mcp")]
+        label: String,
+    },
+    /// List API tokens.
+    Tokens,
+    /// Revoke an API token by its id (from `khz user tokens`).
+    Revoke { id: i64 },
 }
 
 fn main() -> Result<()> {
@@ -325,6 +337,35 @@ fn main() -> Result<()> {
                     "created"
                 } else {
                     "password reset for"
+                }
+            );
+        }
+        Command::User(UserCommand::Token { name, label }) => {
+            let token = web::new_token(&conn, &name, &label)?;
+            println!("{token}");
+            eprintln!(
+                "For Claude Code: claude mcp add --transport http khz http://<this server>:4410/mcp --header \"Authorization: Bearer {token}\""
+            );
+        }
+        Command::User(UserCommand::Tokens) => {
+            for t in web::tokens(&conn)? {
+                println!(
+                    "{}\t{}\t{}\tcreated {}\tlast used {}",
+                    t.id,
+                    t.user,
+                    t.label,
+                    t.created_at,
+                    t.last_used.as_deref().unwrap_or("never")
+                );
+            }
+        }
+        Command::User(UserCommand::Revoke { id }) => {
+            println!(
+                "{}",
+                if web::revoke_token(&conn, id)? {
+                    "revoked"
+                } else {
+                    "no such token"
                 }
             );
         }

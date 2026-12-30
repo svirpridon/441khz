@@ -273,6 +273,7 @@ mod tests {
             "/stream/1",
             "/cover/a",
             "/thumb",
+            "/mcp",
             "/users",
             "/history",
             "/rooms",
