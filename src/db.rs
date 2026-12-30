@@ -394,6 +394,46 @@ const MIGRATIONS: &[&str] = &[
         last_used  TEXT
     );
     "#,
+    // 24: fixes proposed for an album (through the MCP endpoint), each waiting for a yes or
+    // no on Review → Cards. Covers proposed stay in cover_candidate. Notes were flags
+    // ('note') until now; the few there were go.
+    r#"
+    CREATE TABLE proposal (
+        id         INTEGER PRIMARY KEY,
+        album      TEXT NOT NULL,              -- coalesce(release_id, folder), as on its page
+        disc_id    INTEGER REFERENCES source_disc(id) ON DELETE CASCADE, -- match | keep_tags
+        kind       TEXT NOT NULL,              -- match | keep_tags | note
+        release_id TEXT,                       -- match
+        medium     INTEGER,                    -- match
+        data       TEXT NOT NULL DEFAULT '{}', -- match: the release as MusicBrainz had it
+        reason     TEXT NOT NULL,
+        author     TEXT NOT NULL,
+        status     TEXT NOT NULL DEFAULT 'new', -- new | accepted | rejected
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        decided_at TEXT
+    );
+    CREATE INDEX proposal_new ON proposal(album) WHERE status = 'new';
+    DELETE FROM flag WHERE code = 'note';
+    "#,
+    // 25: cards on Review → Cards put off with Later, asked again after everything else
+    // (oldest first). What's on the card stays waiting.
+    r#"
+    CREATE TABLE review_later (
+        album TEXT PRIMARY KEY,
+        at    TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    "#,
+    // 26: images waiting on Review → Cards, fetched ahead (the Cover Art Archive is slow
+    // to answer) and kept only while they wait.
+    r#"
+    CREATE TABLE remote_image (
+        id         INTEGER PRIMARY KEY,
+        url        TEXT NOT NULL UNIQUE,
+        bytes      BLOB,                 -- the image as fetched; NULL if fetching failed
+        error      TEXT,
+        fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

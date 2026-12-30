@@ -10,6 +10,7 @@ mod guide;
 mod library;
 mod lists;
 mod mcp;
+mod previews;
 mod ratings;
 mod review;
 mod rooms;
@@ -135,7 +136,11 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/api/split/{*file}", post(split::save))
         .route("/api/envelope/{*file}", get(split::envelope))
         .route("/review", get(review::list))
-        .route("/review/covers", get(covers::page))
+        .route("/review/cards", get(covers::page))
+        .route("/review/covers", get(covers::old_page))
+        .route("/review/proposal/{id}", post(covers::decide))
+        .route("/review/cards/later", post(covers::later))
+        .route("/review/image/{id}", get(previews::get))
         .route("/review/covers/find", post(covers::find))
         .route("/review/covers/none", post(covers::none))
         .route("/review/covers/{id}/use", post(covers::use_one))
@@ -168,6 +173,7 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/static/{name}", get(static_file))
         .layer(axum::middleware::map_response(no_store_html))
         .with_state(app.clone());
+    previews::warm(app.clone());
     if let Some((url, key)) = app.cfg.gateway.clone() {
         tokio::spawn(gateway::run(router.clone(), url, key));
     }
@@ -249,7 +255,7 @@ fn templates() -> Result<Environment<'static>> {
         "search.html",
         "review.html",
         "review_disc.html",
-        "review_covers.html",
+        "review_cards.html",
         "split.html",
         "edit.html",
         "collections.html",

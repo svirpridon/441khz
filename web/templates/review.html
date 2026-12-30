@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Review · 441khz{% endblock %}
 {% block main %}
-<div class="bar"><h1>Review</h1></div>
+<div class="bar"><h1>Review</h1> <a href="/review/cards">Cards{% if proposals %} <span class="count">{{ proposals }}</span>{% endif %} →</a></div>
 {% if not counts %}
 <p class="empty">Nothing to review. Every disc is settled.</p>
 {% else %}
@@ -12,7 +12,7 @@
   </a>
   {% endfor %}
 </nav>
-<p class="about">{{ about }}{% if code == "no_cover" %} <a href="/review/covers">Find covers for them →</a>{% endif %}</p>
+<p class="about">{{ about }}{% if code == "no_cover" %} <a href="/review/cards">Find covers for them →</a>{% endif %}</p>
 <ul class="review-rows">
   {% for r in rows %}
   <li>

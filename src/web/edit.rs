@@ -358,7 +358,7 @@ fn resolve(base: &str, link: &str) -> String {
 }
 
 /// Image type from its first bytes; anything else is refused.
-fn image_ext(b: &[u8]) -> Option<&'static str> {
+pub(super) fn image_ext(b: &[u8]) -> Option<&'static str> {
     if b.starts_with(&[0xFF, 0xD8, 0xFF]) {
         Some("jpg")
     } else if b.starts_with(&[0x89, b'P', b'N', b'G']) {
@@ -427,9 +427,11 @@ pub async fn cover(
     if let Some(r) = admin_only(&user) {
         return Ok(r);
     }
-    let (mut bytes, mut url) = (None, None);
+    let (mut bytes, mut url, mut to_cards) = (None, None, false);
     while let Some(field) = form.next_field().await? {
         match field.name() {
+            // From a card on Review → Cards: go back there, not to the album.
+            Some("return") => to_cards = field.text().await? == "cards",
             Some("cover") => bytes = Some(field.bytes().await?.to_vec()).filter(|b| !b.is_empty()),
             Some("url") => {
                 url = Some(field.text().await?)
@@ -439,22 +441,24 @@ pub async fn cover(
             _ => {}
         }
     }
+    let done = |r: Result<String, String>| {
+        if to_cards {
+            super::covers::back(r)
+        } else {
+            back(&key, r)
+        }
+    };
     let bytes = match (bytes, url) {
         (Some(b), _) => b,
         (None, Some(u)) => match tokio::task::spawn_blocking(move || fetch_image(&u)).await? {
             Ok(b) => b,
-            Err(e) => return Ok(back(&key, Err(format!("{e:#}")))),
+            Err(e) => return Ok(done(Err(format!("{e:#}")))),
         },
-        (None, None) => {
-            return Ok(back(
-                &key,
-                Err("Choose, paste or link an image first.".into()),
-            ));
-        }
+        (None, None) => return Ok(done(Err("Choose, paste or link an image first.".into()))),
     };
     let k2 = key.clone();
     let result = tokio::task::spawn_blocking(move || save_cover(&app, &k2, &bytes)).await?;
-    Ok(back(&key, result.map_err(|e| format!("{e:#}"))))
+    Ok(done(result.map_err(|e| format!("{e:#}"))))
 }
 
 #[cfg(test)]

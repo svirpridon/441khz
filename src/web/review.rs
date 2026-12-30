@@ -50,9 +50,6 @@ pub(super) fn about(code: &str) -> &'static str {
         "no_cover" => "Neither the Cover Art Archive nor the files had a cover.",
         "no_genre" => "Neither MusicBrainz nor the files had a genre.",
         "duplicate_file" => "Two files in the folder were the same track; one was kept.",
-        "note" => {
-            "A note left on the disc through the MCP endpoint. Close it once it's dealt with."
-        }
         _ => "",
     }
 }
@@ -120,8 +117,14 @@ pub async fn list(
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
+    let proposals: i64 = conn.query_row(
+        "SELECT count(DISTINCT album) FROM proposal WHERE status = 'new'",
+        [],
+        |r| r.get(0),
+    )?;
     let ctx = minijinja::context! {
-        user => Serde(&user), counts => Serde(&counts), code => &code, about => about(&code), rows => Serde(&rows)
+        user => Serde(&user), counts => Serde(&counts), code => &code, about => about(&code), rows => Serde(&rows),
+        proposals,
     };
     Ok(app.render("review.html", ctx)?.into_response())
 }
@@ -323,31 +326,36 @@ async fn act<F>(app: Shared, disc_id: i64, job: F) -> Result<Response, AppError>
 where
     F: FnOnce(&crate::config::Config, &mut Connection) -> anyhow::Result<String> + Send + 'static,
 {
-    let result = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
-        let _guard = app.writer.lock().unwrap_or_else(|p| p.into_inner());
-        let mut conn = app.db()?;
-        let msg = job(&app.cfg, &mut conn)?;
-        let source: String = conn.query_row(
-            "SELECT folder FROM source_disc WHERE id = ?",
-            [disc_id],
-            |r| r.get(0),
-        )?;
-        let mut online = mb::Mb::new();
-        let opts = import::Options {
-            dry_run: false,
-            limit: None,
-            folders: Some(vec![source]),
-        };
-        let s = import::run(&app.cfg, &mut conn, &mut online, &opts)?;
-        scan::rescan(&app.cfg, &mut conn, &s.written)?;
-        Ok(if s.imported > 0 {
-            format!("{msg} Imported into the library.")
-        } else {
-            msg
-        })
-    })
-    .await?;
+    let result = tokio::task::spawn_blocking(move || apply(&app, disc_id, job)).await?;
     Ok(back(disc_id, result.map_err(|e| format!("{e:#}"))))
+}
+
+/// The blocking part of `act`, for other pages' actions (Review → Cards).
+pub(super) fn apply<F>(app: &super::App, disc_id: i64, job: F) -> anyhow::Result<String>
+where
+    F: FnOnce(&crate::config::Config, &mut Connection) -> anyhow::Result<String>,
+{
+    let _guard = app.writer.lock().unwrap_or_else(|p| p.into_inner());
+    let mut conn = app.db()?;
+    let msg = job(&app.cfg, &mut conn)?;
+    let source: String = conn.query_row(
+        "SELECT folder FROM source_disc WHERE id = ?",
+        [disc_id],
+        |r| r.get(0),
+    )?;
+    let mut online = mb::Mb::new();
+    let opts = import::Options {
+        dry_run: false,
+        limit: None,
+        folders: Some(vec![source]),
+    };
+    let s = import::run(&app.cfg, &mut conn, &mut online, &opts)?;
+    scan::rescan(&app.cfg, &mut conn, &s.written)?;
+    Ok(if s.imported > 0 {
+        format!("{msg} Imported into the library.")
+    } else {
+        msg
+    })
 }
 
 #[derive(Deserialize)]

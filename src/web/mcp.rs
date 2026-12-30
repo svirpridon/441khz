@@ -4,11 +4,13 @@
 //!
 //! Callers send `Authorization: Bearer <token>` with a token from `khz user token <name>`;
 //! only admins' tokens work. The endpoint is meant for the LAN or a tailnet: the gateway
-//! doesn't pass `/mcp` (gateway.rs). Apart from notes and cover proposals (which wait
-//! in Review for a person), every tool only reads.
+//! doesn't pass `/mcp` (gateway.rs). Tools read, or propose: proposals wait on Review →
+//! Cards for a person to approve or reject, and nothing else changes the library.
 
 use super::review::about;
 use super::{AppError, Shared};
+use crate::import::RELEASE_INC;
+use crate::{manual, matching, mb};
 use anyhow::{Context, Result, anyhow, bail};
 use axum::Json;
 use axum::body::Bytes;
@@ -26,13 +28,18 @@ const MAX_LIMIT: i64 = 200;
 
 const INSTRUCTIONS: &str = "441khz is a self-hosted CD library. Start with `summary`. \
 An album's key is its MusicBrainz release ID, or its library folder when it isn't matched \
-(unmatched albums are one disc each). `album` shows an album's discs, tracks and where \
-each disc came from; `source_disc` shows a ripped disc as found, including discs that were \
-never imported. To identify a disc, use its TOC (a MusicBrainz lookup URL is given), its \
-tags and track lengths. Then record what you found with `add_note`: a release URL, or what \
-a person needs to do. Notes appear in Review under 'note'. Nothing changes the \
-library apart from those notes and cover proposals (`propose_covers`), which wait on \
-Review → Covers for a person to pick.";
+(unmatched albums are one disc each). `album` shows an album's discs, tracks, where each \
+disc came from, and proposals already waiting; `source_disc` shows a ripped disc as found. \
+To identify a disc, use its TOC (a MusicBrainz lookup URL is given), its tags and track \
+lengths. Then propose what you found: `propose_match` (a MusicBrainz release; check that \
+track order and lengths fit, since a different edition gets wrong titles), \
+`propose_keep_tags` (nothing in MusicBrainz fits), `propose_covers` (images to pick from; a URL once rejected can't be offered again), \
+or `add_note` (anything else, such as what a person needs to do). Albums whose covers were \
+all rejected (`albums` filter covers_rejected) need a harder look (the artist's site, \
+Discogs, a store page); if nothing turns up, add a note saying so, which puts the album \
+back in front of a person to supply a cover themselves. Each becomes part of the \
+album's card on Review → Cards, where a person approves or rejects it; nothing changes \
+until then.";
 
 /// The admin a token belongs to.
 struct Caller {
@@ -49,6 +56,7 @@ pub async fn post(
     if headers.contains_key(header::ORIGIN) {
         return Ok((StatusCode::FORBIDDEN, "Not for browsers.").into_response());
     }
+    let warm = app.clone();
     let reply = tokio::task::spawn_blocking(move || -> Result<Response> {
         let conn = app.db()?;
         let Some(who) = caller(&conn, &headers)? else {
@@ -66,6 +74,8 @@ pub async fn post(
         Ok(handle(&conn, &who, msg))
     })
     .await??;
+    // Anything just proposed gets its images fetched ahead of the card.
+    super::previews::warm(warm);
     Ok(reply)
 }
 
@@ -168,7 +178,7 @@ fn tools() -> Value {
             "name": "albums",
             "description": "List albums: key, title, artist, date, disc count, whether matched to MusicBrainz, whether it has a cover, and open flag codes. Sorted by artist, then title.",
             "inputSchema": { "type": "object", "properties": with_page(json!({
-                "filter": { "type": "string", "enum": ["all", "unmatched", "coverless", "flagged"], "description": "Which albums (default all). flagged: with an open Review flag." },
+                "filter": { "type": "string", "enum": ["all", "unmatched", "coverless", "covers_rejected", "flagged"], "description": "Which albums (default all). covers_rejected: still without a cover after a person rejected every cover offered, with nothing else waiting; look harder, or add_note to say nothing was found. flagged: with an open Review flag." },
                 "code": { "type": "string", "description": "Only albums with an open flag of this code (see summary)." },
                 "query": { "type": "string", "description": "Text to find in the title or artist." },
             })) },
@@ -201,7 +211,7 @@ fn tools() -> Value {
         },
         {
             "name": "propose_covers",
-            "description": "Offer cover images for an album without one. They wait on Review → Covers as cards, where a person picks one (or none); nothing changes until then. Give direct image URLs (about 500 px or larger), best first, each with where it came from.",
+            "description": "Offer cover images for an album without one. They wait on the album's card on Review → Cards, where a person picks one (or none); nothing changes until then. Give direct image URLs (about 500 px or larger), best first, each with where it came from.",
             "inputSchema": { "type": "object", "properties": {
                 "key": { "type": "string", "description": "The album's key (from albums)." },
                 "covers": { "type": "array", "maxItems": 12, "items": { "type": "object", "properties": {
@@ -212,13 +222,34 @@ fn tools() -> Value {
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
         },
         {
-            "name": "add_note",
-            "description": "Leave a note in Review on an album's ripped discs (or one source disc): what you found, such as a MusicBrainz release URL with why it fits, or what a person needs to do. Notes change nothing else; a person reads and closes them.",
+            "name": "propose_match",
+            "description": "Propose matching an album's ripped disc to a MusicBrainz release. The release is fetched and stored now, so the card can show your disc's tracks beside it. Refused when no medium of the release has the disc's track count. Matching re-tags the disc from MusicBrainz, so only propose a release whose track order and lengths fit; a different edition belongs in a note instead.",
             "inputSchema": { "type": "object", "properties": {
                 "key": { "type": "string", "description": "The album's key (from albums)." },
-                "source_disc": { "type": "integer", "description": "Or a source disc id, for a disc that was never imported." },
+                "release": { "type": "string", "description": "A MusicBrainz release ID or URL." },
+                "medium": { "type": "integer", "description": "Which disc of the release, when it has several with the same track count." },
+                "source_disc": { "type": "integer", "description": "Which ripped disc, when the album has several." },
+                "reason": { "type": "string", "description": "Why it fits, briefly (titles, lengths, label, year)." },
+            }, "required": ["key", "release", "reason"] },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true },
+        },
+        {
+            "name": "propose_keep_tags",
+            "description": "Propose keeping an album's ripped disc as it was tagged, because nothing in MusicBrainz fits. Approving closes its identification flags.",
+            "inputSchema": { "type": "object", "properties": {
+                "key": { "type": "string", "description": "The album's key (from albums)." },
+                "source_disc": { "type": "integer", "description": "Which ripped disc, when the album has several." },
+                "reason": { "type": "string", "description": "What you checked, briefly." },
+            }, "required": ["key", "reason"] },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+        },
+        {
+            "name": "add_note",
+            "description": "Put a note on an album's card: anything that isn't a match, a keep-tags or a cover, such as what a person needs to do (re-rip, photograph the booklet) or a release that's the same album but a different edition. A person reads it and marks it done.",
+            "inputSchema": { "type": "object", "properties": {
+                "key": { "type": "string", "description": "The album's key (from albums)." },
                 "note": { "type": "string", "description": "The note, in plain words (at most 2000 characters)." },
-            }, "required": ["note"] },
+            }, "required": ["key", "note"] },
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
         },
     ])
@@ -237,6 +268,8 @@ fn call(conn: &Connection, who: &Caller, params: &Value) -> Value {
         "flags" => flags(conn, &args),
         "source_disc" => source_disc(conn, &args),
         "propose_covers" => propose_covers(conn, &args),
+        "propose_match" => propose_match(conn, who, &args),
+        "propose_keep_tags" => propose_keep_tags(conn, who, &args),
         "add_note" => add_note(conn, who, &args),
         _ => Err(anyhow!("no tool {name}")),
     };
@@ -289,6 +322,11 @@ fn summary(conn: &Connection) -> Result<Value> {
         [],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;
+    let waiting: i64 = conn.query_row(
+        "SELECT count(DISTINCT album) FROM proposal WHERE status = 'new'",
+        [],
+        |r| r.get(0),
+    )?;
     let not_imported: i64 = conn.query_row(
         "SELECT count(*) FROM source_disc d
          WHERE NOT EXISTS (SELECT 1 FROM import i WHERE i.disc_id = d.id)",
@@ -316,6 +354,7 @@ fn summary(conn: &Connection) -> Result<Value> {
         "unmatched_albums": unmatched,
         "albums_without_cover": coverless,
         "ripped_discs_not_imported": not_imported,
+        "albums_with_proposals_waiting": waiting,
         "open_flags": flags,
     }))
 }
@@ -337,8 +376,16 @@ fn albums(conn: &Connection, args: &Value) -> Result<Value> {
         "all" => "1",
         "unmatched" => "a.matched = 0",
         "coverless" => "a.has_cover = 0",
+        "covers_rejected" => {
+            "a.has_cover = 0
+             AND a.k IN (SELECT album FROM cover_candidate WHERE status = 'rejected')
+             AND a.k NOT IN (SELECT album FROM cover_candidate WHERE status = 'new')
+             AND a.k NOT IN (SELECT album FROM proposal WHERE status = 'new')"
+        }
         "flagged" => "a.k IN (SELECT k FROM open)",
-        other => bail!("filter is all, unmatched, coverless or flagged, not {other}"),
+        other => {
+            bail!("filter is all, unmatched, coverless, covers_rejected or flagged, not {other}")
+        }
     };
     let code = text(args, "code");
     let query = text(args, "query").map(|q| format!("%{q}%"));
@@ -482,6 +529,12 @@ fn album(conn: &Connection, args: &Value) -> Result<Value> {
             Ok(json!({ "url": r.get::<_, String>(0)?, "note": r.get::<_, String>(1)? }))
         })?
         .collect::<rusqlite::Result<_>>()?;
+    let rejected: Vec<String> = conn
+        .prepare(
+            "SELECT url FROM cover_candidate WHERE album = ? AND status = 'rejected' ORDER BY id",
+        )?
+        .query_map([key], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     let (_, _, _, release, group, _, title, artist, date, _) = first;
     Ok(json!({
         "key": key,
@@ -493,6 +546,8 @@ fn album(conn: &Connection, args: &Value) -> Result<Value> {
         "date": date,
         "discs": out,
         "cover_candidates": candidates,
+        "covers_rejected": rejected,
+        "proposals_waiting": waiting(conn, key)?,
     }))
 }
 
@@ -668,7 +723,7 @@ fn propose_covers(conn: &Connection, args: &Value) -> Result<Value> {
         bail!("no album has the key {key} (keys come from albums)");
     }
     if coverless == 0 {
-        bail!("{key} already has a cover; Review → Covers only shows albums without one");
+        bail!("{key} already has a cover; covers are offered only for albums without one");
     }
     let covers = args
         .get("covers")
@@ -691,53 +746,216 @@ fn propose_covers(conn: &Connection, args: &Value) -> Result<Value> {
             params![key, url, url, note],
         )?;
     }
-    Ok(
-        json!({ "added": added, "already_offered": covers.len() - added, "review": "/review/covers" }),
-    )
+    if added > 0 {
+        fresh(conn, key)?;
+    }
+    Ok(json!({ "added": added, "already_offered": covers.len() - added, "card": "/review/cards" }))
+}
+
+/// Something new on a card put off with Later: it's asked in its turn again.
+fn fresh(conn: &Connection, key: &str) -> Result<()> {
+    conn.execute("DELETE FROM review_later WHERE album = ?", [key])?;
+    Ok(())
+}
+
+/// Proposals waiting on an album's card, so the same thing isn't proposed twice.
+fn waiting(conn: &Connection, key: &str) -> Result<Vec<Value>> {
+    Ok(conn
+        .prepare(
+            "SELECT id, kind, release_id, reason FROM proposal
+             WHERE album = ? AND status = 'new' ORDER BY id",
+        )?
+        .query_map([key], |r| {
+            Ok(json!({
+                "id": r.get::<_, i64>(0)?,
+                "kind": r.get::<_, String>(1)?,
+                "release_id": r.get::<_, Option<String>>(2)?,
+                "reason": r.get::<_, String>(3)?,
+            }))
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+fn author(who: &Caller) -> String {
+    format!("Proposed through MCP with {}'s token", who.name)
+}
+
+/// A required free-text field of at most 2000 characters.
+fn words<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
+    let s = text(args, key).with_context(|| format!("{key} is required"))?;
+    if s.chars().count() > 2000 {
+        bail!("{key} is at most 2000 characters");
+    }
+    Ok(s)
+}
+
+/// The ripped disc a proposal is about: the one named, or the album's only one.
+fn proposal_disc(conn: &Connection, args: &Value, key: &str) -> Result<i64> {
+    let discs: Vec<i64> = conn
+        .prepare(
+            "SELECT DISTINCT i.disc_id FROM import i JOIN disc x ON x.folder = i.folder
+             WHERE coalesce(x.release_id, x.folder) = ? AND i.disc_id IS NOT NULL
+             ORDER BY i.disc_id",
+        )?
+        .query_map([key], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    match (
+        args.get("source_disc").and_then(Value::as_i64),
+        discs.as_slice(),
+    ) {
+        (Some(d), _) if discs.contains(&d) => Ok(d),
+        (Some(d), _) => bail!("source disc {d} isn't one of {key}'s discs ({discs:?})"),
+        (None, [d]) => Ok(*d),
+        (None, []) => bail!("{key} has no ripped disc on record (or no album has that key)"),
+        (None, _) => bail!("{key} has several discs ({discs:?}); say which with source_disc"),
+    }
+}
+
+fn propose_match(conn: &Connection, who: &Caller, args: &Value) -> Result<Value> {
+    let key = text(args, "key").context("key is required (from albums)")?;
+    let reason = words(args, "reason")?;
+    let disc = proposal_disc(conn, args, key)?;
+    let given =
+        text(args, "release").context("release is required: a MusicBrainz release ID or URL")?;
+    let release = manual::parse_release(given)
+        .with_context(|| format!("{given} isn't a MusicBrainz release ID or URL"))?;
+    let dup: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM proposal WHERE disc_id = ? AND kind = 'match' AND release_id = ?
+             AND status = 'new'",
+            params![disc, release],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = dup {
+        bail!("that match is already waiting (proposal {id})");
+    }
+    let rel = mb::Mb::new()
+        .get(conn, &format!("release/{release}?inc={RELEASE_INC}"))?
+        .with_context(|| format!("MusicBrainz has no release {release}"))?;
+    let media = matching::mediums(&rel);
+    let n = conn.query_row(
+        "SELECT count(*) FROM source_track WHERE disc_id = ?",
+        [disc],
+        |r| r.get::<_, i64>(0),
+    )? as usize;
+    let describe = || {
+        media
+            .iter()
+            .map(|m| format!("medium {} has {} tracks", m.position, m.tracks.len()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let m = match args.get("medium").and_then(Value::as_u64) {
+        Some(w) => media
+            .iter()
+            .find(|m| u64::from(m.position) == w)
+            .with_context(|| format!("the release has no medium {w}: {}", describe()))?,
+        None => {
+            let fits: Vec<&matching::Medium> =
+                media.iter().filter(|m| m.tracks.len() == n).collect();
+            match fits.as_slice() {
+                [m] => *m,
+                [] => bail!("the disc has {n} tracks and no medium fits: {}", describe()),
+                _ => bail!(
+                    "several mediums have {n} tracks ({}); say which with medium",
+                    describe()
+                ),
+            }
+        }
+    };
+    if m.tracks.len() != n {
+        bail!(
+            "the disc has {n} tracks; medium {} has {}",
+            m.position,
+            m.tracks.len()
+        );
+    }
+    let labels: Vec<&str> = rel["label-info"]
+        .as_array()
+        .map(|l| {
+            l.iter()
+                .filter_map(|x| x["label"]["name"].as_str())
+                .collect()
+        })
+        .unwrap_or_default();
+    let data = json!({
+        "title": rel["title"],
+        "artist": matching::artist_credit(&rel),
+        "date": rel["date"],
+        "country": rel["country"],
+        "barcode": rel["barcode"],
+        "labels": labels.join(", "),
+        "format": m.format,
+        "medium": m.position,
+        "media_count": media.len(),
+        "cover": (rel["cover-art-archive"]["front"].as_bool() == Some(true))
+            .then(|| format!("https://coverartarchive.org/release/{release}/front-250")),
+        "tracks": m.tracks.iter().map(|t| json!({
+            "title": t.title,
+            "seconds": t.length_ms.map(|ms| ms as f64 / 1000.0),
+        })).collect::<Vec<_>>(),
+    });
+    conn.execute(
+        "INSERT INTO proposal (album, disc_id, kind, release_id, medium, data, reason, author)
+         VALUES (?, ?, 'match', ?, ?, ?, ?, ?)",
+        params![
+            key,
+            disc,
+            release,
+            m.position,
+            data.to_string(),
+            reason,
+            author(who)
+        ],
+    )?;
+    let id = conn.last_insert_rowid();
+    fresh(conn, key)?;
+    Ok(json!({ "proposal": id, "card": "/review/cards" }))
+}
+
+fn propose_keep_tags(conn: &Connection, who: &Caller, args: &Value) -> Result<Value> {
+    let key = text(args, "key").context("key is required (from albums)")?;
+    let reason = words(args, "reason")?;
+    let disc = proposal_disc(conn, args, key)?;
+    let dup: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM proposal WHERE disc_id = ? AND kind = 'keep_tags' AND status = 'new'",
+            [disc],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = dup {
+        bail!("that is already waiting (proposal {id})");
+    }
+    conn.execute(
+        "INSERT INTO proposal (album, disc_id, kind, reason, author)
+         VALUES (?, ?, 'keep_tags', ?, ?)",
+        params![key, disc, reason, author(who)],
+    )?;
+    let id = conn.last_insert_rowid();
+    fresh(conn, key)?;
+    Ok(json!({ "proposal": id, "card": "/review/cards" }))
 }
 
 fn add_note(conn: &Connection, who: &Caller, args: &Value) -> Result<Value> {
-    let note = text(args, "note").context("note is required")?;
-    if note.chars().count() > 2000 {
-        bail!("a note is at most 2000 characters");
+    let key = text(args, "key").context("key is required (from albums)")?;
+    let note = words(args, "note")?;
+    let known: bool = conn.query_row(
+        "SELECT count(*) > 0 FROM disc WHERE coalesce(release_id, folder) = ?",
+        [key],
+        |r| r.get(0),
+    )?;
+    if !known {
+        bail!("no album has the key {key} (keys come from albums)");
     }
-    let discs: Vec<i64> = match (
-        args.get("source_disc").and_then(Value::as_i64),
-        text(args, "key"),
-    ) {
-        (Some(id), _) => {
-            let known: bool =
-                conn.query_row("SELECT count(*) FROM source_disc WHERE id = ?", [id], |r| {
-                    r.get(0)
-                })?;
-            if !known {
-                bail!("no source disc {id}");
-            }
-            vec![id]
-        }
-        (None, Some(key)) => conn
-            .prepare(
-                "SELECT DISTINCT i.disc_id FROM import i JOIN disc x ON x.folder = i.folder
-                 WHERE coalesce(x.release_id, x.folder) = ? AND i.disc_id IS NOT NULL
-                 ORDER BY i.disc_id",
-            )?
-            .query_map([key], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?,
-        (None, None) => bail!("give the album's key, or a source_disc id"),
-    };
-    if discs.is_empty() {
-        bail!("that album has no ripped discs on record to attach a note to");
-    }
-    let detail = format!("{note} (via MCP, {}'s token)", who.name);
-    let mut ids = Vec::new();
-    for d in discs {
-        conn.execute(
-            "INSERT INTO flag (disc_id, code, blocking, detail) VALUES (?, 'note', 0, ?)",
-            params![d, detail],
-        )?;
-        ids.push(conn.last_insert_rowid());
-    }
-    Ok(json!({ "added": ids.len(), "flag_ids": ids, "review": "/review?code=note" }))
+    conn.execute(
+        "INSERT INTO proposal (album, kind, reason, author) VALUES (?, 'note', ?, ?)",
+        params![key, note, author(who)],
+    )?;
+    let id = conn.last_insert_rowid();
+    fresh(conn, key)?;
+    Ok(json!({ "proposal": id, "card": "/review/cards" }))
 }
 
 /// A new token for `user` (an admin). Only its hash is stored, so this is the one chance
@@ -887,6 +1105,8 @@ mod tests {
                 "flags",
                 "source_disc",
                 "propose_covers",
+                "propose_match",
+                "propose_keep_tags",
                 "add_note"
             ]
         );
@@ -976,36 +1196,61 @@ mod tests {
     }
 
     #[test]
-    fn notes() {
+    fn proposals() {
         let conn = db();
         let (r, err) = tool(
             &conn,
             "add_note",
-            json!({ "key": "cd/diskid-a", "note": "Try release X" }),
+            json!({ "key": "cd/diskid-a", "note": "Photograph the booklet" }),
         );
         assert!(!err, "{r}");
-        assert_eq!(r["added"], 1);
-        let (r, _) = tool(
+        let (_, err) = tool(&conn, "add_note", json!({ "key": "nope", "note": "x" }));
+        assert!(err);
+        let (r, err) = tool(
             &conn,
-            "add_note",
-            json!({ "source_disc": 11, "note": "Re-rip track 2" }),
+            "propose_keep_tags",
+            json!({ "key": "cd/diskid-a", "reason": "Not in MusicBrainz" }),
         );
-        assert_eq!(r["added"], 1);
-        let (_, err) = tool(&conn, "add_note", json!({ "key": "rel-1", "note": "x" }));
-        assert!(err, "rel-1 has no source disc on record");
+        assert!(!err, "{r}");
+        let (r, err) = tool(
+            &conn,
+            "propose_keep_tags",
+            json!({ "key": "cd/diskid-a", "reason": "again" }),
+        );
+        assert!(err && r.as_str().unwrap().contains("already waiting"));
         let (_, err) = tool(
             &conn,
-            "add_note",
-            json!({ "key": "cd/diskid-a", "note": " " }),
+            "propose_keep_tags",
+            json!({ "key": "cd/diskid-a", "source_disc": 11, "reason": "x" }),
         );
-        assert!(err);
-        let detail: String = conn
-            .query_row(
-                "SELECT detail FROM flag WHERE code = 'note' AND disc_id = 10",
-                [],
-                |r| r.get(0),
-            )
+        assert!(err, "disc 11 isn't this album's");
+        let (_, err) = tool(
+            &conn,
+            "propose_keep_tags",
+            json!({ "key": "rel-1", "reason": "x" }),
+        );
+        assert!(err, "rel-1 has no ripped disc on record");
+        // Refused before asking MusicBrainz.
+        let (r, err) = tool(
+            &conn,
+            "propose_match",
+            json!({ "key": "cd/diskid-a", "release": "not an id", "reason": "x" }),
+        );
+        assert!(err && r.as_str().unwrap().contains("isn't a MusicBrainz release"));
+
+        let (al, _) = tool(&conn, "album", json!({ "key": "cd/diskid-a" }));
+        let kinds: Vec<&str> = al["proposals_waiting"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["note", "keep_tags"]);
+        let (s, _) = tool(&conn, "summary", json!({}));
+        assert_eq!(s["albums_with_proposals_waiting"], 1);
+        let author: String = conn
+            .query_row("SELECT author FROM proposal LIMIT 1", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(detail, "Try release X (via MCP, ann's token)");
+        assert_eq!(author, "Proposed through MCP with ann's token");
     }
 }
