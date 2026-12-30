@@ -21,7 +21,7 @@
     <a href="/rooms">Rooms</a>
     <a href="/playlists">Playlists</a>
     <a href="/history">History</a>
-    {% if user.admin %}<a href="/review">Review</a><a href="/users">Users</a>{% endif %}
+    {% if user.admin %}<a href="/review"{% if section == "review" %} aria-current="page"{% endif %}>Review</a><a href="/maintenance" class="nav-gear" title="Maintenance"{% if section == "maintenance" %} aria-current="page"{% endif %}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5v.2a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1h.2a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span class="visually-hidden">Maintenance</span></a>{% endif %}
   </nav>
   {% block guidepill %}{% set gp = guide_pill(user.id) %}{% if gp %}
   <span class="guide-pill"><a href="{{ gp.url }}" title="Albums waiting for an answer">&#9654; {{ gp.name }}: {% if gp.new %}{{ gp.new }} new · {% endif %}{{ gp.left }} to sort{% if gp.more %} · +{{ gp.more }} more{% endif %}</a>

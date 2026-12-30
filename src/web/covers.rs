@@ -1,4 +1,4 @@
-//! Review → Cards: one album at a time with something waiting for a yes or no, like a
+//! Review: the cards, one album at a time with something waiting for a yes or no, like a
 //! collection's guide (a progress bar; Approve, Reject or Later, with keys). That's
 //! covers found for albums without one (`khz covers`, the button here, or offered through
 //! the MCP endpoint) and fixes proposed through MCP: match the disc to a MusicBrainz
@@ -44,7 +44,7 @@ struct Choice {
 
 /// One line of a match card: your disc's track beside the release's.
 #[derive(Serialize, Default)]
-struct Row {
+pub(super) struct Row {
     n: usize,
     mine: String,
     mine_len: String,
@@ -63,6 +63,8 @@ struct Proposal {
     release_id: Option<String>,
     release: Value,
     rows: Vec<Row>,
+    /// Whether MusicBrainz has lengths for the release's tracks (a column otherwise empty).
+    theirs_lengths: bool,
     verdict: String,
 }
 
@@ -73,6 +75,8 @@ struct Card {
     artist: String,
     date: String,
     matched: bool,
+    /// Some disc of it has no cover (so the card offers one).
+    coverless: bool,
     /// Put off with Later.
     later: bool,
     thumb: Option<String>,
@@ -101,12 +105,12 @@ fn back_to(album: Option<&str>, msg: Result<String, String>) -> Response {
     if let Some(a) = album {
         q.push_str(&format!("&album={}", encode(a)));
     }
-    Redirect::to(&format!("/review/cards?{q}")).into_response()
+    Redirect::to(&format!("/review?{q}")).into_response()
 }
 
-/// The Covers page grew into Cards.
+/// Review → Covers grew into the cards, which are Review now.
 pub async fn old_page() -> Redirect {
-    Redirect::permanent("/review/cards")
+    Redirect::permanent("/review")
 }
 
 /// Albums (`a`): key, names, whether matched, whether a disc lacks a cover, and a
@@ -135,7 +139,7 @@ fn same_title(a: &str, b: &str) -> bool {
 }
 
 /// Your disc's tracks (title, seconds) beside the release's, and a one-line verdict.
-fn compare(mine: &[(String, Option<f64>)], release: &Value) -> (Vec<Row>, String) {
+pub(super) fn compare(mine: &[(String, Option<f64>)], release: &Value) -> (Vec<Row>, String) {
     let theirs: Vec<(String, Option<f64>)> = release["tracks"]
         .as_array()
         .map(|t| {
@@ -195,7 +199,10 @@ fn compare(mine: &[(String, Option<f64>)], release: &Value) -> (Vec<Row>, String
 }
 
 /// The library's tracks for a ripped disc: (title, seconds).
-fn disc_tracks(conn: &Connection, disc_id: i64) -> rusqlite::Result<Vec<(String, Option<f64>)>> {
+pub(super) fn disc_tracks(
+    conn: &Connection,
+    disc_id: i64,
+) -> rusqlite::Result<Vec<(String, Option<f64>)>> {
     conn.prepare(
         "SELECT coalesce(t.title, ''), t.samples, t.sample_rate FROM import i
          JOIN track t ON t.folder = i.folder
@@ -247,6 +254,7 @@ fn proposals(conn: &Connection, key: &str) -> anyhow::Result<Vec<Proposal>> {
                 _ => (Vec::new(), String::new()),
             };
             Ok(Proposal {
+                theirs_lengths: rows.iter().any(|r| !r.theirs_len.is_empty()),
                 id,
                 kind,
                 reason,
@@ -403,12 +411,26 @@ pub async fn page(
                 artist,
                 date,
                 matched,
+                coverless,
                 later,
                 choices,
             })
         }
     };
     let counts = counts(&conn)?;
+    let ctx = minijinja::context! {
+        user => Serde(&user), card => card.as_ref().map(Serde), counts => Serde(&counts),
+        section => "review", msg => flash.msg, err => flash.err,
+    };
+    Ok(app.render("review_cards.html", ctx)?.into_response())
+}
+
+/// Maintenance: the cover search (start it, see how it's going) and the flag list.
+pub async fn maintenance(State(app): State<Shared>, user: User) -> Result<Response, AppError> {
+    if !user.admin {
+        return Ok(forbidden());
+    }
+    let conn = app.db()?;
     let (total, unsearched, nothing): (i64, i64, i64) = conn.query_row(
         &format!(
             "SELECT count(*),
@@ -426,15 +448,18 @@ pub async fn page(
             ))
         },
     )?;
+    let flags: i64 = conn.query_row(
+        "SELECT count(DISTINCT disc_id) FROM flag WHERE resolved_at IS NULL",
+        [],
+        |r| r.get(0),
+    )?;
     let search = SEARCH.lock().unwrap_or_else(|p| p.into_inner()).clone();
     let ctx = minijinja::context! {
-        user => Serde(&user), card => card.as_ref().map(Serde), counts => Serde(&counts),
-        total, unsearched, nothing,
+        user => Serde(&user), section => "maintenance", total, unsearched, nothing, flags,
         searching => search.as_ref().is_some_and(|s| s.1),
         progress => search.map(|s| Serde(s.0)),
-        msg => flash.msg, err => flash.err,
     };
-    Ok(app.render("review_cards.html", ctx)?.into_response())
+    Ok(app.render("maintenance.html", ctx)?.into_response())
 }
 
 #[derive(Deserialize)]
@@ -456,7 +481,7 @@ pub async fn later(
          ON CONFLICT (album) DO UPDATE SET at = datetime('now')",
         [&f.album],
     )?;
-    Ok(Redirect::to("/review/cards").into_response())
+    Ok(Redirect::to("/review").into_response())
 }
 
 #[derive(Deserialize)]
@@ -477,7 +502,7 @@ pub async fn find(
     {
         let mut s = SEARCH.lock().unwrap_or_else(|p| p.into_inner());
         if s.as_ref().is_some_and(|s| s.1) {
-            return Ok(back(Err("Already looking.".into())));
+            return Ok(Redirect::to("/maintenance").into_response());
         }
         *s = Some((covers::Progress::default(), true));
     }
@@ -502,7 +527,7 @@ pub async fn find(
             }
         }
     });
-    Ok(Redirect::to("/review/cards").into_response())
+    Ok(Redirect::to("/maintenance").into_response())
 }
 
 /// Save a candidate as its album's cover.

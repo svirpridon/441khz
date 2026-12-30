@@ -117,14 +117,9 @@ pub async fn list(
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let proposals: i64 = conn.query_row(
-        "SELECT count(DISTINCT album) FROM proposal WHERE status = 'new'",
-        [],
-        |r| r.get(0),
-    )?;
     let ctx = minijinja::context! {
         user => Serde(&user), counts => Serde(&counts), code => &code, about => about(&code), rows => Serde(&rows),
-        proposals,
+        section => "maintenance",
     };
     Ok(app.render("review.html", ctx)?.into_response())
 }
@@ -278,7 +273,7 @@ pub async fn disc(
     let ctx = minijinja::context! {
         user => Serde(&user), id, folder, disc_in_folder, album, artist, discid, mb_album_id, toc_source, attach,
         flags => Serde(&flags), tracks => Serde(&tracks), candidates => Serde(&candidates),
-        imported, plan, fixes, open_blocking, msg => q.msg, err => q.err,
+        imported, plan, fixes, open_blocking, msg => q.msg, err => q.err, section => "maintenance",
     };
     Ok(app.render("review_disc.html", ctx)?.into_response())
 }

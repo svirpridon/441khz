@@ -135,9 +135,11 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/file/{*file}", get(split::file))
         .route("/api/split/{*file}", post(split::save))
         .route("/api/envelope/{*file}", get(split::envelope))
-        .route("/review", get(review::list))
-        .route("/review/cards", get(covers::page))
+        .route("/review", get(covers::page))
+        .route("/review/flags", get(review::list))
+        .route("/review/cards", get(covers::old_page))
         .route("/review/covers", get(covers::old_page))
+        .route("/maintenance", get(covers::maintenance))
         .route("/review/proposal/{id}", post(covers::decide))
         .route("/review/cards/later", post(covers::later))
         .route("/review/image/{id}", get(previews::get))
@@ -256,6 +258,7 @@ fn templates() -> Result<Environment<'static>> {
         "review.html",
         "review_disc.html",
         "review_cards.html",
+        "maintenance.html",
         "split.html",
         "edit.html",
         "collections.html",

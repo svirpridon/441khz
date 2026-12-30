@@ -4,8 +4,8 @@
 //!
 //! Callers send `Authorization: Bearer <token>` with a token from `khz user token <name>`;
 //! only admins' tokens work. The endpoint is meant for the LAN or a tailnet: the gateway
-//! doesn't pass `/mcp` (gateway.rs). Tools read, or propose: proposals wait on Review →
-//! Cards for a person to approve or reject, and nothing else changes the library.
+//! doesn't pass `/mcp` (gateway.rs). Tools read, or propose: proposals wait on Review
+//! (the cards) for a person to approve or reject, and nothing else changes the library.
 
 use super::review::about;
 use super::{AppError, Shared};
@@ -32,13 +32,14 @@ An album's key is its MusicBrainz release ID, or its library folder when it isn'
 disc came from, and proposals already waiting; `source_disc` shows a ripped disc as found. \
 To identify a disc, use its TOC (a MusicBrainz lookup URL is given), its tags and track \
 lengths. Then propose what you found: `propose_match` (a MusicBrainz release; check that \
-track order and lengths fit, since a different edition gets wrong titles), \
+track order and lengths fit, since a different edition gets wrong titles; the reply \
+says what the card's comparison will show, and the reason shouldn't claim more), \
 `propose_keep_tags` (nothing in MusicBrainz fits), `propose_covers` (images to pick from; a URL once rejected can't be offered again), \
 or `add_note` (anything else, such as what a person needs to do). Albums whose covers were \
 all rejected (`albums` filter covers_rejected) need a harder look (the artist's site, \
 Discogs, a store page); if nothing turns up, add a note saying so, which puts the album \
 back in front of a person to supply a cover themselves. Each becomes part of the \
-album's card on Review → Cards, where a person approves or rejects it; nothing changes \
+album's card on Review, where a person approves or rejects it; nothing changes \
 until then.";
 
 /// The admin a token belongs to.
@@ -211,7 +212,7 @@ fn tools() -> Value {
         },
         {
             "name": "propose_covers",
-            "description": "Offer cover images for an album without one. They wait on the album's card on Review → Cards, where a person picks one (or none); nothing changes until then. Give direct image URLs (about 500 px or larger), best first, each with where it came from.",
+            "description": "Offer cover images for an album without one. They wait on the album's card on Review, where a person picks one (or none); nothing changes until then. Give direct image URLs (about 500 px or larger), best first, each with where it came from.",
             "inputSchema": { "type": "object", "properties": {
                 "key": { "type": "string", "description": "The album's key (from albums)." },
                 "covers": { "type": "array", "maxItems": 12, "items": { "type": "object", "properties": {
@@ -749,7 +750,7 @@ fn propose_covers(conn: &Connection, args: &Value) -> Result<Value> {
     if added > 0 {
         fresh(conn, key)?;
     }
-    Ok(json!({ "added": added, "already_offered": covers.len() - added, "card": "/review/cards" }))
+    Ok(json!({ "added": added, "already_offered": covers.len() - added, "card": "/review" }))
 }
 
 /// Something new on a card put off with Later: it's asked in its turn again.
@@ -911,7 +912,9 @@ fn propose_match(conn: &Connection, who: &Caller, args: &Value) -> Result<Value>
     )?;
     let id = conn.last_insert_rowid();
     fresh(conn, key)?;
-    Ok(json!({ "proposal": id, "card": "/review/cards" }))
+    // What the card will say, so a reason doesn't promise what the comparison can't show.
+    let (_, verdict) = super::covers::compare(&super::covers::disc_tracks(conn, disc)?, &data);
+    Ok(json!({ "proposal": id, "card": "/review", "card_says": verdict }))
 }
 
 fn propose_keep_tags(conn: &Connection, who: &Caller, args: &Value) -> Result<Value> {
@@ -935,7 +938,7 @@ fn propose_keep_tags(conn: &Connection, who: &Caller, args: &Value) -> Result<Va
     )?;
     let id = conn.last_insert_rowid();
     fresh(conn, key)?;
-    Ok(json!({ "proposal": id, "card": "/review/cards" }))
+    Ok(json!({ "proposal": id, "card": "/review" }))
 }
 
 fn add_note(conn: &Connection, who: &Caller, args: &Value) -> Result<Value> {
@@ -955,7 +958,7 @@ fn add_note(conn: &Connection, who: &Caller, args: &Value) -> Result<Value> {
     )?;
     let id = conn.last_insert_rowid();
     fresh(conn, key)?;
-    Ok(json!({ "proposal": id, "card": "/review/cards" }))
+    Ok(json!({ "proposal": id, "card": "/review" }))
 }
 
 /// A new token for `user` (an admin). Only its hash is stored, so this is the one chance

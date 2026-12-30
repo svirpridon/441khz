@@ -58,7 +58,7 @@ pub async fn list(
             Ok(Account { id, name: r.get(1)?, admin: r.get(2)?, created_at: r.get(3)?, last_seen: r.get(4)?, me: id == user.id })
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let ctx = minijinja::context! { user => Serde(&user), accounts => Serde(&accounts), msg => f.msg, err => f.err };
+    let ctx = minijinja::context! { user => Serde(&user), accounts => Serde(&accounts), msg => f.msg, err => f.err, section => "maintenance" };
     Ok(app.render("users.html", ctx)?.into_response())
 }
 

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Users · 441khz{% endblock %}
 {% block main %}
+<p class="crumb"><a href="/maintenance">Maintenance</a></p>
 <div class="bar"><h1>Users <span class="count">{{ accounts|length }}</span></h1></div>
 {% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
 {% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}

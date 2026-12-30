@@ -1,4 +1,4 @@
-//! Copies of the images waiting on Review → Cards (covers offered, and the release covers
+//! Copies of the images waiting on Review (the cards) (covers offered, and the release covers
 //! on match proposals), kept in the database while they wait. The Cover Art Archive can
 //! take seconds per image, too slow to choose by; so each is fetched once in the
 //! background, as it is (a cover offered is the full image that Use this saves), and

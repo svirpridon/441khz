@@ -1,19 +1,14 @@
 {% extends "base.html" %}
-{% block title %}Cards · Review · 441khz{% endblock %}
+{% block title %}Review · 441khz{% endblock %}
 {% block main %}
-{# While a cover search runs, the page refreshes itself (not while a control has focus). #}
-<div class="guide" id="cards"{% if searching %} hx-get="/review/cards{% if card %}?album={{ card.key|q }}{% endif %}" hx-trigger="every 3s [!this.contains(document.activeElement)]" hx-select="#cards" hx-target="this" hx-swap="outerHTML"{% endif %}>
-  <div class="bar"><h1>Cards</h1> <a href="/review" class="hint">Back to Review</a></div>
-  {% set done = counts.approved + counts.rejected %}
-  <div class="g-progress" title="{{ counts.approved }} approved, {{ counts.rejected }} rejected, {{ counts.later }} later, {{ counts.left }} to go">
-    <div class="g-bar"><span class="in" style="width: {{ (counts.approved * 100 / (counts.total or 1))|round(2) }}%"></span><span class="no" style="width: {{ (counts.rejected * 100 / (counts.total or 1))|round(2) }}%"></span><span class="later" style="width: {{ (counts.later * 100 / (counts.total or 1))|round(2) }}%"></span></div>
-    <span class="hint"><strong>{{ (done * 100 / (counts.total or 1))|round|int }}% done</strong> · {{ done }} of {{ counts.total }} cards · {{ counts.approved }} approved · {{ counts.rejected }} rejected · {{ counts.later }} later · {{ counts.left }} to go</span>
-  </div>
-  {% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
+<div class="guide" id="cards">
+  <h1 class="visually-hidden">Review</h1>
+  {# What just happened: a corner toast that fades by itself. Errors stay on the page. #}
+  {% if msg %}<div class="flash-toast" role="status">{{ msg }}</div>{% endif %}
   {% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
 
   {% if not card %}
-  {% if not searching %}<p class="empty">All caught up: nothing is waiting. Proposals made through MCP, and covers a search finds, show up here.</p>{% endif %}
+  <p class="empty">All caught up: nothing is waiting. Proposals made through MCP, and covers a search finds (Maintenance), show up here.</p>
   {% else %}
   <article class="g-album">
     {% if card.thumb %}<img src="{{ card.thumb }}" alt="Cover of {{ card.title }}" class="g-cover">{% else %}<div class="g-cover nocover" aria-hidden="true">?</div>{% endif %}
@@ -32,13 +27,13 @@
           </div>
         </div>
         <table class="cmp">
-          <thead><tr><th>#</th><th>Your disc</th><th></th><th>This release</th><th></th></tr></thead>
+          <thead><tr><th>#</th><th>Your disc</th><th></th><th>This release</th>{% if p.theirs_lengths %}<th></th>{% endif %}</tr></thead>
           <tbody>
             {% for r in p.rows %}
             <tr{% if r.len_off or r.title_off %} class="differs"{% endif %}>
               <td>{{ r.n }}</td>
               <td{% if r.title_off %} class="off"{% endif %}>{{ r.mine }}</td><td class="len{% if r.len_off %} off{% endif %}">{{ r.mine_len }}</td>
-              <td{% if r.title_off %} class="off"{% endif %}>{{ r.theirs }}</td><td class="len{% if r.len_off %} off{% endif %}">{{ r.theirs_len }}</td>
+              <td{% if r.title_off %} class="off"{% endif %}>{{ r.theirs }}</td>{% if p.theirs_lengths %}<td class="len{% if r.len_off %} off{% endif %}">{{ r.theirs_len }}</td>{% endif %}
             </tr>
             {% endfor %}
           </tbody>
@@ -61,6 +56,8 @@
 
       {# Y picks the first cover when there's no proposal to answer. #}
       {% set y = not card.proposals %}
+      {# Only when there's a cover to pick, or the album still needs one. #}
+      {% if card.choices or card.coverless %}
       <section class="proposal p-covers">
         <h3>{% if card.choices %}Covers{% else %}Cover{% endif %}</h3>
         <ul class="ca-choices">
@@ -96,6 +93,7 @@
           {% endif %}
         </ul>
       </section>
+      {% endif %}
 
       <form method="post" action="/review/cards/later" class="g-decide">
         <input type="hidden" name="album" value="{{ card.key }}">
@@ -105,25 +103,20 @@
   </article>
   {% endif %}
 
-  <div class="covers-status">
-    {% if searching %}
-    <p role="status">Looking for covers… {{ progress.done }} of {{ progress.total }} albums, {{ progress.found }} with something new.</p>
-    {% else %}
-    {% if progress %}<p class="hint" role="status">Last cover search: {{ progress.done }} of {{ progress.total }} albums, {{ progress.found }} with something new{% if progress.errors %}, {{ progress.errors }} failed{% endif %}{% if progress.skipped %}, {{ progress.skipped }} left because MusicBrainz search was busy{% endif %}{% if progress.errors or progress.skipped %} (tried again next time){% endif %}.</p>{% endif %}
-    <form method="post" action="/review/covers/find" class="inline">
-      {% if unsearched %}
-      <button type="submit" class="small">Look for covers in the Cover Art Archive ({{ unsearched }} album{% if unsearched != 1 %}s{% endif %} not searched yet)</button>
-      {% else %}
-      <input type="hidden" name="again" value="1">
-      <button type="submit" class="small" title="The Cover Art Archive gains covers over time">Search the Cover Art Archive again</button>
-      {% endif %}
-    </form>
-    <span class="hint">{{ total }} album{% if total != 1 %}s{% endif %} without a cover{% if nothing %}, {{ nothing }} searched with nothing found{% endif %}.</span>
-    {% endif %}
+  {% set done = counts.approved + counts.rejected %}
+  <div class="g-progress g-progress-end" title="{{ counts.approved }} approved, {{ counts.rejected }} rejected, {{ counts.later }} later, {{ counts.left }} to go">
+    <div class="g-bar"><span class="in" style="width: {{ (counts.approved * 100 / (counts.total or 1))|round(2) }}%"></span><span class="no" style="width: {{ (counts.rejected * 100 / (counts.total or 1))|round(2) }}%"></span><span class="later" style="width: {{ (counts.later * 100 / (counts.total or 1))|round(2) }}%"></span></div>
+    <span class="hint"><strong>{{ (done * 100 / (counts.total or 1))|round|int }}% done</strong> · {{ done }} of {{ counts.total }} cards · {{ counts.approved }} approved · {{ counts.rejected }} rejected · {{ counts.later }} later · {{ counts.left }} to go</span>
   </div>
 </div>
 <script src="/static/cover.js"></script>
 <script>
+  // The message has been shown: drop it from the address, so a reload doesn't repeat it.
+  if (/[?&](msg|err)=/.test(location.search)) {
+    const u = new URL(location.href);
+    u.searchParams.delete("msg"); u.searchParams.delete("err");
+    history.replaceState(history.state, "", u);
+  }
   // Y / X / L / 1–9 click the buttons marked data-key (a space-separated list). One listener per session.
   if (!window.__khzCardKeys) {
     window.__khzCardKeys = true;

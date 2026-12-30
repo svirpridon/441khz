@@ -1,18 +1,19 @@
 {% extends "base.html" %}
-{% block title %}Review · 441khz{% endblock %}
+{% block title %}Flags · Maintenance · 441khz{% endblock %}
 {% block main %}
-<div class="bar"><h1>Review</h1> <a href="/review/cards">Cards{% if proposals %} <span class="count">{{ proposals }}</span>{% endif %} →</a></div>
+<p class="crumb"><a href="/maintenance">Maintenance</a></p>
+<div class="bar"><h1>Flags</h1></div>
 {% if not counts %}
 <p class="empty">Nothing to review. Every disc is settled.</p>
 {% else %}
 <nav class="codes" aria-label="Flags">
   {% for c in counts %}
-  <a href="/review?code={{ c.code }}" class="code {% if c.blocking %}blocking{% else %}advisory{% endif %}"{% if c.code == code %} aria-current="true"{% endif %}>
+  <a href="/review/flags?code={{ c.code }}" class="code {% if c.blocking %}blocking{% else %}advisory{% endif %}"{% if c.code == code %} aria-current="true"{% endif %}>
     {{ c.code|replace("_", " ") }} <span class="count">{{ c.discs }}</span>
   </a>
   {% endfor %}
 </nav>
-<p class="about">{{ about }}{% if code == "no_cover" %} <a href="/review/cards">Find covers for them →</a>{% endif %}</p>
+<p class="about">{{ about }}{% if code == "no_cover" %} <a href="/maintenance">Look for covers →</a>{% endif %}</p>
 <ul class="review-rows">
   {% for r in rows %}
   <li>
