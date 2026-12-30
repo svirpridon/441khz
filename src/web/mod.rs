@@ -2,6 +2,7 @@
 //! persistent player; templates and static files are compiled into the binary.
 
 mod auth;
+mod covers;
 mod edit;
 mod events;
 mod gateway;
@@ -132,6 +133,10 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/api/split/{*file}", post(split::save))
         .route("/api/envelope/{*file}", get(split::envelope))
         .route("/review", get(review::list))
+        .route("/review/covers", get(covers::page))
+        .route("/review/covers/find", post(covers::find))
+        .route("/review/covers/none", post(covers::none))
+        .route("/review/covers/{id}/use", post(covers::use_one))
         .route("/review/{id}", get(review::disc))
         .route("/review/{id}/match", post(review::do_match))
         .route("/review/{id}/keep", post(review::keep))
@@ -241,6 +246,7 @@ fn templates() -> Result<Environment<'static>> {
         "search.html",
         "review.html",
         "review_disc.html",
+        "review_covers.html",
         "split.html",
         "edit.html",
         "collections.html",

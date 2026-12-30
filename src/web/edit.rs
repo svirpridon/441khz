@@ -272,7 +272,7 @@ pub async fn save(
 
 /// An image from the web: the URL itself, or, when it's a web page (an album's store page),
 /// the image the page declares for sharing (`og:image` / `twitter:image`). One hop only.
-fn fetch_image(url: &str) -> anyhow::Result<Vec<u8>> {
+pub(super) fn fetch_image(url: &str) -> anyhow::Result<Vec<u8>> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(20)))
         .http_status_as_error(false)
@@ -370,8 +370,54 @@ fn image_ext(b: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// A new cover for every disc of the album: written as `cover.<ext>`, other `cover.*`
-/// files removed, `no_cover` flags closed.
+/// Save `bytes` (a JPEG, PNG or WebP image) as the cover of every disc of the album:
+/// written as `cover.<ext>`, other `cover.*` files removed, `no_cover` flags closed.
+/// Blocking; takes the writer lock.
+pub(super) fn save_cover(app: &super::App, key: &str, bytes: &[u8]) -> anyhow::Result<String> {
+    if bytes.len() > MAX_COVER {
+        anyhow::bail!("That image is over 20 MB.");
+    }
+    let Some(ext) = image_ext(bytes) else {
+        anyhow::bail!("Use a JPEG, PNG or WebP image.");
+    };
+    let _guard = app.writer.lock().unwrap_or_else(|p| p.into_inner());
+    let mut conn = app.db()?;
+    let fs: Vec<String> = folders(&conn, key)?.into_iter().map(|f| f.0).collect();
+    if fs.is_empty() {
+        anyhow::bail!("No such album.");
+    }
+    for folder in &fs {
+        let dir = app.cfg.library.join(folder);
+        if !dir.starts_with(&app.cfg.library) {
+            anyhow::bail!("{folder} is outside the library");
+        }
+        for e in std::fs::read_dir(&dir)? {
+            let p = e?.path();
+            if p.file_stem().is_some_and(|s| s == "cover")
+                && p.extension().is_some_and(|x| x != ext)
+            {
+                std::fs::remove_file(p)?;
+            }
+        }
+        let tmp = dir.join(format!("cover.{ext}.tmp"));
+        std::fs::write(&tmp, bytes)?;
+        std::fs::rename(&tmp, dir.join(format!("cover.{ext}")))?;
+        conn.execute(
+            "UPDATE flag SET resolved_at = datetime('now'), resolution = 'fixed'
+             WHERE code = 'no_cover' AND resolved_at IS NULL
+               AND disc_id IN (SELECT disc_id FROM import WHERE folder = ?)",
+            params![folder],
+        )?;
+    }
+    scan::rescan(&app.cfg, &mut conn, &fs)?;
+    Ok(format!(
+        "New cover saved for {} disc{}.",
+        fs.len(),
+        if fs.len() == 1 { "" } else { "s" }
+    ))
+}
+
+/// A new cover for every disc of the album, uploaded, pasted or linked.
 pub async fn cover(
     State(app): State<Shared>,
     user: User,
@@ -406,48 +452,8 @@ pub async fn cover(
             ));
         }
     };
-    if bytes.len() > MAX_COVER {
-        return Ok(back(&key, Err("That image is over 20 MB.".into())));
-    }
-    let Some(ext) = image_ext(&bytes) else {
-        return Ok(back(&key, Err("Use a JPEG, PNG or WebP image.".into())));
-    };
     let k2 = key.clone();
-    let result = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
-        let _guard = app.writer.lock().unwrap_or_else(|p| p.into_inner());
-        let mut conn = app.db()?;
-        let fs: Vec<String> = folders(&conn, &k2)?.into_iter().map(|f| f.0).collect();
-        for folder in &fs {
-            let dir = app.cfg.library.join(folder);
-            if !dir.starts_with(&app.cfg.library) {
-                anyhow::bail!("{folder} is outside the library");
-            }
-            for e in std::fs::read_dir(&dir)? {
-                let p = e?.path();
-                if p.file_stem().is_some_and(|s| s == "cover")
-                    && p.extension().is_some_and(|x| x != ext)
-                {
-                    std::fs::remove_file(p)?;
-                }
-            }
-            let tmp = dir.join(format!("cover.{ext}.tmp"));
-            std::fs::write(&tmp, &bytes)?;
-            std::fs::rename(&tmp, dir.join(format!("cover.{ext}")))?;
-            conn.execute(
-                "UPDATE flag SET resolved_at = datetime('now'), resolution = 'fixed'
-                 WHERE code = 'no_cover' AND resolved_at IS NULL
-                   AND disc_id IN (SELECT disc_id FROM import WHERE folder = ?)",
-                params![folder],
-            )?;
-        }
-        scan::rescan(&app.cfg, &mut conn, &fs)?;
-        Ok(format!(
-            "New cover saved for {} disc{}.",
-            fs.len(),
-            if fs.len() == 1 { "" } else { "s" }
-        ))
-    })
-    .await?;
+    let result = tokio::task::spawn_blocking(move || save_cover(&app, &k2, &bytes)).await?;
     Ok(back(&key, result.map_err(|e| format!("{e:#}"))))
 }
 

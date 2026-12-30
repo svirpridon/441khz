@@ -363,6 +363,26 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE sonos_link ADD COLUMN sid INTEGER;
     ALTER TABLE sonos_link ADD COLUMN serial INTEGER;
     "#,
+    // 22: covers found for albums without one (`khz covers`, Review → Covers), waiting for
+    // a yes or no. An album is `coalesce(release_id, folder)`, as on its page.
+    r#"
+    CREATE TABLE cover_candidate (
+        id         INTEGER PRIMARY KEY,
+        album      TEXT NOT NULL,
+        url        TEXT NOT NULL,              -- the image to save (about 1200 px)
+        thumb      TEXT NOT NULL,              -- a small one for the review page
+        source     TEXT NOT NULL,              -- release | release_group | other_release | search
+        note       TEXT NOT NULL,              -- where it came from, in words
+        status     TEXT NOT NULL DEFAULT 'new', -- new | used | rejected
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE (album, url)
+    );
+    CREATE TABLE cover_search (
+        album       TEXT PRIMARY KEY,
+        searched_at TEXT NOT NULL DEFAULT (datetime('now')),
+        found       INTEGER NOT NULL
+    );
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

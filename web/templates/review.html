@@ -12,7 +12,7 @@
   </a>
   {% endfor %}
 </nav>
-<p class="about">{{ about }}</p>
+<p class="about">{{ about }}{% if code == "no_cover" %} <a href="/review/covers">Find covers for them →</a>{% endif %}</p>
 <ul class="review-rows">
   {% for r in rows %}
   <li>

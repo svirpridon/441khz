@@ -1,4 +1,5 @@
 mod config;
+mod covers;
 mod db;
 mod dj;
 mod identify;
@@ -85,6 +86,17 @@ enum Command {
     /// Manage web logins.
     #[command(subcommand)]
     User(UserCommand),
+    /// Look for covers for albums without one (Cover Art Archive: the release, its release
+    /// group, other releases of it; a name search for unmatched albums). Found covers wait
+    /// on Review → Covers; nothing is applied here.
+    Covers {
+        /// Stop after this many albums.
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Search albums searched before, too.
+        #[arg(long)]
+        again: bool,
+    },
     /// Make a key for this home to connect to the gateway (docs/deploy.md). Prints the key, for
     /// KHZ_GATEWAY_KEY, and its hash, for the gateway's HOME_KEYS secret.
     GatewayKey {
@@ -280,6 +292,24 @@ fn main() -> Result<()> {
         Command::Serve { listen } => {
             drop(conn);
             tokio::runtime::Runtime::new()?.block_on(web::serve(cfg, &listen))?;
+        }
+        Command::Covers { limit, again } => {
+            let mut albums = covers::todo(&conn, again)?;
+            albums.truncate(limit.unwrap_or(usize::MAX));
+            let mut mb = mb::Mb::new();
+            let mut caa = covers::Caa::new();
+            let p = covers::run(&conn, &mut mb, &mut caa, &albums, |p, a| {
+                eprintln!("[{}/{}] {} — {}", p.done, p.total, a.artist, a.title);
+            })?;
+            println!(
+                "searched {} albums: {} with new covers to review, {} failed and {} skipped (MusicBrainz search busy): try those later; {} Cover Art Archive and {} MusicBrainz requests",
+                p.done - p.skipped,
+                p.found,
+                p.errors,
+                p.skipped,
+                caa.requests,
+                mb.requests
+            );
         }
         Command::GatewayKey { home } => {
             let (key, hash) = web::new_gateway_key(&home)?;

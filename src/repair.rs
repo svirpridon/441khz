@@ -244,20 +244,6 @@ fn search(
     album: &str,
     artist: Option<&str>,
 ) -> Result<Vec<String>> {
-    let clean = |s: &str| -> String {
-        s.chars()
-            .map(|c| {
-                if "+-&|!(){}[]^\"~*?:\\/_".contains(c) {
-                    ' '
-                } else {
-                    c
-                }
-            })
-            .collect::<String>()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
     let mut q = format!("release:\"{}\"", clean(album));
     if let Some(a) = artist.filter(|a| !matching::norm(a).starts_with("various")) {
         q.push_str(&format!(" AND artist:\"{}\"", clean(a)));
@@ -271,7 +257,8 @@ fn search(
         .collect())
 }
 
-fn encode(s: &str) -> String {
+/// Percent-encode for a URL query value.
+pub fn encode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
@@ -280,6 +267,22 @@ fn encode(s: &str) -> String {
             _ => format!("%{b:02X}"),
         })
         .collect()
+}
+
+/// Text for a quoted MusicBrainz (Lucene) search term: operators become spaces.
+pub fn clean(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if "+-&|!(){}[]^\"~*?:\\/_".contains(c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Assign files to medium tracks (best title + length first, each used once) and keep
