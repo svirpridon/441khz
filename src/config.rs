@@ -12,6 +12,9 @@ pub struct Config {
     /// Where Sonos speakers fetch audio and covers from: this server's LAN address, e.g.
     /// `http://10.0.0.4:4410` (no trailing slash). Unset = no Sonos.
     pub speaker_url: Option<String>,
+    /// The gateway to connect to (`wss://…`, see docs/deploy.md) and this home's key for it.
+    /// Both unset = no gateway.
+    pub gateway: Option<(String, String)>,
 }
 
 impl Config {
@@ -25,6 +28,16 @@ impl Config {
                 .ok()
                 .map(|u| u.trim().trim_end_matches('/').to_string())
                 .filter(|u| !u.is_empty()),
+            gateway: match (
+                std::env::var("KHZ_GATEWAY_URL"),
+                std::env::var("KHZ_GATEWAY_KEY"),
+            ) {
+                (Ok(u), Ok(k)) if !u.trim().is_empty() && !k.trim().is_empty() => Some((
+                    u.trim().trim_end_matches('/').to_string(),
+                    k.trim().to_string(),
+                )),
+                _ => None,
+            },
         }
     }
 

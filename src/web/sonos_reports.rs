@@ -1,7 +1,9 @@
-//! Sonos play reports: the portal's "Reporting endpoint" is `<public base>/smapi/v2.1`, so
-//! speakers `POST /smapi/v2.1/timePlayed` with JSON. We ask (in every reply) for a report
-//! as each song starts, then get one `final` report when it stops. These become the same
-//! events the web player sends, with source `sonos`:
+//! Sonos play reports: the portal's "Reporting endpoint" is
+//! `<public base>/smapi/reporting/v2.3`, so speakers `POST …/reporting/v2.3/timePlayed`
+//! with JSON (any `/smapi/…/timePlayed` outside `radio/` is taken, so older settings still
+//! work). We ask (in every reply) for a report as each song starts, then get one `final`
+//! report when it stops. These become the same events the web player sends, with source
+//! `sonos`:
 //!
 //! - the first report for a song → `start` (dated back by `timeSincePlaybackMillis`);
 //! - `final` with `skip` and more than 10 s left → `skip` at that position;
@@ -204,7 +206,8 @@ pub(super) fn ingest(
     ))
 }
 
-/// `POST /smapi/<version>/timePlayed`; `/smapi/radio/…` is the cloud queue.
+/// `POST /smapi/reporting/<version>/timePlayed` (or any other `…/timePlayed`);
+/// `/smapi/radio/…` is the cloud queue.
 pub async fn post(
     State(app): State<Shared>,
     Path(rest): Path<String>,

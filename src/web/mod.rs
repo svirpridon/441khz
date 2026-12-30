@@ -4,6 +4,7 @@
 mod auth;
 mod edit;
 mod events;
+mod gateway;
 mod guide;
 mod library;
 mod lists;
@@ -22,6 +23,7 @@ mod stream;
 mod users;
 
 pub use auth::set_password;
+pub use gateway::new_key as new_gateway_key;
 
 use crate::config::Config;
 use crate::db;
@@ -157,7 +159,10 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/logout", post(auth::logout))
         .route("/static/{name}", get(static_file))
         .layer(axum::middleware::map_response(no_store_html))
-        .with_state(app);
+        .with_state(app.clone());
+    if let Some((url, key)) = app.cfg.gateway.clone() {
+        tokio::spawn(gateway::run(router.clone(), url, key));
+    }
     let listener = tokio::net::TcpListener::bind(listen).await?;
     eprintln!("441khz listening on http://{listen}");
     axum::serve(listener, router)

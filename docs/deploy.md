@@ -48,6 +48,9 @@ systemctl --user enable --now podman-restart.service
 | `KHZ_DATA_DIR` | `./data` | Host folder for the database and the thumbnail cache; mounted at `/data`. Back it up: it holds logins, collections, decisions and (from Phase 3) listening history. |
 | `KHZ_LISTEN` | `0.0.0.0:4410` | Where the server listens. Use `127.0.0.1:4410` if Traefik runs on this host, so nothing reaches it except through Traefik. |
 | `KHZ_MB_CONTACT` | project URL | MusicBrainz contact (email or URL) in the User-Agent. |
+| `KHZ_SPEAKER_URL` | (none) | Sonos: this server's LAN address, which speakers stream audio and covers from (e.g. `http://192.168.1.10:4410`). Unset = no Sonos. |
+| `KHZ_GATEWAY_URL` | (none) | The gateway to connect out to (e.g. `wss://gateway.441khz.net`); see below. |
+| `KHZ_GATEWAY_KEY` | (none) | This home's key for the gateway, from `khz gateway-key <home>`. Keep it secret. |
 
 The database stores paths relative to the music folder and the library, so the same
 `data/` works from the container (`/music`) and from a host binary (`/srv/music`).
@@ -107,7 +110,28 @@ http:
           interval: 30s
 ```
 
-Everything is LAN/VPN-only for now. Phase 5 adds a second router for `/smapi` without
-the allow-list, because Sonos reaches it from its cloud; that path has its own auth.
+Everything is LAN/VPN-only. Sonos, which calls from its cloud, reaches the server
+through the gateway instead (next section), so nothing needs to be open to the internet.
+
+## The gateway (Sonos from the internet)
+
+Sonos speakers and the Sonos app call the music service from Sonos's cloud. Rather than
+opening a port, the server keeps a WebSocket open *out* to a small Cloudflare Worker
+(the separate `441khz-cloudflare` repo), and the Worker passes requests for the Sonos paths (`/smapi`, `/sonos`,
+`/login`, `/static`) down it. Nothing else is reachable that way. Audio and covers still
+go straight from the server to the speakers on the LAN.
+
+1. Make a key for this home: `podman-compose run --rm khz gateway-key home`. It prints
+   `KHZ_GATEWAY_KEY=…` and the key's hash.
+2. In the Worker's repo, give it the hash (comma-separate several homes' hashes):
+   `npx wrangler secret put HOME_KEYS`.
+3. Deploy it: `npm install && npm run deploy` (Node from `mise`). Its `wrangler.jsonc`
+   names the account, the address (`gateway.441khz.net`) and `DEFAULT_HOME`, the home
+   public traffic goes to.
+4. Set `KHZ_GATEWAY_URL=wss://gateway.441khz.net` and `KHZ_GATEWAY_KEY` in `.env` and
+   restart. The log says `gateway: connected to …`, and `https://gateway.441khz.net/healthz`
+   answers `ok`.
+5. In the Sonos developer portal, point the endpoints at the gateway's address: SOAP
+   `/smapi`, reporting `/smapi/reporting/v2.3`, radio `/smapi/radio/v2.3`.
 
 `/healthz` answers without a login: `ok` when the database opens, 503 otherwise.
