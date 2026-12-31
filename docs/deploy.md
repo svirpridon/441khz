@@ -133,7 +133,7 @@ Authelia.
 
 `/mcp` is a Model Context Protocol endpoint for an assistant such as Claude Code. It can
 read the library and its flags, and propose fixes: a MusicBrainz match, keeping a disc's
-own tags, covers to pick from, or a note. Each waits on Review, a card per album, for you
+own tags, covers to pick from, or a note. Each waits on Review (under the gear), a card per album, for you
 to approve or reject; nothing changes until then. It needs an admin's API token, and the gateway never
 passes it, so it's reachable only on your network (or tailnet).
 
@@ -203,6 +203,9 @@ opening a port, the server keeps a WebSocket open *out* to a small Cloudflare Wo
 `/thumb`) down it. Nothing else is
 reachable that way. Audio still goes straight from the server to the speakers on the LAN;
 covers go through the gateway because the Sonos app only loads them over HTTPS.
+The web UI's Sonos tab (`/speakers`: grouping speakers, play/pause, starting a station)
+is deliberately not one of those paths: it works only on your network. `/sonos` is the
+account-linking page the Sonos app opens, which is why that prefix passes.
 
 One gateway serves many 441khz servers (yours, a friend's, one for trying things), and
 nobody names them. A key (`HOME_KEYS`) only decides who may use the gateway; one person's
