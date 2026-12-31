@@ -179,6 +179,156 @@ pub async fn create(
     }
 }
 
+/// Is `track` covered by one of `picks`? A pick of `<folder>/07` covers its segments.
+fn covered(track: &str, picks: &[String]) -> bool {
+    picks.iter().any(|p| {
+        track == p
+            || track
+                .strip_prefix(p.as_str())
+                .is_some_and(|rest| rest.starts_with('.'))
+    })
+}
+
+/// An album's tracks, its collection state: in it at all, and its picks (empty = all).
+struct AlbumState {
+    key: String,
+    tracks: Vec<String>,
+    member: bool,
+    picks: Vec<String>,
+}
+
+fn album_state(conn: &Connection, coll: i64, key: &str) -> rusqlite::Result<AlbumState> {
+    let tracks: Vec<String> = conn
+        .prepare(
+            "SELECT t.id FROM track t JOIN disc d ON d.folder = t.folder
+             WHERE coalesce(d.release_id, d.folder) = ? ORDER BY d.medium, d.folder, t.position, t.segment",
+        )?
+        .query_map([key], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let member = conn
+        .query_row(
+            "SELECT 1 FROM collection_album WHERE collection_id = ? AND album_key = ?",
+            params![coll, key],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    let mut picks: Vec<String> = conn
+        .prepare("SELECT track_id FROM collection_pick WHERE collection_id = ? AND album_key = ?")?
+        .query_map(params![coll, key], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    // Picks whose track has gone don't count; none left is the whole album.
+    picks.retain(|p| tracks.iter().any(|t| covered(t, std::slice::from_ref(p))));
+    Ok(AlbumState {
+        key: key.to_string(),
+        tracks,
+        member,
+        picks,
+    })
+}
+
+/// Make the album's picks exactly `picks` (empty: the whole album).
+fn set_picks(conn: &Connection, coll: i64, key: &str, picks: &[&String]) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM collection_pick WHERE collection_id = ? AND album_key = ?",
+        params![coll, key],
+    )?;
+    for p in picks {
+        conn.execute(
+            "INSERT OR IGNORE INTO collection_pick (collection_id, album_key, track_id) VALUES (?, ?, ?)",
+            params![coll, key, p],
+        )?;
+    }
+    Ok(())
+}
+
+/// Ticked tracks, grouped by album (in the order first seen).
+fn by_album(conn: &Connection, tracks: &[&str]) -> rusqlite::Result<Vec<(String, Vec<String>)>> {
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for t in tracks {
+        let key: Option<String> = conn
+            .query_row(
+                "SELECT coalesce(d.release_id, d.folder) FROM track t JOIN disc d ON d.folder = t.folder WHERE t.id = ?",
+                [t],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(key) = key else { continue };
+        match out.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, v)) => v.push(t.to_string()),
+            None => out.push((key, vec![t.to_string()])),
+        }
+    }
+    Ok(out)
+}
+
+/// Add some tracks of albums to a collection. An album not in it joins with those
+/// tracks only; one with picks gains them; one that's whole stays whole. Ticking every
+/// track makes it whole. Returns (tracks added, albums already whole).
+fn add_tracks(conn: &Connection, coll: i64, tracks: &[&str]) -> rusqlite::Result<(usize, usize)> {
+    let (mut added, mut whole) = (0, 0);
+    for (key, ticked) in by_album(conn, tracks)? {
+        let st = album_state(conn, coll, &key)?;
+        if st.member && st.picks.is_empty() {
+            whole += 1;
+            continue;
+        }
+        let before: Vec<&String> = st
+            .tracks
+            .iter()
+            .filter(|t| st.member && covered(t, &st.picks))
+            .collect();
+        let mut picks: Vec<String> = st.picks.clone();
+        picks.extend(ticked);
+        let after: Vec<&String> = st.tracks.iter().filter(|t| covered(t, &picks)).collect();
+        added += after.len() - before.len();
+        if !st.member {
+            conn.execute(
+                "INSERT INTO collection_album (collection_id, album_key) VALUES (?, ?)",
+                params![coll, st.key],
+            )?;
+        }
+        if after.len() == st.tracks.len() {
+            set_picks(conn, coll, &st.key, &[])?;
+        } else {
+            set_picks(conn, coll, &st.key, &after)?;
+        }
+    }
+    Ok((added, whole))
+}
+
+/// Take some tracks of albums out of a collection: a whole album keeps the other
+/// tracks; with none left, the album leaves. Returns the number of tracks taken out.
+fn remove_tracks(conn: &Connection, coll: i64, tracks: &[&str]) -> rusqlite::Result<usize> {
+    let mut removed = 0;
+    for (key, ticked) in by_album(conn, tracks)? {
+        let st = album_state(conn, coll, &key)?;
+        if !st.member {
+            continue;
+        }
+        let now: Vec<&String> = st
+            .tracks
+            .iter()
+            .filter(|t| st.picks.is_empty() || covered(t, &st.picks))
+            .collect();
+        let left: Vec<&String> = now
+            .iter()
+            .copied()
+            .filter(|t| !ticked.contains(t))
+            .collect();
+        removed += now.len() - left.len();
+        if left.is_empty() {
+            conn.execute(
+                "DELETE FROM collection_album WHERE collection_id = ? AND album_key = ?",
+                params![coll, st.key],
+            )?;
+        } else if left.len() < now.len() {
+            set_picks(conn, coll, &st.key, &left)?;
+        }
+    }
+    Ok(removed)
+}
+
 /// `collection` (an id, or `new` with `new_name`), `album` (repeated), `back`.
 pub async fn add(
     State(app): State<Shared>,
@@ -191,9 +341,14 @@ pub async fn add(
         .filter(|(k, _)| k == "album")
         .map(|(_, v)| v.as_str())
         .collect();
+    let tracks: Vec<&str> = fields
+        .iter()
+        .filter(|(k, _)| k == "track")
+        .map(|(_, v)| v.as_str())
+        .collect();
     let back_to = get("back");
-    if albums.is_empty() {
-        return Ok(back(back_to, Err("Tick some albums first.".into())));
+    if albums.is_empty() && tracks.is_empty() {
+        return Ok(back(back_to, Err("Tick something first.".into())));
     }
     let conn = app.db()?;
     let id = match get("collection") {
@@ -211,6 +366,19 @@ pub async fn add(
     };
     if !c.editable {
         return Ok(forbidden());
+    }
+    if !tracks.is_empty() {
+        let (added, whole) = add_tracks(&conn, id, &tracks)?;
+        let msg = if added == 0 && whole > 0 {
+            format!("{} already has the whole album.", c.name)
+        } else {
+            format!(
+                "Added {added} track{} to {}.",
+                if added == 1 { "" } else { "s" },
+                c.name
+            )
+        };
+        return Ok(back(back_to, Ok(msg)));
     }
     let mut added = 0;
     for a in &albums {
@@ -245,6 +413,22 @@ pub async fn remove(
     };
     if !c.editable {
         return Ok(forbidden());
+    }
+    let tracks: Vec<&str> = fields
+        .iter()
+        .filter(|(k, _)| k == "track")
+        .map(|(_, v)| v.as_str())
+        .collect();
+    if !tracks.is_empty() {
+        let n = remove_tracks(&conn, id, &tracks)?;
+        return Ok(back(
+            get("back"),
+            Ok(format!(
+                "Took {n} track{} out of {}.",
+                if n == 1 { "" } else { "s" },
+                c.name
+            )),
+        ));
     }
     let mut removed = 0;
     for (_, a) in fields.iter().filter(|(k, _)| k == "album") {
@@ -336,7 +520,7 @@ pub async fn collection_tracks(
     };
     let items: Vec<Item> = conn
         .prepare(&format!(
-            "{ITEM_SELECT} WHERE coalesce(d.release_id, d.folder) IN (SELECT album_key FROM collection_album WHERE collection_id = ?)
+            "{ITEM_SELECT} WHERE t.id IN (SELECT track_id FROM collection_track WHERE collection_id = ?)
              ORDER BY {order} LIMIT 5000"
         ))?
         .query_map([id], item)?
@@ -614,4 +798,112 @@ pub async fn save_queue(
 /// Your playlists' names, for "add to playlist" menus.
 pub async fn my_playlists(State(app): State<Shared>, user: User) -> Result<Response, AppError> {
     Ok(Json(playlist::list(&app.cfg.library, &user.name)?).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Album R (two discs: a/01–a/03, b/01 with a/02 split into a/02.1, a/02.2) and album c/x.
+    fn db(tag: &str) -> (std::path::PathBuf, Connection) {
+        let dir = std::env::temp_dir().join(format!("khz-picks-{tag}-{}", std::process::id()));
+        let conn = crate::db::open(&dir.join("t.db")).unwrap();
+        conn.execute_batch(
+            "INSERT INTO user (name, password_hash) VALUES ('u', 'x');
+             INSERT INTO collection (id, name, owner) VALUES (1, 'C', 1), (2, 'D', 1);
+             INSERT INTO disc (folder, media, release_id, medium, fingerprint) VALUES
+               ('a', 'cd', 'R', 1, ''), ('b', 'cd', 'R', 2, ''), ('x', 'cd', NULL, 1, '');
+             INSERT INTO track (id, folder, position, segment, file, tags) VALUES
+               ('a/01', 'a', 1, NULL, 'a/01.flac', '{}'),
+               ('a/02.1', 'a', 2, 1, 'a/02.flac', '{}'), ('a/02.2', 'a', 2, 2, 'a/02.flac', '{}'),
+               ('a/03', 'a', 3, NULL, 'a/03.flac', '{}'),
+               ('b/01', 'b', 1, NULL, 'b/01.flac', '{}'),
+               ('x/01', 'x', 1, NULL, 'x/01.flac', '{}');",
+        )
+        .unwrap();
+        (dir, conn)
+    }
+
+    fn plays(conn: &Connection, coll: i64) -> Vec<String> {
+        conn.prepare(
+            "SELECT track_id FROM collection_track WHERE collection_id = ? ORDER BY track_id",
+        )
+        .unwrap()
+        .query_map([coll], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+    }
+
+    #[test]
+    fn the_view_plays_whole_albums_or_picks() {
+        let (dir, conn) = db("view");
+        conn.execute_batch(
+            "INSERT INTO collection_album (collection_id, album_key) VALUES (1, 'R'), (1, 'x'), (2, 'R');
+             -- a pick of a split track covers its segments
+             INSERT INTO collection_pick VALUES (2, 'R', 'a/02'), (2, 'R', 'b/01');",
+        )
+        .unwrap();
+        assert_eq!(
+            plays(&conn, 1),
+            ["a/01", "a/02.1", "a/02.2", "a/03", "b/01", "x/01"]
+        );
+        assert_eq!(plays(&conn, 2), ["a/02.1", "a/02.2", "b/01"]);
+        // Picks whose tracks have gone: the album counts as whole.
+        conn.execute_batch(
+            "DELETE FROM collection_pick; INSERT INTO collection_pick VALUES (2, 'R', 'zz/09');",
+        )
+        .unwrap();
+        assert_eq!(
+            plays(&conn, 2),
+            ["a/01", "a/02.1", "a/02.2", "a/03", "b/01"]
+        );
+        // An album leaving takes its picks with it.
+        conn.execute("DELETE FROM collection_album WHERE collection_id = 2", [])
+            .unwrap();
+        let n: i64 = conn
+            .query_row("SELECT count(*) FROM collection_pick", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn adding_and_removing_tracks() {
+        let (dir, conn) = db("edit");
+        // Not in: joins with the ticked tracks only.
+        assert_eq!(add_tracks(&conn, 1, &["a/01", "b/01"]).unwrap(), (2, 0));
+        assert_eq!(plays(&conn, 1), ["a/01", "b/01"]);
+        // More picks: added to them.
+        assert_eq!(add_tracks(&conn, 1, &["a/03", "a/01"]).unwrap(), (1, 0));
+        assert_eq!(plays(&conn, 1), ["a/01", "a/03", "b/01"]);
+        // Every track: the album is whole again (no picks left).
+        assert_eq!(add_tracks(&conn, 1, &["a/02.1", "a/02.2"]).unwrap(), (2, 0));
+        let picks: i64 = conn
+            .query_row("SELECT count(*) FROM collection_pick", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(picks, 0);
+        // Whole already: nothing to add.
+        assert_eq!(add_tracks(&conn, 1, &["a/01"]).unwrap(), (0, 1));
+        // Removing from a whole album keeps the rest.
+        assert_eq!(remove_tracks(&conn, 1, &["a/02.1", "b/01"]).unwrap(), 2);
+        assert_eq!(plays(&conn, 1), ["a/01", "a/02.2", "a/03"]);
+        // Removing the last ones takes the album out.
+        assert_eq!(
+            remove_tracks(&conn, 1, &["a/01", "a/02.2", "a/03"]).unwrap(),
+            3
+        );
+        assert_eq!(plays(&conn, 1), Vec::<String>::new());
+        let member: i64 = conn
+            .query_row("SELECT count(*) FROM collection_album", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(member, 0);
+        // Tracks of an album not in the collection: nothing happens.
+        assert_eq!(remove_tracks(&conn, 1, &["x/01"]).unwrap(), 0);
+        // The DJ draws only picked tracks.
+        add_tracks(&conn, 2, &["a/03"]).unwrap();
+        let picked: Vec<String> = super::super::stations::candidate_tracks(&conn, &[2]).unwrap();
+        assert_eq!(picked, ["a/03"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

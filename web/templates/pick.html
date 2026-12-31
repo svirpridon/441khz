@@ -1,6 +1,6 @@
 {#- Select mode (player.js): the bar that adds ticked items to a collection, and an
     album as a tickable card. Inside a form with id "pick" and class "pickform". -#}
-{% macro picker(targets, coll=none) -%}
+{% macro picker(targets, coll=none, tracks=false) -%}
   <div class="picker">
     <span><strong data-picked>0</strong> selected</span>
     <label>Add to
@@ -13,17 +13,19 @@
     <button type="submit" class="primary">Add</button>
     {% if coll and coll.editable %}<input type="hidden" name="collection_here" value="{{ coll.id }}">
     <button type="submit" formaction="/collections/remove" name="collection" value="{{ coll.id }}">Remove from {{ coll.name }}</button>{% endif %}
+    {% if tracks %}<button type="submit" formaction="/collections/remove" title="Take the ticked tracks out of the chosen collection">Remove from it</button>{% endif %}
     <button type="button" class="small" data-select-all>All</button>
   </div>
 {%- endmacro %}
 
-{% macro album_item(a) -%}
+{% macro album_item(a, partial={}) -%}
     <li>
       <input type="checkbox" name="album" value="{{ a.key }}" class="pick" aria-label="Select {{ a.album }}">
       <a href="/album/{{ a.key }}" class="card">
         {% if a.cover %}<img src="{{ a.cover }}" alt="" loading="lazy" width="160" height="160" draggable="false">{% else %}<div class="nocover" aria-hidden="true">{{ a.album[:1] }}</div>{% endif %}
         <span class="t">{{ a.album }}</span>
         <span class="a">{{ a.artist }}{% if a.year %} · {{ a.year }}{% endif %}{% if a.discs > 1 %} · {{ a.discs }} discs{% endif %}</span>
+        {% if partial[a.key] %}<span class="part" title="Only some tracks are in this collection">{{ partial[a.key] }} tracks</span>{% endif %}
       </a>
     </li>
 {%- endmacro %}

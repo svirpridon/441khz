@@ -38,7 +38,7 @@
   {{ picker(targets, coll) }}
   <ul class="grid">
     {% for a in albums %}
-    {{ album_item(a) }}
+    {{ album_item(a, partial) }}
     {% else %}
     <li class="empty">{% if section == "library" and coll and not base %}Nothing in your library yet. <a href="/guide/{{ coll.id }}">Build it with the guide</a>, one album at a time,
       or browse the <a href="/catalog">Catalog</a>, press Select, tick albums and add them.{% elif section == "library" and not coll %}You don't have a library yet.{% elif coll and not base %}This collection is empty. Browse the catalog, press Select, tick albums and add them here.{% else %}No albums. Run <code>khz scan</code>.{% endif %}</li>

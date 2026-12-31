@@ -92,6 +92,15 @@ fn station(conn: &Connection, user: &User, id: i64) -> anyhow::Result<Option<Sta
 
 // ---------- the DJ ----------
 
+/// The tracks the DJ would draw from these collections (for tests).
+#[cfg(test)]
+pub fn candidate_tracks(conn: &Connection, collections: &[i64]) -> rusqlite::Result<Vec<String>> {
+    Ok(candidates(conn, collections)?
+        .into_iter()
+        .map(|c| c.track)
+        .collect())
+}
+
 /// Every track in `collections` (index = position in the station), once each, with the
 /// positions of the collections it's in.
 fn candidates(conn: &Connection, collections: &[i64]) -> rusqlite::Result<Vec<Candidate>> {
@@ -105,11 +114,11 @@ fn candidates(conn: &Connection, collections: &[i64]) -> rusqlite::Result<Vec<Ca
     let mut index: HashMap<String, usize> = HashMap::new();
     let mut stmt = conn.prepare(&format!(
         "SELECT t.id, {SUBJECT}, coalesce(nullif(t.artist, ''), d.albumartist, ''), coalesce(d.release_id, d.folder),
-                t.work_id, coalesce(t.title, ''), ca.collection_id
-         FROM collection_album ca
-         JOIN disc d ON coalesce(d.release_id, d.folder) = ca.album_key
-         JOIN track t ON t.folder = d.folder
-         WHERE ca.collection_id IN ({marks})"
+                t.work_id, coalesce(t.title, ''), ct.collection_id
+         FROM collection_track ct
+         JOIN track t ON t.id = ct.track_id
+         JOIN disc d ON d.folder = t.folder
+         WHERE ct.collection_id IN ({marks})"
     ))?;
     let mut rows = stmt.query(rusqlite::params_from_iter(collections))?;
     while let Some(r) = rows.next()? {

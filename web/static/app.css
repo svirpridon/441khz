@@ -227,6 +227,11 @@ a.button:hover { background: var(--hover); }
 .pickform li:has(> input.pick) { -webkit-touch-callout: none; }
 .grid .card { -webkit-user-select: none; user-select: none; }
 .pickform.selecting li:has(> input.pick) { cursor: pointer; }
+.card .part { align-self: flex-start; margin-top: .2rem; font-size: .78rem; color: var(--accent); border: 1px solid var(--accent); border-radius: 999px; padding: 0 .5em; }
+.tracks input.pick { display: none; flex: none; width: 1.2rem; height: 1.2rem; margin: 0 .3rem 0 .5rem; accent-color: var(--accent); }
+.pickform.selecting .tracks .rate, .pickform.selecting .tracks .cut, .pickform.selecting .tracks .add { visibility: hidden; }
+.pickform.selecting .tracks li:has(> input.pick:checked) { background: var(--hover); }
+@media (hover: none) { .tracks li { -webkit-user-select: none; user-select: none; } }
 .pickform.selecting .card img, .pickform.selecting .card .nocover { opacity: .75; }
 .pickform.selecting li:has(input.pick:checked) .card img, .pickform.selecting li:has(input.pick:checked) .nocover { opacity: 1; outline: 3px solid var(--accent); outline-offset: 2px; }
 .newcoll { display: flex; gap: .8rem; align-items: center; flex-wrap: wrap; margin-bottom: .6rem; }

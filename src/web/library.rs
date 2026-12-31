@@ -250,10 +250,27 @@ fn browse(app: Shared, user: User, mut f: AlbumFilter, scope: Scope) -> Result<R
             .collect::<Vec<_>>()
             .join("&")
     );
+    // On a collection's page, albums it holds only some tracks of: "3 of 12".
+    let partial: std::collections::HashMap<String, String> = match f.collection() {
+        Some(id) => conn
+            .prepare(&format!(
+                "SELECT p.album_key,
+                        (SELECT count(*) FROM collection_track ct WHERE ct.collection_id = ?1 AND ct.album_key = p.album_key),
+                        (SELECT count(*) FROM track t JOIN disc d ON d.folder = t.folder WHERE {ALBUM_KEY} = p.album_key)
+                 FROM collection_pick p WHERE p.collection_id = ?1 GROUP BY p.album_key"
+            ))?
+            .query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))?
+            .filter_map(Result::ok)
+            .filter(|(_, n, of)| n < of)
+            .map(|(k, n, of)| (k, format!("{n} of {of}")))
+            .collect(),
+        None => Default::default(),
+    };
     let ctx = minijinja::context! {
         user => Serde(&user), albums => Serde(&cards), sort, heading, base, path,
         root => scope.path(), section => if explicit { "collections" } else { scope.section() },
         coll => Serde(&coll), targets => Serde(&targets), here, msg => f.msg, err => f.err,
+        partial => Serde(&partial),
     };
     Ok(app.render("albums.html", ctx)?.into_response())
 }
@@ -576,7 +593,21 @@ pub async fn album(
         .iter()
         .filter(|c| c.editable && !in_colls.contains(&c.id))
         .collect();
+    // Selecting tracks: any collection you can edit, in it or not.
+    let editable: Vec<&super::lists::Coll> = all_colls.iter().filter(|c| c.editable).collect();
+    // Collections holding only some of the album: how many tracks, by collection id.
+    let partial: std::collections::HashMap<String, i64> = conn
+        .prepare(
+            "SELECT ct.collection_id, count(*) FROM collection_track ct
+             WHERE ct.album_key = ?1 AND ct.collection_id IN (SELECT collection_id FROM collection_pick WHERE album_key = ?1)
+             GROUP BY ct.collection_id",
+        )?
+        .query_map([&key], |r| Ok((r.get::<_, i64>(0)?.to_string(), r.get(1)?)))?
+        .filter_map(Result::ok)
+        .filter(|(_, n)| (*n as usize) < all.len())
+        .collect();
     let total: f64 = all.iter().map(|t| t.seconds).sum();
+    let here = format!("/album/{key}");
     let multi = discs.len() > 1;
     // Artist and genre links stay in the Library when the album is in it.
     let main = super::lists::main_collection(&conn, user.id)?;
@@ -586,7 +617,8 @@ pub async fn album(
         Scope::Catalog
     };
     let ctx = minijinja::context! { user => Serde(&user), path => scope.path(), section => scope.section(), key, title => &title, artist, date, cover => &cover, discs => Serde(&discs), queue => Serde(&queue), total, multi, genres, msg => flash.msg, err => flash.err,
-    member => Serde(&member), targets => Serde(&targets) };
+    member => Serde(&member), targets => Serde(&targets), editable => Serde(&editable), partial => Serde(&partial),
+    here };
     Ok(app.render("album.html", ctx)?.into_response())
 }
 

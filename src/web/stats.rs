@@ -274,10 +274,25 @@ pub fn export(conn: &Connection, library: &std::path::Path, user: &User) -> anyh
             conn,
             "SELECT a.album_key, a.added_at,
                     (SELECT coalesce(min(d.album), min(d.folder)) FROM disc d WHERE coalesce(d.release_id, d.folder) = a.album_key) AS album,
-                    (SELECT min(d.albumartist) FROM disc d WHERE coalesce(d.release_id, d.folder) = a.album_key) AS artist
+                    (SELECT min(d.albumartist) FROM disc d WHERE coalesce(d.release_id, d.folder) = a.album_key) AS artist,
+                    (SELECT json_group_array(json_object('track', p.track_id, 'title', t.title))
+                       FROM collection_pick p LEFT JOIN track t ON t.id = p.track_id
+                      WHERE p.collection_id = a.collection_id AND p.album_key = a.album_key) AS only_tracks
              FROM collection_album a WHERE a.collection_id = ? ORDER BY a.added_at",
             [id],
         )?;
+        // Only some tracks: a list of them; the whole album: no `only_tracks`.
+        let mut albums = albums;
+        for a in &mut albums {
+            let o = a.as_object_mut().expect("rows are objects");
+            let picks: Value = o
+                .remove("only_tracks")
+                .and_then(|v| v.as_str().and_then(|s| serde_json::from_str(s).ok()))
+                .unwrap_or(Value::Null);
+            if picks.as_array().is_some_and(|p| !p.is_empty()) {
+                o.insert("only_tracks".into(), picks);
+            }
+        }
         let decisions = rows(
             conn,
             "SELECT album_key, decision, decided_at FROM collection_review WHERE collection_id = ? ORDER BY decided_at",

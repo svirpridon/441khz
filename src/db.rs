@@ -456,6 +456,37 @@ const MIGRATIONS: &[&str] = &[
     // 29: "My music" is called the Library in the UI now; main collections still named
     // the old default follow.
     "UPDATE collection SET name = 'Library' WHERE main = 1 AND name = 'My music';",
+    // 30: some tracks of an album in a collection. An album with no picks in a collection
+    // is all in; with picks, only those tracks. A pick of <folder>/07 also covers its split
+    // segments (07.1, 07.2…); picks whose track has gone are ignored, and an album whose
+    // picks have all gone counts as whole. `collection_track` is every track a collection
+    // plays, for whatever turns a collection into tracks.
+    r#"
+    CREATE TABLE collection_pick (
+        collection_id INTEGER NOT NULL REFERENCES collection(id) ON DELETE CASCADE,
+        album_key     TEXT NOT NULL,
+        track_id      TEXT NOT NULL,
+        PRIMARY KEY (collection_id, track_id)
+    );
+    CREATE INDEX collection_pick_album ON collection_pick(collection_id, album_key);
+    CREATE TRIGGER collection_album_gone AFTER DELETE ON collection_album
+    BEGIN DELETE FROM collection_pick WHERE collection_id = old.collection_id AND album_key = old.album_key; END;
+    CREATE VIEW collection_track AS
+    SELECT ca.collection_id, ca.album_key, t.id AS track_id
+    FROM collection_album ca
+    JOIN disc d ON coalesce(d.release_id, d.folder) = ca.album_key
+    JOIN track t ON t.folder = d.folder
+    WHERE NOT EXISTS (
+            SELECT 1 FROM collection_pick p
+            JOIN disc pd ON coalesce(pd.release_id, pd.folder) = p.album_key
+            JOIN track x ON x.folder = pd.folder
+              AND (x.id = p.track_id OR (x.id > p.track_id || '.' AND x.id < p.track_id || '/'))
+            WHERE p.collection_id = ca.collection_id AND p.album_key = ca.album_key)
+       OR EXISTS (
+            SELECT 1 FROM collection_pick p
+            WHERE p.collection_id = ca.collection_id AND p.album_key = ca.album_key
+              AND (t.id = p.track_id OR (t.id > p.track_id || '.' AND t.id < p.track_id || '/')));
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

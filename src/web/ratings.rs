@@ -91,15 +91,14 @@ pub fn value(conn: &Connection, user: i64, level: Level, subject: &str) -> rusql
         .unwrap_or(0))
 }
 
-/// The station collection a song counts in: the highest one holding any album it's on.
+/// The station collection a song counts in: the highest one holding it (on any album).
 pub fn counts_in(conn: &Connection, station: i64, subject: &str) -> rusqlite::Result<Option<i64>> {
     conn.query_row(
         &format!(
             "SELECT ss.collection_id FROM station_source ss
-               JOIN collection_album ca ON ca.collection_id = ss.collection_id
-             WHERE ss.station_id = ?1 AND ca.album_key IN (
-               SELECT coalesce(d.release_id, d.folder) FROM track t JOIN disc d ON d.folder = t.folder
-               WHERE {SUBJECT} = ?2)
+               JOIN collection_track ct ON ct.collection_id = ss.collection_id
+             WHERE ss.station_id = ?1 AND ct.track_id IN (
+               SELECT t.id FROM track t WHERE {SUBJECT} = ?2)
              ORDER BY ss.position LIMIT 1"
         ),
         params![station, subject],
