@@ -1,5 +1,5 @@
 {#- Search results inside a page's music. Needs `found` (find.rs), `q`, and `artist_base`:
-    where an artist's name links (e.g. "/library?artist="). -#}
+    where an artist's name links (e.g. "/catalog?artist="). -#}
 {% from "pick.html" import album_item, picker %}
 {% if not found.artists and not found.albums and not found.tracks %}
 <p class="empty">Nothing here matches “{{ q }}”.</p>

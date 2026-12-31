@@ -125,9 +125,6 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
     let router = Router::new()
         .route("/", get(stations::list))
         .route("/album/{*key}", get(library::album))
-        .route("/library", get(library::library_albums))
-        .route("/library/artists", get(library::library_artists))
-        .route("/library/genres", get(library::library_genres))
         .route("/catalog", get(library::catalog_albums))
         .route("/catalog/artists", get(library::catalog_artists))
         .route("/catalog/genres", get(library::catalog_genres))
@@ -145,6 +142,8 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
             "/collection/{id}",
             get(library::collection_albums).post(lists::manage),
         )
+        .route("/collection/{id}/artists", get(library::collection_artists))
+        .route("/collection/{id}/genres", get(library::collection_genres))
         .route("/api/collection/{id}/tracks", get(lists::collection_tracks))
         .route("/speakers", get(rooms::page))
         .route("/speakers/{id}", post(rooms::act))

@@ -14,8 +14,8 @@ pub enum Scope {
     Catalog,
     /// What one collection plays (its picks, when it has some).
     Collection(i64),
-    /// What every collection on the Collections page plays (not your own Library).
-    Collections(i64),
+    /// What every collection plays.
+    Collections,
     /// These tracks (a playlist's), each with where it's from.
     Tracks(HashMap<String, Vec<String>>),
 }
@@ -63,11 +63,9 @@ fn scope_sql(conn: &Connection, scope: &Scope) -> rusqlite::Result<(String, Vec<
             "t.id IN (SELECT track_id FROM collection_track WHERE collection_id = ?)".into(),
             vec![(*id).into()],
         ),
-        Scope::Collections(user) => (
-            "t.id IN (SELECT track_id FROM collection_track WHERE collection_id IN
-               (SELECT id FROM collection WHERE NOT (main = 1 AND owner IS ?)))"
-                .into(),
-            vec![(*user).into()],
+        Scope::Collections => (
+            "t.id IN (SELECT track_id FROM collection_track)".into(),
+            vec![],
         ),
         Scope::Tracks(ids) => {
             conn.execute_batch(
@@ -167,10 +165,12 @@ pub fn find(conn: &Connection, user: &User, scope: &Scope, q: &str) -> anyhow::R
     tracks.truncate(TRACKS_SHOWN);
     // Say where each track is from when a search spans several lists.
     match scope {
-        Scope::Collections(_) => {
+        Scope::Collections => {
+            // Your own main collection reads as "your library"; others' by name.
             let mut stmt = conn.prepare_cached(
-                "SELECT c.name FROM collection_track ct JOIN collection c ON c.id = ct.collection_id
-                 WHERE ct.track_id = ?1 AND NOT (c.main = 1 AND c.owner IS ?2) ORDER BY lower(c.name)",
+                "SELECT CASE WHEN c.main = 1 AND c.owner = ?2 THEN 'your library' ELSE c.name END
+                 FROM collection_track ct JOIN collection c ON c.id = ct.collection_id
+                 WHERE ct.track_id = ?1 ORDER BY c.main = 1 AND c.owner = ?2 DESC, lower(c.name)",
             )?;
             for t in &mut tracks {
                 t.r#in = stmt
@@ -236,15 +236,12 @@ mod tests {
                 .tracks
                 .is_empty()
         );
-        let colls = find(&conn, &user, &Scope::Collections(1), "say").unwrap();
+        let colls = find(&conn, &user, &Scope::Collections, "say").unwrap();
         assert_eq!(colls.tracks[0].r#in, ["Road"]);
-        // Your own Library isn't one of the Collections page's.
-        assert!(
-            find(&conn, &user, &Scope::Collections(1), "train")
-                .unwrap()
-                .albums
-                .is_empty()
-        );
+        // Your own Library is one of them, called that.
+        let lib = find(&conn, &user, &Scope::Collections, "train").unwrap();
+        assert_eq!(lib.albums.len(), 1);
+        assert_eq!(lib.tracks[0].r#in, ["your library"]);
         let mut from = HashMap::new();
         from.insert("b/01".to_string(), vec!["Jazz mix".to_string()]);
         let pl = find(&conn, &user, &Scope::Tracks(from.clone()), "train").unwrap();

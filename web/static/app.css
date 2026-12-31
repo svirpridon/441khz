@@ -539,8 +539,19 @@ a.lcard-name::after { content: ""; position: absolute; inset: 0; }
 .tb-count { margin-left: auto; color: var(--muted); font-size: .9rem; white-space: nowrap; }
 .filter-chip { display: inline-flex; gap: .3rem; align-items: center; padding: .25rem .65rem; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent); text-decoration: none; font-size: .9rem; }
 .filter-chip:hover { background: var(--hover); }
-.coll-title { margin: 0 .4rem 0 0; font-size: 1.5rem; }
+.coll-title { margin: 0 0 .6rem; font-size: 1.5rem; }
 .results { margin-bottom: 1.6rem; }
 .results h2 { font-size: 1.1rem; display: flex; gap: .6rem; align-items: baseline; }
 .hits .in { color: var(--muted); font-size: .85em; }
 .spk-foot { padding: .3rem .4rem; font-size: .85rem; list-style: none; }
+
+/* A collection's controls at the start of its toolbar, and its ⋯ menu at the end. */
+.tb-play { display: inline-flex; gap: .35rem; align-items: center; }
+.tb-play button { display: inline-flex; align-items: center; gap: .35rem; height: 2.1rem; padding: 0 .8rem; border-radius: 6px; font: inherit; }
+.tb-play .tb-icon { background: none; border: 1px solid var(--line); padding: 0 .55rem; }
+.tb-play .tb-dj { font-weight: 600; font-size: .85rem; }
+.tb-play button:hover:not(.primary) { background: var(--hover); }
+.tb-more summary { padding: .35rem; }
+.menu-rename { display: flex; gap: .4rem; padding: .35rem .7rem; }
+.menu-rename input { font: inherit; min-width: 0; flex: 1; padding: .25rem .45rem; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); color: var(--fg); }
+.menu-list button.danger { color: #d64545; }

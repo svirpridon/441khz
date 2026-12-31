@@ -2,27 +2,15 @@
 {% from "pick.html" import picker, album_item %}
 {% block title %}{{ heading }} · 441khz{% endblock %}
 {% block main %}
-{% if coll %}
-<div class="coll-head{% if section == 'collections' %} titled{% endif %}" data-tracks-url="/api/collection/{{ coll.id }}/tracks" data-scope="{% if not coll.main %}collection:{{ coll.id }}{% endif %}">
-  {% if section == "collections" %}<h1 class="coll-title" title="{% if coll.owner %}{{ coll.owner }}'s collection{% else %}Public: anyone can edit it{% endif %}">{{ coll.name }}</h1>{% endif %}
-  <button type="button" class="primary" data-act="play-url">&#9654; Play</button>
-  <button type="button" data-act="play-url" data-shuffle="1">Shuffle</button>
-  <button type="button" data-act="dj" data-collection="{{ coll.id }}" title="A DJ playing from this collection: no artist, album or song too soon again">DJ</button>
-  {% if coll.editable %}
-  <a href="/guide/{{ coll.id }}" class="button">Build with the guide</a>
-  <details class="manage"><summary>Manage</summary>
-    <form method="post" action="/collection/{{ coll.id }}"><input type="hidden" name="action" value="rename">
-      <input name="name" value="{{ coll.name }}" aria-label="Collection name"> <button type="submit" class="small">Rename</button></form>
-    {% if coll.mine %}<form method="post" action="/collection/{{ coll.id }}" hx-confirm="Make {{ coll.name }} public? Anyone will be able to edit it.">
-      <input type="hidden" name="action" value="public"><button type="submit" class="small">Make public</button></form>{% endif %}
-    <form method="post" action="/collection/{{ coll.id }}" hx-confirm="Delete the collection {{ coll.name }}? The albums stay in the library.">
-      <input type="hidden" name="action" value="delete"><button type="submit" class="small">Delete collection</button></form>
-  </details>
-  {% endif %}
-</div>
+{% if coll and section == "collections" %}<h1 class="coll-title" title="{% if coll.owner %}{{ coll.owner }}'s collection{% else %}Public: anyone can edit it{% endif %}">{{ coll.name }}</h1>{% endif %}
+{% if coll and coll.editable %}
+{#- The ⋯ menu's actions post these forms (they can't sit inside the toolbar's form). -#}
+<form id="coll-rename" method="post" action="/collection/{{ coll.id }}" hidden><input type="hidden" name="action" value="rename"></form>
+{% if coll.mine and not coll.main %}<form id="coll-public" method="post" action="/collection/{{ coll.id }}" hx-confirm="Make {{ coll.name }} public? Anyone will be able to edit it." hidden><input type="hidden" name="action" value="public"></form>{% endif %}
+<form id="coll-delete" method="post" action="/collection/{{ coll.id }}" hx-confirm="Delete the collection {{ coll.name }}? The albums stay in the catalog." hidden><input type="hidden" name="action" value="delete"></form>
 {% endif %}
 {% set page = "albums" %}{% set here_path = path %}
-{% set search_label = coll.name if section == "collections" else ("your library" if section == "library" else "the catalog") %}
+{% set search_label = coll.name if coll else "the catalog" %}
 {% set count_label = (found.albums|length ~ " albums found") if q else (albums|length ~ (" album" if albums|length == 1 else " albums")) %}
 {% include "scopenav.html" %}
 
@@ -36,8 +24,8 @@
     {% for a in albums %}
     {{ album_item(a, partial) }}
     {% else %}
-    <li class="empty">{% if section == "library" and coll and not base %}Nothing in your library yet. <a href="/guide/{{ coll.id }}">Build it with the guide</a>, one album at a time,
-      or browse the <a href="/catalog">Catalog</a>, press Select, tick albums and add them.{% elif section == "library" and not coll %}You don't have a library yet.{% elif coll and not base %}This collection is empty. Browse the catalog, press Select, tick albums and add them here.{% else %}No albums. Run <code>khz scan</code>.{% endif %}</li>
+    <li class="empty">{% if coll and coll.main and not base %}Nothing in your library yet. <a href="/guide/{{ coll.id }}">Build it with the guide</a>, one album at a time,
+      or browse the <a href="/catalog">Catalog</a>, press Select, tick albums and add them.{% elif coll and not base %}This collection is empty. Browse the catalog, press Select, tick albums and add them here.{% else %}No albums. Run <code>khz scan</code>.{% endif %}</li>
     {% endfor %}
   </ul>
 </form>

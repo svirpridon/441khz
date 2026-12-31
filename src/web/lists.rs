@@ -144,14 +144,12 @@ pub async fn list(
         }
     }
     let mut strips = std::collections::HashMap::new();
-    for c in colls.iter().filter(|c| !c.main) {
+    for c in &colls {
         strips.insert(c.id.to_string(), super::strips::collection(&conn, c.id)?);
     }
-    // Your own main collection is the Library tab, not one of these.
-    let shown: Vec<&Coll> = colls.iter().filter(|c| !c.main).collect();
     let q = lq.q.unwrap_or_default().trim().to_string();
-    let found = super::find::find(&conn, &user, &super::find::Scope::Collections(user.id), &q)?;
-    let ctx = minijinja::context! { section => "collections", user => Serde(&user), collections => Serde(&shown), sources => Serde(&colls), sorting => Serde(&sorting), strips => Serde(&strips),
+    let found = super::find::find(&conn, &user, &super::find::Scope::Collections, &q)?;
+    let ctx = minijinja::context! { section => "collections", user => Serde(&user), collections => Serde(&colls), sources => Serde(&colls), sorting => Serde(&sorting), strips => Serde(&strips),
     q, found => Serde(&found), artist_base => "/catalog?artist=", msg => lq.msg, err => lq.err };
     Ok(app.render("collections.html", ctx)?.into_response())
 }

@@ -19,7 +19,6 @@
     <a href="/speakers" data-section="sonos"{% if section == "sonos" %} aria-current="page"{% endif %}>Sonos</a>
     <a href="/collections" data-section="collections"{% if section == "collections" %} aria-current="page"{% endif %}>Collections</a>
     <a href="/playlists" data-section="playlists"{% if section == "playlists" %} aria-current="page"{% endif %}>Playlists</a>
-    <a href="/library" data-section="library"{% if section == "library" %} aria-current="page"{% endif %}>Library</a>
     <a href="/catalog" data-section="catalog"{% if section == "catalog" %} aria-current="page"{% endif %}>Catalog</a>
   </nav>
   {% block guidepill %}{% set gp = guide_pill(user.id) %}{% if gp %}

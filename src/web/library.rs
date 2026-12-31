@@ -16,26 +16,27 @@ use sha1::{Digest, Sha1};
 /// unknown. Its key is the release MBID or the folder.
 const ALBUM_KEY: &str = "coalesce(d.release_id, d.folder)";
 
-/// Which albums a browse page covers. **Library** (`/library`, `/library/artists`, …) is
-/// your main collection; **Catalog** (`/catalog`, …) is everything on the server.
+/// Which albums a browse page covers: the **Catalog** (`/catalog`, `/catalog/artists`, …,
+/// everything on the server) or one **collection** (`/collection/{id}`, …; your Library is
+/// your main collection).
 #[derive(Clone, Copy, PartialEq)]
 pub enum Scope {
-    Library,
     Catalog,
+    Collection(i64),
 }
 
 impl Scope {
     /// Prefix for the scope's pages, also the album grid's address.
-    pub fn path(self) -> &'static str {
+    pub fn path(self) -> String {
         match self {
-            Scope::Library => "/library",
-            Scope::Catalog => "/catalog",
+            Scope::Catalog => "/catalog".into(),
+            Scope::Collection(id) => format!("/collection/{id}"),
         }
     }
     pub fn section(self) -> &'static str {
         match self {
-            Scope::Library => "library",
             Scope::Catalog => "catalog",
+            Scope::Collection(_) => "collections",
         }
     }
 }
@@ -63,9 +64,6 @@ pub struct AlbumFilter {
     /// A collection's own page (`/collection/{id}`): only its albums.
     #[serde(skip)]
     in_: Option<i64>,
-    /// The Library's collection, implied by the page rather than in the query string.
-    #[serde(skip)]
-    scope: Option<i64>,
     msg: Option<String>,
     err: Option<String>,
 }
@@ -85,7 +83,7 @@ impl AlbumFilter {
             conds.push("x.folder IN (SELECT folder FROM disc_genre WHERE genre = ?)");
             args.push(g.to_string());
         }
-        if let Some(c) = self.collection().or(self.scope) {
+        if let Some(c) = self.collection() {
             conds.push("coalesce(x.release_id, x.folder) IN (SELECT album_key FROM collection_album WHERE collection_id = ?)");
             args.push(c.to_string());
         }
@@ -172,14 +170,6 @@ fn album_cards(conn: &rusqlite::Connection, f: &AlbumFilter) -> Result<Vec<Album
         .collect::<rusqlite::Result<_>>()?)
 }
 
-pub async fn library_albums(
-    State(app): State<Shared>,
-    user: User,
-    Query(f): Query<AlbumFilter>,
-) -> Result<Response, AppError> {
-    browse(app, user, f, Scope::Library)
-}
-
 pub async fn catalog_albums(
     State(app): State<Shared>,
     user: User,
@@ -193,21 +183,18 @@ pub async fn collection_albums(
     State(app): State<Shared>,
     user: User,
     Path(id): Path<i64>,
-    Query(mut f): Query<AlbumFilter>,
+    Query(f): Query<AlbumFilter>,
 ) -> Result<Response, AppError> {
-    f.in_ = Some(id);
-    browse(app, user, f, Scope::Catalog)
+    browse(app, user, f, Scope::Collection(id))
 }
 
 fn browse(app: Shared, user: User, mut f: AlbumFilter, scope: Scope) -> Result<Response, AppError> {
     let conn = app.db()?;
-    // A collection's page is its own view; otherwise the Library is your main collection.
-    let explicit = f.collection().is_some();
-    if scope == Scope::Library && !explicit {
-        f.scope = super::lists::main_collection(&conn, user.id)?;
+    if let Scope::Collection(id) = scope {
+        f.in_ = Some(id);
     }
     let cards = album_cards(&conn, &f)?;
-    let coll = match f.collection().or(f.scope) {
+    let coll = match f.collection() {
         Some(id) => match super::lists::collection(&conn, &user, id)? {
             Some(c) => Some(c),
             None => return Ok(not_found()),
@@ -217,12 +204,9 @@ fn browse(app: Shared, user: User, mut f: AlbumFilter, scope: Scope) -> Result<R
     let mut heading = match (&f.artist, &f.genre) {
         (Some(a), _) if !a.is_empty() => a.clone(),
         (_, Some(g)) if !g.is_empty() => format!("Genre: {g}"),
-        _ if scope == Scope::Catalog => "Catalog".to_string(),
-        _ => "Library".to_string(),
+        _ => "Catalog".to_string(),
     };
-    if let Some(c) = &coll
-        && explicit
-    {
+    if let Some(c) = &coll {
         heading = if heading == "Catalog" {
             c.name.clone()
         } else {
@@ -236,10 +220,7 @@ fn browse(app: Shared, user: User, mut f: AlbumFilter, scope: Scope) -> Result<R
         .filter(|c| c.editable)
         .collect();
     let base = f.base_query();
-    let path = match f.collection() {
-        Some(id) => format!("/collection/{id}"),
-        None => scope.path().to_string(),
-    };
+    let path = scope.path();
     let here = format!(
         "{}?{}",
         path,
@@ -266,9 +247,9 @@ fn browse(app: Shared, user: User, mut f: AlbumFilter, scope: Scope) -> Result<R
             .collect(),
         None => Default::default(),
     };
-    // Searching inside the page: the Library, the Catalog or this collection.
+    // Searching inside the page: the Catalog or this collection.
     let q = f.q.clone().unwrap_or_default().trim().to_string();
-    let find_scope = match f.collection().or(f.scope) {
+    let find_scope = match f.collection() {
         Some(c) => super::find::Scope::Collection(c),
         None => super::find::Scope::Catalog,
     };
@@ -278,7 +259,7 @@ fn browse(app: Shared, user: User, mut f: AlbumFilter, scope: Scope) -> Result<R
     let ctx = minijinja::context! {
         user => Serde(&user), albums => Serde(&cards), sort, heading, base, path,
         q, found => Serde(&found), filters, artist_base,
-        root => scope.path(), section => if explicit { "collections" } else { scope.section() },
+        root => scope.path(), section => scope.section(),
         coll => Serde(&coll), targets => Serde(&targets), here, msg => f.msg, err => f.err,
         partial => Serde(&partial),
     };
@@ -297,19 +278,23 @@ struct Letter {
     items: Vec<Named>,
 }
 
-/// The collection a scoped list is limited to: the Library's, or none for the Catalog. A
-/// user without a main collection gets an impossible id, so the Library is empty.
-fn scope_filter(
+/// The collection a scoped list is limited to: none for the Catalog.
+fn scope_filter(scope: Scope) -> (String, Vec<i64>) {
+    match scope {
+        Scope::Catalog => (String::new(), Vec::new()),
+        Scope::Collection(id) => (format!("AND {IN_COLLECTION}"), vec![id]),
+    }
+}
+
+/// A collection's page heading and toolbar need the collection; None = not found.
+fn scope_coll(
     conn: &rusqlite::Connection,
     user: &User,
     scope: Scope,
-) -> rusqlite::Result<(String, Vec<i64>)> {
+) -> anyhow::Result<Option<Option<super::lists::Coll>>> {
     Ok(match scope {
-        Scope::Catalog => (String::new(), Vec::new()),
-        Scope::Library => (
-            format!("AND {IN_COLLECTION}"),
-            vec![super::lists::main_collection(conn, user.id)?.unwrap_or(-1)],
-        ),
+        Scope::Catalog => Some(None),
+        Scope::Collection(id) => super::lists::collection(conn, user, id)?.map(Some),
     })
 }
 
@@ -330,17 +315,6 @@ fn search_redirect(scope: Scope, q: &Option<String>) -> Option<Response> {
         })
 }
 
-pub async fn library_artists(
-    State(app): State<Shared>,
-    user: User,
-    Query(ls): Query<ListSearch>,
-) -> Result<Response, AppError> {
-    if let Some(r) = search_redirect(Scope::Library, &ls.q) {
-        return Ok(r);
-    }
-    artists_in(app, user, Scope::Library)
-}
-
 pub async fn catalog_artists(
     State(app): State<Shared>,
     user: User,
@@ -352,10 +326,25 @@ pub async fn catalog_artists(
     artists_in(app, user, Scope::Catalog)
 }
 
+pub async fn collection_artists(
+    State(app): State<Shared>,
+    user: User,
+    Path(id): Path<i64>,
+    Query(ls): Query<ListSearch>,
+) -> Result<Response, AppError> {
+    if let Some(r) = search_redirect(Scope::Collection(id), &ls.q) {
+        return Ok(r);
+    }
+    artists_in(app, user, Scope::Collection(id))
+}
+
 /// Album artists, grouped by the first letter of their sort name.
 fn artists_in(app: Shared, user: User, scope: Scope) -> Result<Response, AppError> {
     let conn = app.db()?;
-    let (only, args) = scope_filter(&conn, &user, scope)?;
+    let Some(coll) = scope_coll(&conn, &user, scope)? else {
+        return Ok(not_found());
+    };
+    let (only, args) = scope_filter(scope);
     let rows: Vec<(String, String, i64)> = conn
         .prepare(&format!(
             "SELECT d.albumartist, coalesce(min(d.albumartistsort), d.albumartist), count(DISTINCT {ALBUM_KEY})
@@ -391,20 +380,9 @@ fn artists_in(app: Shared, user: User, scope: Scope) -> Result<Response, AppErro
     let total: usize = letters.iter().map(|l| l.items.len()).sum();
     let ctx = minijinja::context! {
         user => Serde(&user), letters => Serde(&letters), total,
-        root => scope.path(), path => scope.path(), section => scope.section(),
+        root => scope.path(), path => scope.path(), section => scope.section(), coll => Serde(&coll),
     };
     Ok(app.render("artists.html", ctx)?.into_response())
-}
-
-pub async fn library_genres(
-    State(app): State<Shared>,
-    user: User,
-    Query(ls): Query<ListSearch>,
-) -> Result<Response, AppError> {
-    if let Some(r) = search_redirect(Scope::Library, &ls.q) {
-        return Ok(r);
-    }
-    genres_in(app, user, Scope::Library)
 }
 
 pub async fn catalog_genres(
@@ -418,9 +396,24 @@ pub async fn catalog_genres(
     genres_in(app, user, Scope::Catalog)
 }
 
+pub async fn collection_genres(
+    State(app): State<Shared>,
+    user: User,
+    Path(id): Path<i64>,
+    Query(ls): Query<ListSearch>,
+) -> Result<Response, AppError> {
+    if let Some(r) = search_redirect(Scope::Collection(id), &ls.q) {
+        return Ok(r);
+    }
+    genres_in(app, user, Scope::Collection(id))
+}
+
 fn genres_in(app: Shared, user: User, scope: Scope) -> Result<Response, AppError> {
     let conn = app.db()?;
-    let (only, args) = scope_filter(&conn, &user, scope)?;
+    let Some(coll) = scope_coll(&conn, &user, scope)? else {
+        return Ok(not_found());
+    };
+    let (only, args) = scope_filter(scope);
     let genres: Vec<Named> = conn
         .prepare(&format!(
             "SELECT lower(min(g.genre)), count(DISTINCT {ALBUM_KEY}) FROM disc_genre g JOIN disc d ON d.folder = g.folder
@@ -431,7 +424,7 @@ fn genres_in(app: Shared, user: User, scope: Scope) -> Result<Response, AppError
         .collect::<rusqlite::Result<_>>()?;
     let ctx = minijinja::context! {
         user => Serde(&user), genres => Serde(&genres),
-        root => scope.path(), path => scope.path(), section => scope.section(),
+        root => scope.path(), path => scope.path(), section => scope.section(), coll => Serde(&coll),
     };
     Ok(app.render("genres.html", ctx)?.into_response())
 }
@@ -571,12 +564,11 @@ pub async fn album(
     let total: f64 = all.iter().map(|t| t.seconds).sum();
     let here = format!("/album/{key}");
     let multi = discs.len() > 1;
-    // Artist and genre links stay in the Library when the album is in it.
+    // Artist and genre links stay in your Library when the album is in it.
     let main = super::lists::main_collection(&conn, user.id)?;
-    let scope = if main.is_some_and(|m| in_colls.contains(&m)) {
-        Scope::Library
-    } else {
-        Scope::Catalog
+    let scope = match main {
+        Some(m) if in_colls.contains(&m) => Scope::Collection(m),
+        _ => Scope::Catalog,
     };
     let ctx = minijinja::context! { user => Serde(&user), path => scope.path(), section => scope.section(), key, title => &title, artist, date, cover => &cover, discs => Serde(&discs), queue => Serde(&queue), total, multi, genres, msg => flash.msg, err => flash.err,
     member => Serde(&member), targets => Serde(&targets), editable => Serde(&editable), partial => Serde(&partial),
