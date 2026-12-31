@@ -67,36 +67,57 @@ fn groups(fresh: bool) -> Vec<Group> {
     {
         return c.groups.clone();
     }
-    // Ask speakers we already know first, then whoever answers a search.
-    let mut ips: Vec<String> = ROOMS
+    // Every speaker we know, else whoever answers a search.
+    let known: Vec<String> = ROOMS
         .lock()
         .unwrap()
         .as_ref()
-        .map(|c| c.groups.iter().map(|g| g.coordinator.ip.clone()).collect())
+        .map(|c| {
+            c.groups
+                .iter()
+                .flat_map(|g| g.members.iter().map(|m| m.ip.clone()))
+                .collect()
+        })
         .unwrap_or_default();
-    if ips.is_empty() {
-        ips = upnp::search(Duration::from_millis(1500));
+    let mut best = fullest(&known);
+    if best.is_empty() {
+        best = fullest(&upnp::search(Duration::from_millis(1500)));
     }
-    for ip in ips.iter().take(4) {
-        if let Ok(g) = upnp::topology(ip) {
-            *ROOMS.lock().unwrap() = Some(Cache {
-                at: Instant::now(),
-                groups: g.clone(),
-            });
-            return g;
+    if !best.is_empty() {
+        *ROOMS.lock().unwrap() = Some(Cache {
+            at: Instant::now(),
+            groups: best.clone(),
+        });
+    }
+    best
+}
+
+/// Ask these speakers (all at once) for the household's groups and keep the fullest
+/// answer: some older speakers hold a stale view that leaves rooms out.
+fn fullest(ips: &[String]) -> Vec<Group> {
+    let views: Vec<Vec<Group>> = std::thread::scope(|s| {
+        let hs: Vec<_> = ips
+            .iter()
+            .take(32)
+            .map(|ip| s.spawn(move || upnp::topology(ip).ok()))
+            .collect();
+        hs.into_iter()
+            .filter_map(|h| h.join().ok().flatten())
+            .collect()
+    });
+    pick_fullest(views)
+}
+
+/// The view with the most speakers (the first such, when several tie).
+fn pick_fullest(views: Vec<Vec<Group>>) -> Vec<Group> {
+    let count = |v: &Vec<Group>| v.iter().map(|g| g.members.len()).sum::<usize>();
+    let mut best: Option<Vec<Group>> = None;
+    for v in views {
+        if best.as_ref().is_none_or(|b| count(&v) > count(b)) {
+            best = Some(v);
         }
     }
-    // None answered: search afresh once.
-    for ip in upnp::search(Duration::from_millis(1500)).iter().take(4) {
-        if let Ok(g) = upnp::topology(ip) {
-            *ROOMS.lock().unwrap() = Some(Cache {
-                at: Instant::now(),
-                groups: g.clone(),
-            });
-            return g;
-        }
-    }
-    Vec::new()
+    best.unwrap_or_default()
 }
 
 #[derive(Serialize)]
@@ -681,6 +702,24 @@ mod tests {
         );
         assert_eq!(program_of("x-rincon-queue:RINCON_X#0"), None);
         assert_eq!(program_of("x-sonosapi-radio:station%3a1?sid=1895"), None);
+    }
+
+    #[test]
+    fn the_fullest_view_of_the_house_wins() {
+        let m = |n: &str| upnp::Member {
+            uuid: n.into(),
+            ip: String::new(),
+            name: n.into(),
+        };
+        let g = |names: &[&str]| upnp::Group {
+            coordinator: m(names[0]),
+            members: names.iter().map(|n| m(n)).collect(),
+        };
+        let stale = vec![g(&["A", "B"]), g(&["C"])];
+        let full = vec![g(&["A", "B"]), g(&["C"]), g(&["Office"])];
+        let picked = pick_fullest(vec![stale.clone(), full, stale]);
+        assert_eq!(picked.len(), 3);
+        assert!(pick_fullest(Vec::new()).is_empty());
     }
 
     #[test]
