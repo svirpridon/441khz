@@ -287,11 +287,23 @@ impl<'a> Ctx<'a> {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
             })?
             .collect::<rusqlite::Result<_>>()?;
+        // Albums the collection holds only some tracks of open to just those.
+        let picked: std::collections::HashSet<String> = match f.scope {
+            Some(c) => self
+                .conn
+                .prepare("SELECT DISTINCT album_key FROM collection_pick WHERE collection_id = ?")?
+                .query_map([c], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?,
+            None => Default::default(),
+        };
         let items = rows
             .into_iter()
             .map(|(k, title, artist, folder, cover)| {
                 Coll {
-                    id: format!("album:{k}"),
+                    id: match f.scope {
+                        Some(c) if picked.contains(&k) => format!("palbum:{c}:{k}"),
+                        _ => format!("album:{k}"),
+                    },
                     kind: "album",
                     title,
                     artist,
@@ -376,7 +388,7 @@ impl<'a> Ctx<'a> {
         })
     }
 
-    fn track_rows(&self, sql_where: &str, arg: &str) -> anyhow::Result<Vec<Track>> {
+    fn track_rows(&self, sql_where: &str, args: &[&str]) -> anyhow::Result<Vec<Track>> {
         Ok(self
             .conn
             .prepare(&format!(
@@ -386,7 +398,7 @@ impl<'a> Ctx<'a> {
                         t.start_sample IS NOT NULL, t.file
                  FROM track t JOIN disc d ON d.folder = t.folder {sql_where}"
             ))?
-            .query_map([arg], |r| {
+            .query_map(rusqlite::params_from_iter(args), |r| {
                 let segment: bool = r.get(8)?;
                 let file: String = r.get(9)?;
                 let folder: String = r.get(4)?;
@@ -417,12 +429,25 @@ impl<'a> Ctx<'a> {
     fn album_tracks(&self, key: &str) -> anyhow::Result<Vec<Track>> {
         self.track_rows(
             "WHERE coalesce(d.release_id, d.folder) = ? ORDER BY d.medium, d.folder, t.position, t.segment",
-            key,
+            &[key],
+        )
+    }
+
+    /// `<collection>:<album key>`: the tracks of the album that collection holds (it holds
+    /// only some: `palbum:` containers).
+    fn picked_tracks(&self, rest: &str) -> anyhow::Result<Vec<Track>> {
+        let Some((coll, key)) = rest.split_once(':') else {
+            return Ok(Vec::new());
+        };
+        self.track_rows(
+            "WHERE t.id IN (SELECT track_id FROM collection_track WHERE collection_id = CAST(?1 AS INTEGER) AND album_key = ?2)
+             ORDER BY d.medium, d.folder, t.position, t.segment",
+            &[coll, key],
         )
     }
 
     pub(super) fn track(&self, id: &str) -> anyhow::Result<Option<Track>> {
-        Ok(self.track_rows("WHERE t.id = ?", id)?.pop())
+        Ok(self.track_rows("WHERE t.id = ?", &[id])?.pop())
     }
 
     fn stations(&self) -> anyhow::Result<Vec<String>> {
@@ -602,6 +627,7 @@ impl<'a> Ctx<'a> {
                 paged(self.albums(&f, index, count)?)
             }
             "album" => page(self.album_tracks(rest)?.iter().map(Track::xml).collect()),
+            "palbum" => page(self.picked_tracks(rest)?.iter().map(Track::xml).collect()),
             "pl" => {
                 let Some((owner, name)) = rest.split_once('/') else {
                     return Ok(None);
@@ -664,12 +690,12 @@ impl<'a> Ctx<'a> {
                 artist: Some(o.into()),
                 art: None,
             }),
-            "album" => self
+            "album" | "palbum" => self
                 .conn
                 .query_row(
                     "SELECT coalesce(min(album), min(folder)), min(albumartist), min(folder), max(cover IS NOT NULL)
                      FROM disc WHERE coalesce(release_id, folder) = ? HAVING count(*) > 0",
-                    [rest],
+                    [if kind == "palbum" { rest.split_once(':').map_or(rest, |(_, k)| k) } else { rest }],
                     |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get::<_, String>(2)?, r.get::<_, bool>(3)?)),
                 )
                 .optional()?
@@ -689,7 +715,8 @@ impl<'a> Ctx<'a> {
     fn catalog_version(&self) -> anyhow::Result<String> {
         Ok(self.conn.query_row(
             "SELECT 'v5-' || (SELECT count(*) FROM track) || '-' || coalesce((SELECT max(scanned_at) FROM disc), '') || '-' ||
-                    (SELECT count(*) FROM collection_album) || '-' || (SELECT count(*) FROM collection) || '-' ||
+                    (SELECT count(*) FROM collection_album) || '-' || (SELECT count(*) FROM collection_pick) || '-' ||
+                    (SELECT count(*) FROM collection) || '-' ||
                     (SELECT count(*) FROM station)",
             [],
             |r| r.get(0),
@@ -1112,5 +1139,45 @@ mod tests {
         );
         assert_eq!(mime(true, "x.flac"), "audio/wav");
         assert_eq!(mime(false, "x.FLAC"), "audio/flac");
+    }
+
+    #[test]
+    fn a_collection_with_picked_tracks_opens_to_just_those() {
+        let dir = std::env::temp_dir().join(format!("khz-smapi-picks-{}", std::process::id()));
+        let conn = crate::db::open(&dir.join("t.db")).unwrap();
+        conn.execute_batch(
+            "INSERT INTO user (name, password_hash) VALUES ('u', 'x');
+             INSERT INTO collection (id, name, owner) VALUES (5, 'C', 1);
+             INSERT INTO disc (folder, media, release_id, medium, album, fingerprint) VALUES
+               ('a', 'cd', 'R', 1, 'Picked', ''), ('x', 'cd', NULL, 1, 'Whole', '');
+             INSERT INTO track (id, folder, position, file, tags) VALUES
+               ('a/01', 'a', 1, 'a/01.flac', '{}'), ('a/02', 'a', 2, 'a/02.flac', '{}'),
+               ('x/01', 'x', 1, 'x/01.flac', '{}');
+             INSERT INTO collection_album (collection_id, album_key) VALUES (5, 'R'), (5, 'x');
+             INSERT INTO collection_pick VALUES (5, 'R', 'a/02');",
+        )
+        .unwrap();
+        let ctx = Ctx {
+            conn: &conn,
+            key: b"k",
+            speakers: "http://s",
+            images: "http://s",
+            library: std::path::Path::new("/nonexistent"),
+            user: 1,
+        };
+        let albums = ctx.get_metadata("albums:c5", 0, 100).unwrap().unwrap();
+        assert!(albums.contains("<id>palbum:5:R</id>"), "{albums}");
+        assert!(albums.contains("<id>album:x</id>"), "{albums}");
+        let picked = ctx.get_metadata("palbum:5:R", 0, 100).unwrap().unwrap();
+        assert!(
+            picked.contains("a/02") && !picked.contains("a/01"),
+            "{picked}"
+        );
+        // The whole catalog still lists it as a plain album, all tracks.
+        let lib = ctx.get_metadata("albums:lib", 0, 100).unwrap().unwrap();
+        assert!(lib.contains("<id>album:R</id>"), "{lib}");
+        let whole = ctx.get_metadata("album:R", 0, 100).unwrap().unwrap();
+        assert!(whole.contains("a/01") && whole.contains("a/02"), "{whole}");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

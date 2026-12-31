@@ -69,6 +69,8 @@ fn context(container: &str) -> Option<String> {
     }
     Some(match container.split_once(':') {
         Some(("album", k)) => format!("/album/{k}"),
+        // Some tracks of an album, opened from a collection: played from that collection.
+        Some(("palbum", rest)) => format!("/collection/{}", rest.split(':').next().unwrap_or("")),
         _ => format!("sonos:{container}"),
     })
 }
@@ -336,6 +338,7 @@ mod tests {
         );
         assert_eq!(outcome(&v23, Some(200_000)), Some("skip"));
         assert_eq!(context("cdj:4").as_deref(), Some("/collection/4"));
+        assert_eq!(context("palbum:7:R").as_deref(), Some("/collection/7"));
         assert_eq!(context("smapicontainer:2").as_deref(), Some("/stations/2"));
         assert_eq!(
             context("artist:lib:X").as_deref(),
