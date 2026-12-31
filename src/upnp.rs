@@ -59,7 +59,7 @@ pub fn tag(xml: &str, name: &str) -> Option<String> {
 }
 
 /// An attribute's value within `elem` (the text of one start tag).
-fn attr(elem: &str, name: &str) -> Option<String> {
+pub fn attr(elem: &str, name: &str) -> Option<String> {
     let key = format!(" {name}=\"");
     let i = elem.find(&key)? + key.len();
     let j = elem[i..].find('"')? + i;
@@ -189,7 +189,7 @@ pub fn topology(ip: &str) -> Result<Vec<Group>> {
     parse_topology(&state)
 }
 
-fn parse_topology(state: &str) -> Result<Vec<Group>> {
+pub fn parse_topology(state: &str) -> Result<Vec<Group>> {
     let mut groups = Vec::new();
     for chunk in state.split("<ZoneGroup ").skip(1) {
         let head = &chunk[..chunk.find('>').unwrap_or(chunk.len())];
@@ -355,7 +355,7 @@ pub struct NowPlaying {
     pub volume: Option<u8>,
 }
 
-fn seconds(hms: &str) -> u32 {
+pub fn seconds(hms: &str) -> u32 {
     hms.split(':')
         .filter_map(|p| p.parse::<u32>().ok())
         .fold(0, |a, p| a * 60 + p)
@@ -378,28 +378,50 @@ pub fn now_playing(ip: &str) -> Result<NowPlaying> {
     .ok()
     .and_then(|v| tag(&v, "CurrentVolume"))
     .and_then(|v| v.parse().ok());
-    Ok(NowPlaying {
+    let mut now = NowPlaying {
         state: tag(&t, "CurrentTransportState").unwrap_or_default(),
-        title: tag(&meta, "title").unwrap_or_default(),
-        artist: tag(&meta, "creator").unwrap_or_default(),
-        album: tag(&meta, "album").unwrap_or_default(),
-        // Other services' covers come as a path on the speaker.
-        art: tag(&meta, "albumArtURI")
-            .filter(|a| !a.is_empty())
-            .map(|a| {
-                if a.starts_with('/') {
-                    format!("http://{ip}:1400{a}")
-                } else {
-                    a
-                }
-            }),
-        item: tag(&meta, "tiid").filter(|i| !i.is_empty()),
         source_uri: tag(&m, "CurrentURI").unwrap_or_default(),
         source_account: tag(&source_meta, "desc").unwrap_or_default(),
         position: seconds(&tag(&p, "RelTime").unwrap_or_default()),
         duration: seconds(&tag(&p, "TrackDuration").unwrap_or_default()),
         volume,
-    })
+        ..Default::default()
+    };
+    now.set_track(&meta, ip);
+    Ok(now)
+}
+
+impl NowPlaying {
+    /// Title, artist, album, cover and our queue item from a track's DIDL metadata.
+    pub fn set_track(&mut self, meta: &str, ip: &str) {
+        self.title = tag(meta, "title").unwrap_or_default();
+        self.artist = tag(meta, "creator").unwrap_or_default();
+        self.album = tag(meta, "album").unwrap_or_default();
+        // Other services' covers come as a path on the speaker.
+        self.art = tag(meta, "albumArtURI").filter(|a| !a.is_empty()).map(|a| {
+            if a.starts_with('/') {
+                format!("http://{ip}:1400{a}")
+            } else {
+                a
+            }
+        });
+        self.item = tag(meta, "tiid").filter(|i| !i.is_empty());
+    }
+}
+
+/// Where the speaker is in the current track and how long it is, in seconds.
+pub fn position(ip: &str) -> Result<(u32, u32)> {
+    let p = call(
+        ip,
+        AV,
+        "AVTransport",
+        "GetPositionInfo",
+        &[("InstanceID", "0")],
+    )?;
+    Ok((
+        seconds(&tag(&p, "RelTime").unwrap_or_default()),
+        seconds(&tag(&p, "TrackDuration").unwrap_or_default()),
+    ))
 }
 
 pub fn play(ip: &str) -> Result<()> {

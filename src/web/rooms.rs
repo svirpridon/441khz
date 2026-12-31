@@ -60,7 +60,17 @@ fn devices(members: &[&upnp::Member]) -> HashMap<String, upnp::Device> {
 }
 
 /// The rooms, from the cache or the network.
+/// The groups: from the speakers' events when we have them (sonos_live), else asked.
 fn groups(fresh: bool) -> Vec<Group> {
+    super::sonos_live::groups().unwrap_or_else(|| polled(fresh))
+}
+
+/// The groups, asked of the speakers (the cached answer unless `fresh`).
+pub(super) fn discover() -> Vec<Group> {
+    polled(true)
+}
+
+fn polled(fresh: bool) -> Vec<Group> {
     if !fresh
         && let Some(c) = ROOMS.lock().unwrap().as_ref()
         && c.at.elapsed() < TOPOLOGY_TTL
@@ -109,7 +119,7 @@ fn fullest(ips: &[String]) -> Vec<Group> {
 }
 
 /// The view with the most speakers (the first such, when several tie).
-fn pick_fullest(views: Vec<Vec<Group>>) -> Vec<Group> {
+pub(super) fn pick_fullest(views: Vec<Vec<Group>>) -> Vec<Group> {
     let count = |v: &Vec<Group>| v.iter().map(|g| g.members.len()).sum::<usize>();
     let mut best: Option<Vec<Group>> = None;
     for v in views {
@@ -269,11 +279,17 @@ fn rooms(conn: &Connection, fresh: bool) -> anyhow::Result<Vec<Room>> {
             .flat_map(|g| g.members.iter())
             .collect::<Vec<_>>(),
     );
-    // Ask every room at once: each is a few HTTP calls on the LAN.
+    // What each room plays: from its events, else ask it (all at once: a few HTTP calls
+    // each on the LAN).
     let states: Vec<anyhow::Result<NowPlaying>> = std::thread::scope(|s| {
         let handles: Vec<_> = groups
             .iter()
-            .map(|g| s.spawn(|| upnp::now_playing(&g.coordinator.ip)))
+            .map(|g| {
+                s.spawn(|| match super::sonos_live::now(&g.coordinator.uuid) {
+                    Some(n) if !n.state.is_empty() => Ok(n),
+                    _ => upnp::now_playing(&g.coordinator.ip),
+                })
+            })
             .collect();
         handles
             .into_iter()
@@ -619,12 +635,19 @@ pub async fn act(
     tokio::task::spawn_blocking(move || {
         let mut selected = f.g.clone().unwrap_or_else(|| room.clone());
         let mut regrouped = false;
+        // What the action should lead to, to wait for its event (sonos_live).
+        let mut expect: Option<Box<dyn Fn(&[Group], &dyn Fn(&str) -> Option<NowPlaying>) -> bool + Send>> = None;
+        let before = super::sonos_live::now(&room);
         let outcome: anyhow::Result<Option<String>> = (|| {
             let all = groups(false);
             // Grouping acts on one speaker, which needn't lead its group.
             if f.action == "leave" {
                 run(leave_steps(&all, &room)?)?;
                 regrouped = true;
+                let who = room.clone();
+                expect = Some(Box::new(move |gs, _| {
+                    gs.iter().any(|g| g.members.len() == 1 && g.coordinator.uuid == who)
+                }));
                 return Ok(None);
             }
             if f.action == "add" {
@@ -632,6 +655,10 @@ pub async fn act(
                 run(add_steps(&all, &room, &speaker)?)?;
                 regrouped = true;
                 selected = room.clone();
+                let lead = room.clone();
+                expect = Some(Box::new(move |gs, _| {
+                    gs.iter().any(|g| g.coordinator.uuid == lead && g.members.iter().any(|m| m.uuid == speaker))
+                }));
                 return Ok(None);
             }
             let Some(g) = all.into_iter().find(|g| g.coordinator.uuid == room) else {
@@ -639,11 +666,32 @@ pub async fn act(
             };
             let ip = g.coordinator.ip.clone();
             let mut conn = app.db()?;
+            let lead = room.clone();
             match f.action.as_str() {
-                "play" => upnp::play(&ip)?,
-                "pause" => upnp::pause(&ip)?,
-                "next" => upnp::next(&ip)?,
-                "volume" => upnp::set_volume(&ip, f.volume.unwrap_or(0))?,
+                "play" => {
+                    upnp::play(&ip)?;
+                    expect = Some(Box::new(move |_, now| {
+                        now(&lead).is_some_and(|n| n.state == "PLAYING" || n.state == "TRANSITIONING")
+                    }));
+                }
+                "pause" => {
+                    upnp::pause(&ip)?;
+                    expect = Some(Box::new(move |_, now| {
+                        now(&lead).is_some_and(|n| n.state != "PLAYING" && n.state != "TRANSITIONING")
+                    }));
+                }
+                "next" => {
+                    upnp::next(&ip)?;
+                    let was = before.as_ref().map(|b| (b.title.clone(), b.item.clone()));
+                    expect = Some(Box::new(move |_, now| {
+                        now(&lead).is_some_and(|n| Some((n.title.clone(), n.item.clone())) != was)
+                    }));
+                }
+                "volume" => {
+                    let v = f.volume.unwrap_or(0).min(100);
+                    upnp::set_volume(&ip, v)?;
+                    expect = Some(Box::new(move |_, now| now(&lead).is_some_and(|n| n.volume == Some(v))));
+                }
                 "start" => {
                     let id = f.program.unwrap_or_default();
                     let Some(p) = Program::parse(&id) else {
@@ -656,6 +704,10 @@ pub async fn act(
                     };
                     let name = program_name(&conn, p)?.unwrap_or_else(|| "441khz".into());
                     upnp::start_program(&ip, &acct, &p.id(), &name)?;
+                    let uri = p.id().replace(':', "%3a");
+                    expect = Some(Box::new(move |_, now| {
+                        now(&lead).is_some_and(|n| n.source_uri.to_lowercase().contains(&uri))
+                    }));
                     return Ok(Some(format!("Started {name} in {}.", g.name())));
                 }
                 "remove" | "up" | "down" => {
@@ -674,9 +726,17 @@ pub async fn act(
             }
             Ok(None)
         })();
-        if regrouped {
-            // Speakers take a moment to settle into their new groups.
-            std::thread::sleep(Duration::from_millis(700));
+        // Show the result once the speakers say it happened (their events), not before;
+        // without events, give a regrouping a moment to settle.
+        if outcome.is_ok()
+            && let Some(ready) = expect
+        {
+            let live = super::sonos_live::groups().is_some();
+            if (!live || !super::sonos_live::wait_until(Duration::from_secs(3), ready))
+                && regrouped
+            {
+                std::thread::sleep(Duration::from_millis(700));
+            }
         }
         match outcome {
             Ok(msg) => render(&app, &user, Some(&selected), regrouped, msg, None),

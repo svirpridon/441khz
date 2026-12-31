@@ -19,6 +19,7 @@ mod rooms;
 mod signed;
 mod smapi;
 mod sonos;
+mod sonos_live;
 mod sonos_queue;
 mod sonos_reports;
 mod split;
@@ -148,6 +149,10 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/speakers", get(rooms::page))
         .route("/speakers/{id}", post(rooms::act))
         .route("/speakers/icon/{uuid}", get(rooms::icon))
+        .route(
+            "/upnp/notify/{uuid}/{service}",
+            axum::routing::any(sonos_live::post),
+        )
         .route("/stations", get(stations::list).post(stations::create))
         .route("/stations/{id}", get(stations::page).post(stations::manage))
         .route("/api/dj", post(stations::dj))
@@ -206,6 +211,10 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .layer(axum::middleware::map_response(no_store_html))
         .with_state(app.clone());
     previews::warm(app.clone());
+    // Follow the Sonos speakers by their events; they call back on the LAN address.
+    if let Some(url) = &app.cfg.speaker_url {
+        sonos_live::start(url);
+    }
     if let Some((url, key)) = app.cfg.gateway.clone() {
         gateway::load_server_id(&app.cfg.data)?;
         tokio::spawn(gateway::run(router.clone(), url.clone(), key.clone()));

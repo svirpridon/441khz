@@ -206,6 +206,11 @@ covers go through the gateway because the Sonos app only loads them over HTTPS.
 The web UI's Sonos tab (`/speakers`: grouping speakers, play/pause, starting a station)
 is deliberately not one of those paths: it works only on your network. `/sonos` is the
 account-linking page the Sonos app opens, which is why that prefix passes.
+The Sonos tab doesn't ask the speakers each time: the server subscribes to their UPnP
+events and keeps what they report in memory. Speakers send those events to
+`speaker_url` (`/upnp/notify/…`, accepted only with an ID from one of the server's own
+subscriptions), so that address must be reachable from the speakers, as it already is
+for audio. The log says `sonos events: hearing from N speakers`.
 
 One gateway serves many 441khz servers (yours, a friend's, one for trying things), and
 nobody names them. A key (`HOME_KEYS`) only decides who may use the gateway; one person's

@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Sonos · 441khz{% endblock %}
 {% block main %}
-{#- Refreshes itself every 5 s (not while a control has focus or a speaker is being
+{#- Refreshes itself every 3 s (from what the speakers last told us, so it's cheap) (not while a control has focus or a speaker is being
     dragged); actions answer with the same block. -#}
 {% set here = "/speakers?g=" ~ sel.id if sel else "/speakers" %}
-<div id="speakers" hx-get="{{ here }}" hx-trigger="every 5s [!this.contains(document.activeElement) && !document.body.classList.contains('spk-dragging')]" hx-select="#speakers" hx-target="this" hx-swap="outerHTML" data-selected="{{ sel.id if sel else '' }}">
+<div id="speakers" hx-get="{{ here }}" hx-trigger="every 3s [!this.contains(document.activeElement) && !document.body.classList.contains('spk-dragging')]" hx-select="#speakers" hx-target="this" hx-swap="outerHTML" data-selected="{{ sel.id if sel else '' }}">
 {% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
 {% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
 {% if not rooms %}<p class="empty">No Sonos speakers found on the network.</p>{% else %}
