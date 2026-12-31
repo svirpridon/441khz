@@ -1,0 +1,39 @@
+{#- Search results inside a page's music. Needs `found` (find.rs), `q`, and `artist_base`:
+    where an artist's name links (e.g. "/library?artist="). -#}
+{% from "pick.html" import album_item, picker %}
+{% if not found.artists and not found.albums and not found.tracks %}
+<p class="empty">Nothing here matches “{{ q }}”.</p>
+{% endif %}
+{% if found.artists %}
+<section class="results">
+  <h2>Artists <span class="count">{{ found.artists|length }}</span></h2>
+  <ul class="names">{% for a in found.artists %}<li><a href="{{ artist_base }}{{ a.name|q }}">{{ a.name }}</a> <span class="count">{{ a.albums }}</span></li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% if found.albums %}
+{% if targets is defined %}<form method="post" action="/collections/add" class="pickform" id="pick">
+  <input type="hidden" name="back" value="{{ here }}">
+  {{ picker(targets) }}{% endif %}
+<section class="results">
+  <h2>Albums <span class="count">{{ found.albums|length }}</span>{% if targets is defined %} <button type="button" class="small" data-select-toggle aria-pressed="false">Select</button>{% endif %}</h2>
+  <ul class="grid">{% for a in found.albums %}{{ album_item(a) }}{% endfor %}</ul>
+</section>
+{% if targets is defined %}</form>{% endif %}
+{% endif %}
+{% if found.tracks %}
+<section class="results" data-tracks='{{ found.tracks|tojson }}'>
+  <h2>Tracks <span class="count">{{ found.tracks|length }}{% if found.more %}+{% endif %}</span></h2>
+  <ol class="tracks hits">
+    {% for t in found.tracks %}
+    <li>
+      <button type="button" class="row" data-act="play-one" data-i="{{ loop.index0 }}" data-id="{{ t.id }}">
+        <span class="tt">{{ t.title or "(untitled)" }}<span class="ta"> · {{ t.artist }}</span>{% if t.in %}<span class="in"> · in {{ t.in|join(", ") }}</span>{% endif %}</span>
+        <span class="d">{{ t.seconds|dur }}</span>
+      </button>
+      <a class="from" href="/album/{{ t.album_key }}">{{ t.album }}</a>
+      <button type="button" class="add" data-act="queue-one" data-i="{{ loop.index0 }}" aria-label="Add {{ t.title }} to queue">+</button>
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+{% endif %}

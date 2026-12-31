@@ -1,11 +1,13 @@
 {% extends "base.html" %}
-{% from "card.html" import strip %}
+{% from "card.html" import strip, search_box %}
 {% block title %}Playlists · 441khz{% endblock %}
 {% block main %}
-<div class="bar"><h1>Playlists <span class="count">{{ playlists|length }}</span></h1></div>
-<p class="hint">Make one from the player's <strong>Queue</strong> (Save as playlist), or with “Add to playlist” on an album.</p>
+<div class="listbar">
+  {{ search_box("/playlists", q, "Search playlists: artists, albums, tracks") }}
+  <span class="hint">Make one from the player's <strong>Queue</strong> (Save as playlist), or with “Add to playlist” on an album.</span>
+</div>
 <ul class="lcards">
-  {% for p in playlists %}
+  {% for p in playlists if not q or q|lower in p.name|lower %}
   <li class="lcard" data-tracks-url="/api/playlist/{{ p.owner|q }}/{{ p.name|q }}">
     <div class="lcard-head">
       <a class="lcard-name" href="/playlist/{{ p.owner|q }}/{{ p.name|q }}">{{ p.name }}</a>
@@ -15,7 +17,8 @@
     {{ strip(p.strip) }}
   </li>
   {% else %}
-  <li class="empty">No playlists yet.</li>
+  {% if not q %}<li class="empty">No playlists yet.</li>{% endif %}
   {% endfor %}
 </ul>
+{% if q %}{% include "results.html" %}{% endif %}
 {% endblock %}

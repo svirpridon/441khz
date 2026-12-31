@@ -2,19 +2,9 @@
 {% from "pick.html" import picker, album_item %}
 {% block title %}{{ heading }} · 441khz{% endblock %}
 {% block main %}
-{% if section in ("library", "catalog") %}{% set page = "albums" %}{% include "scopenav.html" %}{% endif %}
-<div class="bar">
-  <h1>{{ heading }} <span class="count">{{ albums|length }}</span></h1>
-  <nav class="sort" aria-label="Sort">
-    {% for k, label in [("artist", "Artist"), ("title", "Title"), ("year", "Year"), ("added", "Recently added")] %}
-    <a href="{{ path }}?{% if base %}{{ base }}&amp;{% endif %}sort={{ k }}"{% if sort == k %} aria-current="true"{% endif %}>{{ label }}</a>
-    {% endfor %}
-  </nav>
-  <button type="button" class="small" data-select-toggle aria-pressed="false">Select</button>
-</div>
 {% if coll %}
-<div class="coll-head" data-tracks-url="/api/collection/{{ coll.id }}/tracks" data-scope="{% if not coll.main %}collection:{{ coll.id }}{% endif %}">
-  <span class="hint">{% if coll.owner %}{{ coll.owner }}'s collection{% else %}Public collection: anyone can edit it{% endif %}</span>
+<div class="coll-head{% if section == 'collections' %} titled{% endif %}" data-tracks-url="/api/collection/{{ coll.id }}/tracks" data-scope="{% if not coll.main %}collection:{{ coll.id }}{% endif %}">
+  {% if section == "collections" %}<h1 class="coll-title" title="{% if coll.owner %}{{ coll.owner }}'s collection{% else %}Public: anyone can edit it{% endif %}">{{ coll.name }}</h1>{% endif %}
   <button type="button" class="primary" data-act="play-url">&#9654; Play</button>
   <button type="button" data-act="play-url" data-shuffle="1">Shuffle</button>
   <button type="button" data-act="dj" data-collection="{{ coll.id }}" title="A DJ playing from this collection: no artist, album or song too soon again">DJ</button>
@@ -31,8 +21,14 @@
   {% endif %}
 </div>
 {% endif %}
+{% set page = "albums" %}{% set here_path = path %}
+{% set search_label = coll.name if section == "collections" else ("your library" if section == "library" else "the catalog") %}
+{% set count_label = (found.albums|length ~ " albums found") if q else (albums|length ~ (" album" if albums|length == 1 else " albums")) %}
+{% include "scopenav.html" %}
+
 {% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
 {% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
+{% if q %}{% include "results.html" %}{% else %}
 <form method="post" action="/collections/add" class="pickform" id="pick">
   <input type="hidden" name="back" value="{{ here }}">
   {{ picker(targets, coll) }}
@@ -45,4 +41,5 @@
     {% endfor %}
   </ul>
 </form>
+{% endif %}
 {% endblock %}

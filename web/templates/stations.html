@@ -1,19 +1,25 @@
 {% extends "base.html" %}
-{% from "card.html" import strip %}
+{% from "card.html" import strip, add_button %}
 {% block title %}Stations · 441khz{% endblock %}
 {% block main %}
-<div class="bar"><h1>Stations <span class="count">{{ stations|length }}</span></h1></div>
 {% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
 {% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
-<form method="post" action="/stations" class="newcoll">
-  <input name="name" required placeholder="New station, e.g. Evening" aria-label="New station name">
-  <label>from
-    <select name="collection">
-      {% for c in collections %}<option value="{{ c.id }}">{{ c.name }}{% if not c.owner %} (public){% elif not c.mine %} ({{ c.owner }}){% endif %}</option>{% endfor %}
-    </select></label>
-  <button type="submit" class="primary">Create</button>
-</form>
-<p class="hint">A DJ playing from several collections, more often from the top ones.</p>
+<div class="listbar">
+  {{ add_button("new-station", "New station") }}
+  <span class="hint">A DJ playing from several collections, more often from the top ones.</span>
+</div>
+<dialog id="new-station" class="dlg">
+  <form method="post" action="/stations">
+    <h2>New station</h2>
+    <label>Name <input name="name" required placeholder="e.g. Evening"></label>
+    <label>Playing from
+      <select name="collection">
+        {% for c in collections %}<option value="{{ c.id }}">{{ c.name }}{% if not c.owner %} (public){% elif not c.mine %} ({{ c.owner }}){% endif %}</option>{% endfor %}
+      </select></label>
+    <p class="hint">Add more collections and set their shares on the station's page.</p>
+    <div class="dlg-actions"><button type="button" data-close>Cancel</button><button type="submit" class="primary">Create</button></div>
+  </form>
+</dialog>
 <ul class="lcards">
   {% for s in stations %}
   <li class="lcard">

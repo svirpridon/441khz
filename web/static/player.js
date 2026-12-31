@@ -452,6 +452,33 @@
     if (e.key === "Escape") document.querySelectorAll("details.menu[open]").forEach((m) => { m.open = false; });
   });
 
+  // The toolbar over album lists: the view menu goes to that page, the sort menu
+  // re-sorts; both as boosted form submits, so the player keeps playing.
+  document.addEventListener("change", (e) => {
+    const form = e.target.closest("form[data-toolbar]");
+    if (!form) return;
+    if (e.target.matches("select[data-view]")) {
+      form.action = e.target.value;
+      form.querySelector("select[name=sort]")?.remove();
+      form.requestSubmit();
+    } else if (e.target.matches("select[name=sort]")) {
+      form.requestSubmit();
+    }
+  });
+  // Dialogs (New collection, New station): a button with data-dialog opens one,
+  // data-close (or Escape, or a click outside it) closes it.
+  document.addEventListener("click", (e) => {
+    const open = e.target.closest("[data-dialog]");
+    if (open) {
+      const d = document.getElementById(open.dataset.dialog);
+      d?.showModal();
+      d?.querySelector("input:not([type=hidden]), select")?.focus();
+      return;
+    }
+    if (e.target.closest("[data-close]")) return e.target.closest("dialog")?.close();
+    if (e.target.matches("dialog.dlg")) e.target.close(); // the backdrop
+  });
+
   // For pages that drive the player from the keyboard (the guided builder).
   window.khzPlayer = {
     toggle: () => $("p-play").click(),
@@ -468,6 +495,20 @@
       el.removeAttribute("data-local");
     });
   }
+  // The header stays put while pages swap in (only <main> changes): mark the tab,
+  // menu item and menu of the page now showing.
+  function markSection() {
+    const sec = document.getElementById("main")?.dataset.section || "";
+    document.querySelectorAll("header [data-section]").forEach((a) => {
+      if (a.dataset.section === sec) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
+    });
+    document.querySelectorAll("header [data-sections]").forEach((m) => {
+      if (sec && m.dataset.sections.split(" ").includes(sec)) m.setAttribute("aria-current", "page");
+      else m.removeAttribute("aria-current");
+    });
+  }
+  document.body.addEventListener("htmx:afterSettle", markSection);
   // Re-mark the playing track after htmx swaps in a new page.
   document.body.addEventListener("htmx:afterSettle", () => { show(); localTimes(); });
   localTimes();

@@ -5,7 +5,6 @@
     dragged); actions answer with the same block. -#}
 {% set here = "/speakers?g=" ~ sel.id if sel else "/speakers" %}
 <div id="speakers" hx-get="{{ here }}" hx-trigger="every 5s [!this.contains(document.activeElement) && !document.body.classList.contains('spk-dragging')]" hx-select="#speakers" hx-target="this" hx-swap="outerHTML" data-selected="{{ sel.id if sel else '' }}">
-<div class="bar"><h1>Sonos</h1><span class="hint">Drag a speaker onto another to group them.</span></div>
 {% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
 {% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
 {% if not rooms %}<p class="empty">No Sonos speakers found on the network.</p>{% else %}
@@ -29,6 +28,7 @@
     {% endfor %}
   </li>
   {% endfor %}
+  <li class="spk-foot hint">Drag a speaker onto another to group them.</li>
 </ul>
 
 {% if sel %}{% set r = sel %}

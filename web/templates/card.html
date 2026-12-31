@@ -6,3 +6,15 @@
   {%- for c in covers %}<img src="{{ c }}" alt="" loading="lazy" width="96" height="96">{% else %}<span class="strip-empty"></span>{% endfor -%}
 </div>
 {%- endmacro %}
+
+{#- A round + that opens the dialog `id` (player.js opens <dialog>s). -#}
+{% macro add_button(id, label) -%}
+<button type="button" class="add-btn" data-dialog="{{ id }}" aria-label="{{ label }}" title="{{ label }}"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
+{%- endmacro %}
+
+{#- A search box for this page: what's in its lists, not just their names. -#}
+{% macro search_box(action, q, label) -%}
+<form method="get" action="{{ action }}" class="page-search" role="search">
+  <input type="search" name="q" value="{{ q or '' }}" placeholder="{{ label }}" aria-label="{{ label }}">
+</form>
+{%- endmacro %}

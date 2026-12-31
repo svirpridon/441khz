@@ -5,6 +5,7 @@ mod auth;
 mod covers;
 mod edit;
 mod events;
+mod find;
 mod gateway;
 mod guide;
 mod library;
@@ -130,7 +131,6 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/catalog", get(library::catalog_albums))
         .route("/catalog/artists", get(library::catalog_artists))
         .route("/catalog/genres", get(library::catalog_genres))
-        .route("/search", get(library::search))
         .route("/edit/{*key}", get(edit::page).post(edit::save))
         .route(
             "/cover-upload/{*key}",
@@ -289,7 +289,6 @@ fn templates() -> Result<Environment<'static>> {
         "album.html",
         "artists.html",
         "genres.html",
-        "search.html",
         "review.html",
         "review_disc.html",
         "review_cards.html",
@@ -310,6 +309,7 @@ fn templates() -> Result<Environment<'static>> {
         "station.html",
         "card.html",
         "pick.html",
+        "results.html",
         "sonos.html",
         "rooms.html"
     );

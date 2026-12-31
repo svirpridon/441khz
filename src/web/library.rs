@@ -266,8 +266,18 @@ fn browse(app: Shared, user: User, mut f: AlbumFilter, scope: Scope) -> Result<R
             .collect(),
         None => Default::default(),
     };
+    // Searching inside the page: the Library, the Catalog or this collection.
+    let q = f.q.clone().unwrap_or_default().trim().to_string();
+    let find_scope = match f.collection().or(f.scope) {
+        Some(c) => super::find::Scope::Collection(c),
+        None => super::find::Scope::Catalog,
+    };
+    let found = super::find::find(&conn, &user, &find_scope, &q)?;
+    let filters = minijinja::context! { artist => f.artist.clone().filter(|a| !a.is_empty()), genre => f.genre.clone().filter(|g| !g.is_empty()) };
+    let artist_base = format!("{path}?artist=");
     let ctx = minijinja::context! {
         user => Serde(&user), albums => Serde(&cards), sort, heading, base, path,
+        q, found => Serde(&found), filters, artist_base,
         root => scope.path(), section => if explicit { "collections" } else { scope.section() },
         coll => Serde(&coll), targets => Serde(&targets), here, msg => f.msg, err => f.err,
         partial => Serde(&partial),
@@ -303,11 +313,42 @@ fn scope_filter(
     })
 }
 
-pub async fn library_artists(State(app): State<Shared>, user: User) -> Result<Response, AppError> {
+#[derive(Deserialize)]
+pub struct ListSearch {
+    q: Option<String>,
+}
+
+/// A search typed on the Artists or Genres view: the results are the same everywhere in
+/// the scope, so show them on its albums view.
+fn search_redirect(scope: Scope, q: &Option<String>) -> Option<Response> {
+    q.as_deref()
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+        .map(|q| {
+            axum::response::Redirect::to(&format!("{}?q={}", scope.path(), encode(q)))
+                .into_response()
+        })
+}
+
+pub async fn library_artists(
+    State(app): State<Shared>,
+    user: User,
+    Query(ls): Query<ListSearch>,
+) -> Result<Response, AppError> {
+    if let Some(r) = search_redirect(Scope::Library, &ls.q) {
+        return Ok(r);
+    }
     artists_in(app, user, Scope::Library)
 }
 
-pub async fn catalog_artists(State(app): State<Shared>, user: User) -> Result<Response, AppError> {
+pub async fn catalog_artists(
+    State(app): State<Shared>,
+    user: User,
+    Query(ls): Query<ListSearch>,
+) -> Result<Response, AppError> {
+    if let Some(r) = search_redirect(Scope::Catalog, &ls.q) {
+        return Ok(r);
+    }
     artists_in(app, user, Scope::Catalog)
 }
 
@@ -355,11 +396,25 @@ fn artists_in(app: Shared, user: User, scope: Scope) -> Result<Response, AppErro
     Ok(app.render("artists.html", ctx)?.into_response())
 }
 
-pub async fn library_genres(State(app): State<Shared>, user: User) -> Result<Response, AppError> {
+pub async fn library_genres(
+    State(app): State<Shared>,
+    user: User,
+    Query(ls): Query<ListSearch>,
+) -> Result<Response, AppError> {
+    if let Some(r) = search_redirect(Scope::Library, &ls.q) {
+        return Ok(r);
+    }
     genres_in(app, user, Scope::Library)
 }
 
-pub async fn catalog_genres(State(app): State<Shared>, user: User) -> Result<Response, AppError> {
+pub async fn catalog_genres(
+    State(app): State<Shared>,
+    user: User,
+    Query(ls): Query<ListSearch>,
+) -> Result<Response, AppError> {
+    if let Some(r) = search_redirect(Scope::Catalog, &ls.q) {
+        return Ok(r);
+    }
     genres_in(app, user, Scope::Catalog)
 }
 
@@ -379,99 +434,6 @@ fn genres_in(app: Shared, user: User, scope: Scope) -> Result<Response, AppError
         root => scope.path(), path => scope.path(), section => scope.section(),
     };
     Ok(app.render("genres.html", ctx)?.into_response())
-}
-
-#[derive(Serialize)]
-struct Hit {
-    id: String,
-    title: String,
-    artist: String,
-    album: String,
-    album_key: String,
-    cover: Option<String>,
-    seconds: f64,
-    /// On an album in your Library.
-    mine: bool,
-}
-
-#[derive(Deserialize)]
-pub struct SearchQuery {
-    q: Option<String>,
-    msg: Option<String>,
-    err: Option<String>,
-}
-
-/// One box: albums (by title or album artist), artists, and tracks (by title or artist).
-pub async fn search(
-    State(app): State<Shared>,
-    user: User,
-    Query(sq): Query<SearchQuery>,
-) -> Result<Response, AppError> {
-    let q = sq.q.unwrap_or_default().trim().to_string();
-    let conn = app.db()?;
-    // The whole catalog matches; what's in your Library comes first.
-    let main = super::lists::main_collection(&conn, user.id)?.unwrap_or(-1);
-    let (mut albums, mut artists, mut tracks) = (Vec::new(), Vec::new(), Vec::new());
-    if !q.is_empty() {
-        albums = album_cards(
-            &conn,
-            &AlbumFilter {
-                q: Some(q.clone()),
-                sort: Some("artist".into()),
-                ..Default::default()
-            },
-        )?;
-        artists = conn
-            .prepare(&format!(
-                "SELECT d.albumartist, count(DISTINCT {ALBUM_KEY}) FROM disc d
-                 WHERE instr(lower(d.albumartist), lower(?1)) > 0
-                 GROUP BY d.albumartist COLLATE NOCASE ORDER BY lower(coalesce(min(d.albumartistsort), d.albumartist)) LIMIT 50"
-            ))?
-            .query_map([&q], |r| Ok(Named { name: r.get(0)?, albums: r.get(1)? }))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        tracks = conn
-            .prepare(&format!(
-                "SELECT t.id, coalesce(t.title, ''), coalesce(t.artist, ''), coalesce(d.album, d.folder), {ALBUM_KEY},
-                        CASE WHEN d.cover IS NOT NULL THEN '/thumb/' || d.folder || '?v=' || substr(d.fingerprint, 1, 8) END,
-                        coalesce(t.samples, 0) * 1.0 / coalesce(t.sample_rate, 44100)
-                 FROM track t JOIN disc d ON d.folder = t.folder
-                 WHERE instr(lower(t.title), lower(?1)) > 0 OR instr(lower(t.artist), lower(?1)) > 0
-                 ORDER BY {ALBUM_KEY} IN (SELECT album_key FROM collection_album WHERE collection_id = ?2) DESC,
-                          lower(t.title), lower(t.artist) LIMIT 200"
-            ))?
-            .query_map(params![q, main], |r| {
-                Ok(Hit {
-                    id: r.get(0)?,
-                    title: r.get(1)?,
-                    artist: r.get(2)?,
-                    album: r.get(3)?,
-                    album_key: r.get(4)?,
-                    cover: r.get(5)?,
-                    seconds: r.get(6)?,
-                    mine: false,
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-    }
-    let mine: std::collections::HashSet<String> = conn
-        .prepare("SELECT album_key FROM collection_album WHERE collection_id = ?")?
-        .query_map([main], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let (my_albums, albums): (Vec<AlbumCard>, Vec<AlbumCard>) =
-        albums.into_iter().partition(|a| mine.contains(&a.key));
-    for t in &mut tracks {
-        t.mine = mine.contains(&t.album_key);
-    }
-    let targets: Vec<super::lists::Coll> = super::lists::collections(&conn, &user)?
-        .into_iter()
-        .filter(|c| c.editable)
-        .collect();
-    let ctx = minijinja::context! {
-        user => Serde(&user), q, my_albums => Serde(&my_albums), albums => Serde(&albums),
-        artists => Serde(&artists), tracks => Serde(&tracks), targets => Serde(&targets),
-        msg => sq.msg, err => sq.err
-    };
-    Ok(app.render("search.html", ctx)?.into_response())
 }
 
 #[derive(Serialize)]

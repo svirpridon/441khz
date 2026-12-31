@@ -122,7 +122,18 @@ pub fn collection(conn: &Connection, user: &User, id: i64) -> anyhow::Result<Opt
     Ok(collections(conn, user)?.into_iter().find(|c| c.id == id))
 }
 
-pub async fn list(State(app): State<Shared>, user: User) -> Result<Response, AppError> {
+#[derive(Deserialize)]
+pub struct ListQuery {
+    q: Option<String>,
+    msg: Option<String>,
+    err: Option<String>,
+}
+
+pub async fn list(
+    State(app): State<Shared>,
+    user: User,
+    Query(lq): Query<ListQuery>,
+) -> Result<Response, AppError> {
     let conn = app.db()?;
     let colls = collections(&conn, &user)?;
     // What each guide has left, for the list.
@@ -132,15 +143,16 @@ pub async fn list(State(app): State<Shared>, user: User) -> Result<Response, App
             sorting.insert(c.id.to_string(), n);
         }
     }
-    let likes = super::strips::Likes::load(&conn, &user)?;
     let mut strips = std::collections::HashMap::new();
-    for c in &colls {
-        strips.insert(
-            c.id.to_string(),
-            super::strips::collection(&conn, &likes, c.id, c.main)?,
-        );
+    for c in colls.iter().filter(|c| !c.main) {
+        strips.insert(c.id.to_string(), super::strips::collection(&conn, c.id)?);
     }
-    let ctx = minijinja::context! { section => "collections", user => Serde(&user), collections => Serde(&colls), sorting => Serde(&sorting), strips => Serde(&strips) };
+    // Your own main collection is the Library tab, not one of these.
+    let shown: Vec<&Coll> = colls.iter().filter(|c| !c.main).collect();
+    let q = lq.q.unwrap_or_default().trim().to_string();
+    let found = super::find::find(&conn, &user, &super::find::Scope::Collections(user.id), &q)?;
+    let ctx = minijinja::context! { section => "collections", user => Serde(&user), collections => Serde(&shown), sources => Serde(&colls), sorting => Serde(&sorting), strips => Serde(&strips),
+    q, found => Serde(&found), artist_base => "/catalog?artist=", msg => lq.msg, err => lq.err };
     Ok(app.render("collections.html", ctx)?.into_response())
 }
 
@@ -148,6 +160,8 @@ pub async fn list(State(app): State<Shared>, user: User) -> Result<Response, App
 pub struct CreateForm {
     name: String,
     public: Option<String>,
+    /// Fill it with a guide from: `library` (the whole catalog) or a collection id.
+    source: Option<String>,
 }
 
 fn create_collection(
@@ -173,7 +187,32 @@ pub async fn create(
     Form(f): Form<CreateForm>,
 ) -> Result<Response, AppError> {
     let conn = app.db()?;
+    let source = match f.source.as_deref().unwrap_or("") {
+        "" => None,
+        "library" => Some(None),
+        s => match s
+            .parse::<i64>()
+            .ok()
+            .and_then(|n| collection(&conn, &user, n).ok().flatten())
+        {
+            Some(c) => Some(Some(c.id)),
+            None => {
+                return Ok(back(
+                    Some("/collections"),
+                    Err("Pick a source collection.".into()),
+                ));
+            }
+        },
+    };
     match create_collection(&conn, &user, &f.name, f.public.is_some()) {
+        // A guide from a source: start sorting it right away.
+        Ok(id) if source.is_some() => {
+            conn.execute(
+                "UPDATE collection SET guided = 1, source_id = ?, guide_since = datetime('now') WHERE id = ?",
+                params![source.flatten(), id],
+            )?;
+            Ok(Redirect::to(&format!("/guide/{id}")).into_response())
+        }
         Ok(id) => Ok(Redirect::to(&format!("/collection/{id}")).into_response()),
         Err(e) => Ok(back(Some("/collections"), Err(format!("{e:#}")))),
     }
@@ -539,10 +578,16 @@ struct PlaylistCard {
     strip: Vec<String>,
 }
 
-pub async fn playlists(State(app): State<Shared>, user: User) -> Result<Response, AppError> {
+pub async fn playlists(
+    State(app): State<Shared>,
+    user: User,
+    Query(lq): Query<ListQuery>,
+) -> Result<Response, AppError> {
     let lib = &app.cfg.library;
     let conn = app.db()?;
     let mut cards = Vec::new();
+    // Each track, with the playlists it's in, for searching inside them.
+    let mut from: std::collections::HashMap<String, Vec<String>> = Default::default();
     for owner in playlist::owners(lib)? {
         for name in playlist::list(lib, &owner)? {
             let entries = playlist::read(lib, &owner, &name).unwrap_or_default();
@@ -553,6 +598,12 @@ pub async fn playlists(State(app): State<Shared>, user: User) -> Result<Response
                 .into_iter()
                 .flatten()
                 .collect();
+            for i in &items {
+                let names = from.entry(i.id.clone()).or_default();
+                if !names.contains(&name) {
+                    names.push(name.clone());
+                }
+            }
             cards.push(PlaylistCard {
                 mine: owner == user.name,
                 owner: owner.clone(),
@@ -563,7 +614,10 @@ pub async fn playlists(State(app): State<Shared>, user: User) -> Result<Response
         }
     }
     cards.sort_by_key(|c| (!c.mine, c.owner.to_lowercase(), c.name.to_lowercase()));
-    let ctx = minijinja::context! { section => "playlists", user => Serde(&user), playlists => Serde(&cards) };
+    let q = lq.q.unwrap_or_default().trim().to_string();
+    let found = super::find::find(&conn, &user, &super::find::Scope::Tracks(from), &q)?;
+    let ctx = minijinja::context! { section => "playlists", user => Serde(&user), playlists => Serde(&cards),
+    q, found => Serde(&found), artist_base => "/catalog?artist=" };
     Ok(app.render("playlists.html", ctx)?.into_response())
 }
 

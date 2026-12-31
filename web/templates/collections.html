@@ -1,16 +1,29 @@
 {% extends "base.html" %}
-{% from "card.html" import strip %}
+{% from "card.html" import strip, add_button, search_box %}
 {% block title %}Collections · 441khz{% endblock %}
 {% block main %}
-<div class="bar"><h1>Collections <span class="count">{{ collections|length }}</span></h1></div>
-<form method="post" action="/collections" class="newcoll">
-  <input name="name" required placeholder="New collection, e.g. 80s" aria-label="New collection name">
-  <label><input type="checkbox" name="public" value="1"> Public (anyone can edit)</label>
-  <button type="submit" class="primary">Create</button>
-</form>
-<p class="hint">To fill one, select albums in any album list (press Select, or hold a cover) and add them.</p>
+{% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
+{% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
+<div class="listbar">
+  {{ add_button("new-coll", "New collection") }}
+  {{ search_box("/collections", q, "Search collections: artists, albums, tracks") }}
+</div>
+<dialog id="new-coll" class="dlg">
+  <form method="post" action="/collections">
+    <h2>New collection</h2>
+    <label>Name <input name="name" required placeholder="e.g. 80s"></label>
+    <label>Fill it with a guide, one album at a time, from
+      <select name="source">
+        <option value="">no guide (I'll add albums myself)</option>
+        <option value="library">the whole catalog</option>
+        {% for c in sources %}<option value="{{ c.id }}">{{ c.name }}{% if not c.owner %} (public){% elif not c.mine %} ({{ c.owner }}){% endif %}</option>{% endfor %}
+      </select></label>
+    <label class="check"><input type="checkbox" name="public" value="1"> Public: anyone can edit it</label>
+    <div class="dlg-actions"><button type="button" data-close>Cancel</button><button type="submit" class="primary">Create</button></div>
+  </form>
+</dialog>
 <ul class="lcards">
-  {% for c in collections %}
+  {% for c in collections if not q or q|lower in c.name|lower %}
   <li class="lcard" data-tracks-url="/api/collection/{{ c.id }}/tracks" data-scope="{% if not c.main %}collection:{{ c.id }}{% endif %}">
     <div class="lcard-head">
       <a class="lcard-name" href="/collection/{{ c.id }}">{{ c.name }}</a>
@@ -23,7 +36,8 @@
     {{ strip(strips[c.id|string]) }}
   </li>
   {% else %}
-  <li class="empty">No collections yet.</li>
+  {% if not q %}<li class="empty">No collections yet.</li>{% endif %}
   {% endfor %}
 </ul>
+{% if q %}{% include "results.html" %}{% endif %}
 {% endblock %}

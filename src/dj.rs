@@ -380,6 +380,30 @@ pub fn spaced_in_order(albums: &[(String, String, String)], n: usize) -> Vec<Str
     out
 }
 
+/// Up to `n` covers spread evenly over albums in alphabetical order (the caller's sort
+/// key: artist, then album), always both ends, so a strip spans the collection from A to
+/// Z. With at least `n` artists, one album per artist (its first); otherwise every album
+/// counts, each once. `albums`: (sort key, artist, album key, cover).
+pub fn spread_albums(albums: &[(String, String, String, String)], n: usize) -> Vec<String> {
+    let mut v: Vec<&(String, String, String, String)> = albums.iter().collect();
+    v.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
+    v.dedup_by(|a, b| a.2 == b.2);
+    let artists: HashSet<String> = v.iter().map(|a| artist_key(&a.1)).collect();
+    if artists.len() >= n {
+        let mut seen = HashSet::new();
+        v.retain(|a| seen.insert(artist_key(&a.1)));
+    }
+    if v.len() <= n {
+        return v.into_iter().map(|a| a.3.clone()).collect();
+    }
+    if n == 1 {
+        return vec![v[0].3.clone()];
+    }
+    (0..n)
+        .map(|i| v[(i * (v.len() - 1) + (n - 1) / 2) / (n - 1)].3.clone())
+        .collect()
+}
+
 /// A seed that stays the same all day for one card, and changes the next day.
 pub fn daily_seed(what: &str) -> u64 {
     let day = std::time::SystemTime::now()
@@ -562,6 +586,41 @@ mod tests {
         for w in a.windows(2) {
             assert_ne!(decade(&w[0]), decade(&w[1]), "{a:?}");
         }
+    }
+
+    #[test]
+    fn collection_strips_span_a_to_z() {
+        let a = |sort: &str, artist: &str, key: &str| {
+            (
+                sort.to_string(),
+                artist.to_string(),
+                key.to_string(),
+                format!("c/{key}"),
+            )
+        };
+        // 26 artists, two albums each; 5 covers: one per artist, A and Z included.
+        let mut v = Vec::new();
+        for (i, l) in ('a'..='z').enumerate() {
+            v.push(a(&format!("{l} 1"), &format!("{l}"), &format!("{i}-1")));
+            v.push(a(&format!("{l} 2"), &format!("{l}"), &format!("{i}-2")));
+        }
+        let picks = spread_albums(&v, 5);
+        assert_eq!(picks.first().unwrap(), "c/0-1");
+        assert_eq!(picks.last().unwrap(), "c/25-1");
+        assert!(
+            picks.iter().all(|c| c.ends_with("-1")),
+            "one per artist: {picks:?}"
+        );
+        // Few artists: albums count; still both ends, each album once.
+        let few = vec![
+            a("b x", "B", "1"),
+            a("b y", "B", "2"),
+            a("b z", "B", "3"),
+            a("y a", "Y", "4"),
+            a("y b", "Y", "5"),
+        ];
+        assert_eq!(spread_albums(&few, 3), ["c/1", "c/3", "c/5"]);
+        assert_eq!(spread_albums(&few, 10).len(), 5);
     }
 
     #[test]

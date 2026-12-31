@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Genres · 441khz{% endblock %}
 {% block main %}
-{% set page = "genres" %}{% include "scopenav.html" %}
-<div class="bar"><h1>Genres <span class="count">{{ genres|length }}</span></h1></div>
+{% set page = "genres" %}{% set search_label = "your library" if section == "library" else "the catalog" %}
+{% set count_label = genres|length ~ (" genre" if genres|length == 1 else " genres") %}
+{% include "scopenav.html" %}
 <ul class="names">
   {% for g in genres %}<li><a href="{{ path }}?genre={{ g.name|q }}">{{ g.name }}</a> <span class="count">{{ g.albums }}</span></li>
   {% else %}<li class="empty">{% if section == "library" %}No genres in your library yet.{% else %}No genres yet. Run <code>khz scan</code>.{% endif %}</li>{% endfor %}

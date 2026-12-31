@@ -1,6 +1,7 @@
-//! The cover strips on Stations, Collections and Playlists cards: a sample of album
-//! covers that shows what each plays, picked by `dj::sample_albums` (DJ rules) with a
-//! seed that holds for the day. Only covers: no titles anywhere in a strip.
+//! The cover strips on Stations, Collections and Playlists cards: album covers that
+//! show what each plays. A station's are picked by DJ rules (`dj::sample_albums`, a seed
+//! that holds for the day); a collection's spread from A to Z; a playlist's in its order.
+//! Only covers: no titles anywhere in a strip.
 
 use super::auth::User;
 use super::lists::Item;
@@ -115,19 +116,24 @@ fn sample(
     ))
 }
 
-/// A collection's strip. Your main collection is rated at the general level.
-pub fn collection(
-    conn: &Connection,
-    likes: &Likes,
-    id: i64,
-    main: bool,
-) -> rusqlite::Result<Vec<String>> {
-    let scope = if main {
-        String::new()
-    } else {
-        format!("collection:{id}")
-    };
-    sample(conn, likes, &[(id, 1)], &scope, &format!("collection:{id}"))
+/// A collection's strip: its albums from A to Z, spread evenly (dj::spread_albums).
+pub fn collection(conn: &Connection, id: i64) -> rusqlite::Result<Vec<String>> {
+    let albums: Vec<(String, String, String, String)> = conn
+        .prepare_cached(
+            "SELECT sortkey, artist, k, thumb FROM (
+               SELECT coalesce(d.release_id, d.folder) AS k,
+                      lower(coalesce(min(d.albumartistsort), min(d.albumartist), '')) || ' ' || lower(coalesce(min(d.album), '')) AS sortkey,
+                      coalesce(min(d.albumartist), '') AS artist,
+                      (SELECT '/thumb/' || c.folder || '?v=' || substr(c.fingerprint, 1, 8) FROM disc c
+                        WHERE coalesce(c.release_id, c.folder) = coalesce(d.release_id, d.folder) AND c.cover IS NOT NULL
+                        ORDER BY c.medium LIMIT 1) AS thumb
+               FROM collection_album ca JOIN disc d ON coalesce(d.release_id, d.folder) = ca.album_key
+               WHERE ca.collection_id = ? GROUP BY k)
+             WHERE thumb IS NOT NULL",
+        )?
+        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(dj::spread_albums(&albums, STRIP))
 }
 
 /// A station's strip: its collections by share.

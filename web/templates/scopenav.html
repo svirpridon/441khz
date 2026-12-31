@@ -1,7 +1,29 @@
-{#- Albums / Artists / Genres within the current tab (Library or Catalog). Set `page`
-    before including. -#}
-<nav class="sort scopenav" aria-label="{{ 'Library' if section == 'library' else 'Catalog' }}">
-  <a href="{{ path }}"{% if page == "albums" %} aria-current="page"{% endif %}>Albums</a>
-  <a href="{{ root }}/artists"{% if page == "artists" %} aria-current="page"{% endif %}>Artists</a>
-  <a href="{{ root }}/genres"{% if page == "genres" %} aria-current="page"{% endif %}>Genres</a>
-</nav>
+{#- One line over an album list: what to show (Albums / Artists / Genres), how to sort,
+    search inside it, Select, and the count on the right. Set before including: `page`
+    (albums | artists | genres), `root` (the scope's address, e.g. /library; a collection's
+    page has no Artists or Genres), `count_label`, and for albums `sort`, `filters`
+    ({artist, genre}) and `here_path` (this page's address). -#}
+{% set views = section in ("library", "catalog") %}
+<form method="get" action="{{ here_path or root }}" class="toolbar" data-toolbar>
+  {% if views %}
+  <select data-view aria-label="Show">
+    <option value="{{ root }}"{% if page == "albums" %} selected{% endif %}>Albums</option>
+    <option value="{{ root }}/artists"{% if page == "artists" %} selected{% endif %}>Artists</option>
+    <option value="{{ root }}/genres"{% if page == "genres" %} selected{% endif %}>Genres</option>
+  </select>
+  {% endif %}
+  {% if page == "albums" and not q %}
+  <select name="sort" aria-label="Sort">
+    {% for k, label in [("artist", "By artist"), ("title", "By title"), ("year", "By year"), ("added", "Recently added")] %}
+    <option value="{{ k }}"{% if sort == k %} selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  {% endif %}
+  {% if filters %}{% for k, v in filters|items %}{% if v %}
+  <input type="hidden" name="{{ k }}" value="{{ v }}">
+  <a class="filter-chip" href="{{ here_path or root }}{% if sort and sort != 'artist' %}?sort={{ sort }}{% endif %}" title="Show all">{{ "Artist" if k == "artist" else "Genre" }}: {{ v }} <span aria-hidden="true">&#215;</span></a>
+  {% endif %}{% endfor %}{% endif %}
+  <input type="search" name="q" value="{{ q or '' }}" placeholder="Search {{ search_label }}" aria-label="Search {{ search_label }}" class="tb-search">
+  {% if page == "albums" and not q %}<button type="button" class="small" data-select-toggle aria-pressed="false">Select</button>{% endif %}
+  <span class="tb-count">{{ count_label }}</span>
+</form>
