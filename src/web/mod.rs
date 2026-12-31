@@ -148,6 +148,7 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/api/collection/{id}/tracks", get(lists::collection_tracks))
         .route("/speakers", get(rooms::page))
         .route("/speakers/{id}", post(rooms::act))
+        .route("/speakers/icon/{uuid}", get(rooms::icon))
         .route("/stations", get(stations::list).post(stations::create))
         .route("/stations/{id}", get(stations::page).post(stations::manage))
         .route("/api/dj", post(stations::dj))
@@ -338,6 +339,10 @@ async fn static_file(Path(name): Path<String>) -> Response {
         ),
         "split.js" => (include_str!("../../web/static/split.js"), "text/javascript"),
         "cover.js" => (include_str!("../../web/static/cover.js"), "text/javascript"),
+        "speakers.js" => (
+            include_str!("../../web/static/speakers.js"),
+            "text/javascript",
+        ),
         "app.css" => (include_str!("../../web/static/app.css"), "text/css"),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };

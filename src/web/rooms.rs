@@ -1,19 +1,23 @@
-//! `/speakers` (the "Sonos" tab): the Sonos rooms on the LAN, what each plays, and control from the web:
-//! play/pause, skip, volume, start a station or a collection's DJ, and, when a room
-//! plays one of ours, its upcoming songs (from the cloud queue, sonos_queue.rs) to
-//! remove or reorder. A queue change bumps its version; the speaker checks that as each
-//! song ends, so it takes effect from the next song.
+//! `/speakers` (the "Sonos" tab): the Sonos speakers on the LAN in their groups, each
+//! with its model's icon; drag one onto another to group them, ✕ to take one out. The
+//! selected group's pane: what it plays, play/pause, skip, volume, start a station or a
+//! collection's DJ, add a speaker, and, when it plays one of ours, its upcoming songs
+//! (from the cloud queue, sonos_queue.rs) to remove or reorder. A queue change bumps its
+//! version; the speaker checks that as each song ends, so it takes effect from the next
+//! song.
 
 use super::auth::User;
 use super::sonos_queue::{Program, item_number};
 use super::{AppError, Shared};
 use crate::upnp::{self, Account, Group, NowPlaying};
 use axum::Form;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
+use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use minijinja::value::Serde;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -27,6 +31,33 @@ struct Cache {
 }
 
 static ROOMS: Mutex<Option<Cache>> = Mutex::new(None);
+
+/// What each speaker is (by UUID), read once from its device description, and its
+/// icon's bytes once fetched. Models don't change while we run.
+static DEVICES: Mutex<Option<HashMap<String, upnp::Device>>> = Mutex::new(None);
+static ICONS: Mutex<Option<HashMap<String, Vec<u8>>>> = Mutex::new(None);
+
+/// The models of these speakers, asking the ones not known yet (all at once).
+fn devices(members: &[&upnp::Member]) -> HashMap<String, upnp::Device> {
+    let known = DEVICES.lock().unwrap().clone().unwrap_or_default();
+    let missing: Vec<&&upnp::Member> = members
+        .iter()
+        .filter(|m| !known.contains_key(&m.uuid))
+        .collect();
+    let found: Vec<(String, upnp::Device)> = std::thread::scope(|s| {
+        let hs: Vec<_> = missing
+            .iter()
+            .map(|m| s.spawn(|| upnp::describe(&m.ip).ok().map(|d| (m.uuid.clone(), d))))
+            .collect();
+        hs.into_iter()
+            .filter_map(|h| h.join().ok().flatten())
+            .collect()
+    });
+    let mut all = DEVICES.lock().unwrap();
+    let map = all.get_or_insert_with(HashMap::new);
+    map.extend(found);
+    map.clone()
+}
 
 /// The rooms, from the cache or the network.
 fn groups(fresh: bool) -> Vec<Group> {
@@ -78,9 +109,18 @@ struct Upcoming {
 }
 
 #[derive(Serialize)]
+struct Speaker {
+    uuid: String,
+    name: String,
+    model: String,
+    icon: bool,
+}
+
+#[derive(Serialize)]
 struct Room {
     id: String,
     name: String,
+    members: Vec<Speaker>,
     now: Option<NowPlaying>,
     /// `1:02 / 4:19`.
     clock: Option<String>,
@@ -202,6 +242,12 @@ fn upcoming(conn: &Connection, playing: i64) -> rusqlite::Result<(Option<String>
 
 fn rooms(conn: &Connection, fresh: bool) -> anyhow::Result<Vec<Room>> {
     let groups = groups(fresh);
+    let models = devices(
+        &groups
+            .iter()
+            .flat_map(|g| g.members.iter())
+            .collect::<Vec<_>>(),
+    );
     // Ask every room at once: each is a few HTTP calls on the LAN.
     let states: Vec<anyhow::Result<NowPlaying>> = std::thread::scope(|s| {
         let handles: Vec<_> = groups
@@ -221,6 +267,19 @@ fn rooms(conn: &Connection, fresh: bool) -> anyhow::Result<Vec<Room>> {
         let mut room = Room {
             id: g.coordinator.uuid.clone(),
             name: g.name(),
+            members: g
+                .members
+                .iter()
+                .map(|m| {
+                    let d = models.get(&m.uuid);
+                    Speaker {
+                        uuid: m.uuid.clone(),
+                        name: m.name.clone(),
+                        model: d.map(|d| d.model.clone()).unwrap_or_default(),
+                        icon: d.is_some_and(|d| d.icon.is_some()),
+                    }
+                })
+                .collect(),
             now: None,
             clock: None,
             playing: false,
@@ -283,21 +342,96 @@ fn choices(conn: &Connection, user: i64) -> rusqlite::Result<Vec<Choice>> {
 fn render(
     app: &Shared,
     user: &User,
+    selected: Option<&str>,
+    fresh: bool,
     msg: Option<String>,
     err: Option<String>,
 ) -> Result<Response, AppError> {
     let conn = app.db()?;
-    let fresh = err.is_some();
-    let rooms = rooms(&conn, fresh)?;
+    let rooms = rooms(&conn, fresh || err.is_some())?;
+    // The group asked for (by any of its speakers), else the first playing, else the first.
+    let sel = selected
+        .and_then(|id| {
+            rooms
+                .iter()
+                .find(|r| r.members.iter().any(|m| m.uuid == id))
+        })
+        .or_else(|| rooms.iter().find(|r| r.playing))
+        .or(rooms.first());
+    let alone: Vec<&Speaker> = rooms
+        .iter()
+        .filter(|r| sel.is_none_or(|s| s.id != r.id))
+        .flat_map(|r| r.members.iter())
+        .collect();
     let ctx = minijinja::context! { section => "sonos",
-        user => Serde(user), rooms => Serde(&rooms), choices => Serde(&choices(&conn, user.id)?),
+        user => Serde(user), rooms => Serde(&rooms), sel => Serde(sel), others => Serde(&alone),
+        choices => Serde(&choices(&conn, user.id)?),
         can_start => account(&conn, user.id)?.is_some(), msg, err,
     };
     Ok(app.render("rooms.html", ctx)?.into_response())
 }
 
-pub async fn page(State(app): State<Shared>, user: User) -> Result<Response, AppError> {
-    tokio::task::spawn_blocking(move || render(&app, &user, None, None)).await?
+#[derive(Deserialize)]
+pub struct PageQuery {
+    /// The selected group, by any of its speakers' UUIDs.
+    g: Option<String>,
+}
+
+pub async fn page(
+    State(app): State<Shared>,
+    user: User,
+    Query(q): Query<PageQuery>,
+) -> Result<Response, AppError> {
+    tokio::task::spawn_blocking(move || render(&app, &user, q.g.as_deref(), false, None, None))
+        .await?
+}
+
+/// `GET /speakers/icon/<uuid>`: the speaker's model icon, fetched from it once.
+pub async fn icon(Path(uuid): Path<String>, _user: User) -> Result<Response, AppError> {
+    tokio::task::spawn_blocking(move || {
+        let cached = ICONS
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|m| m.get(&uuid).cloned());
+        let bytes = match cached {
+            Some(b) => Some(b),
+            None => {
+                let member = groups(false)
+                    .into_iter()
+                    .flat_map(|g| g.members)
+                    .find(|m| m.uuid == uuid);
+                let path = DEVICES
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .and_then(|m| m.get(&uuid))
+                    .and_then(|d| d.icon.clone());
+                match (member, path) {
+                    (Some(m), Some(p)) => upnp::image(&m.ip, &p).ok().inspect(|b| {
+                        ICONS
+                            .lock()
+                            .unwrap()
+                            .get_or_insert_with(HashMap::new)
+                            .insert(uuid.clone(), b.clone());
+                    }),
+                    _ => None,
+                }
+            }
+        };
+        Ok(match bytes {
+            Some(b) => (
+                [
+                    (header::CONTENT_TYPE, "image/png"),
+                    (header::CACHE_CONTROL, "private, max-age=86400"),
+                ],
+                b,
+            )
+                .into_response(),
+            None => super::not_found(),
+        })
+    })
+    .await?
 }
 
 #[derive(Deserialize)]
@@ -306,6 +440,80 @@ pub struct Act {
     volume: Option<u8>,
     program: Option<String>,
     item: Option<i64>,
+    /// `add`: the speaker to bring into this group.
+    speaker: Option<String>,
+    /// The group selected on the page, to keep it selected.
+    g: Option<String>,
+}
+
+/// One call to a speaker, for grouping.
+#[derive(Debug, PartialEq)]
+enum Step {
+    /// The speaker at this address hands its group to that UUID and leaves it.
+    HandOver(String, String),
+    /// The speaker at this address joins the group that UUID leads.
+    Join(String, String),
+    /// The speaker at this address plays on its own.
+    Leave(String),
+}
+
+fn find<'a>(
+    groups: &'a [upnp::Group],
+    uuid: &str,
+) -> anyhow::Result<(&'a upnp::Group, &'a upnp::Member)> {
+    groups
+        .iter()
+        .find_map(|g| g.members.iter().find(|m| m.uuid == uuid).map(|m| (g, m)))
+        .ok_or_else(|| {
+            anyhow::anyhow!("That speaker isn't there any more; the list has been refreshed.")
+        })
+}
+
+/// Bring speaker `uuid` into the group `coordinator` leads. A speaker leading a group of
+/// its own hands that group over first, so only it moves.
+fn add_steps(groups: &[upnp::Group], coordinator: &str, uuid: &str) -> anyhow::Result<Vec<Step>> {
+    let (from, m) = find(groups, uuid)?;
+    find(groups, coordinator)?;
+    if from.coordinator.uuid == coordinator {
+        return Ok(Vec::new());
+    }
+    let mut steps = Vec::new();
+    if from.coordinator.uuid == uuid
+        && let Some(next) = from.members.iter().find(|o| o.uuid != uuid)
+    {
+        steps.push(Step::HandOver(m.ip.clone(), next.uuid.clone()));
+    }
+    steps.push(Step::Join(m.ip.clone(), coordinator.to_string()));
+    Ok(steps)
+}
+
+/// Take speaker `uuid` out of its group. The group's leader hands it to the next speaker
+/// (alphabetically) first, so the music carries on there.
+fn leave_steps(groups: &[upnp::Group], uuid: &str) -> anyhow::Result<Vec<Step>> {
+    let (from, m) = find(groups, uuid)?;
+    Ok(if from.members.len() < 2 {
+        Vec::new()
+    } else if from.coordinator.uuid == uuid {
+        let next = from
+            .members
+            .iter()
+            .find(|o| o.uuid != uuid)
+            .expect("two members");
+        vec![Step::HandOver(m.ip.clone(), next.uuid.clone())]
+    } else {
+        vec![Step::Leave(m.ip.clone())]
+    })
+}
+
+fn run(steps: Vec<Step>) -> anyhow::Result<()> {
+    for s in steps {
+        match s {
+            Step::HandOver(ip, to) => upnp::hand_over(&ip, &to)?,
+            Step::Join(ip, coordinator) => upnp::join(&ip, &coordinator)?,
+            Step::Leave(ip) => upnp::leave(&ip)?,
+        }
+    }
+    Ok(())
 }
 
 /// Bump a queue's version so the speaker refetches its window.
@@ -388,8 +596,24 @@ pub async fn act(
     Form(f): Form<Act>,
 ) -> Result<Response, AppError> {
     tokio::task::spawn_blocking(move || {
+        let mut selected = f.g.clone().unwrap_or_else(|| room.clone());
+        let mut regrouped = false;
         let outcome: anyhow::Result<Option<String>> = (|| {
-            let Some(g) = groups(false).into_iter().find(|g| g.coordinator.uuid == room) else {
+            let all = groups(false);
+            // Grouping acts on one speaker, which needn't lead its group.
+            if f.action == "leave" {
+                run(leave_steps(&all, &room)?)?;
+                regrouped = true;
+                return Ok(None);
+            }
+            if f.action == "add" {
+                let speaker = f.speaker.clone().unwrap_or_default();
+                run(add_steps(&all, &room, &speaker)?)?;
+                regrouped = true;
+                selected = room.clone();
+                return Ok(None);
+            }
+            let Some(g) = all.into_iter().find(|g| g.coordinator.uuid == room) else {
                 anyhow::bail!("That room isn't there any more; the list has been refreshed.");
             };
             let ip = g.coordinator.ip.clone();
@@ -429,9 +653,13 @@ pub async fn act(
             }
             Ok(None)
         })();
+        if regrouped {
+            // Speakers take a moment to settle into their new groups.
+            std::thread::sleep(Duration::from_millis(700));
+        }
         match outcome {
-            Ok(msg) => render(&app, &user, msg, None),
-            Err(e) => render(&app, &user, None, Some(format!("{e:#}"))),
+            Ok(msg) => render(&app, &user, Some(&selected), regrouped, msg, None),
+            Err(e) => render(&app, &user, Some(&selected), true, None, Some(format!("{e:#}"))),
         }
     })
     .await?
@@ -453,6 +681,44 @@ mod tests {
         );
         assert_eq!(program_of("x-rincon-queue:RINCON_X#0"), None);
         assert_eq!(program_of("x-sonosapi-radio:station%3a1?sid=1895"), None);
+    }
+
+    #[test]
+    fn grouping_moves_one_speaker_and_keeps_the_music() {
+        let m = |n: &str| upnp::Member {
+            uuid: n.into(),
+            ip: format!("ip-{n}"),
+            name: n.into(),
+        };
+        let g = |coord: &str, names: &[&str]| upnp::Group {
+            coordinator: m(coord),
+            members: names.iter().map(|n| m(n)).collect(),
+        };
+        let all = vec![g("B", &["A", "B", "C"]), g("D", &["D"])];
+        let ip = |n: &str| format!("ip-{n}");
+        // A plain member joins another group directly.
+        assert_eq!(
+            add_steps(&all, "D", "A").unwrap(),
+            [Step::Join(ip("A"), "D".into())]
+        );
+        // A group's leader hands it over first, so the rest keep playing.
+        assert_eq!(
+            add_steps(&all, "D", "B").unwrap(),
+            [
+                Step::HandOver(ip("B"), "A".into()),
+                Step::Join(ip("B"), "D".into())
+            ]
+        );
+        assert_eq!(add_steps(&all, "B", "C").unwrap(), []); // already there
+        assert_eq!(add_steps(&all, "D", "D").unwrap(), []);
+        assert!(add_steps(&all, "D", "Z").is_err());
+        assert!(add_steps(&all, "Z", "A").is_err());
+        assert_eq!(leave_steps(&all, "C").unwrap(), [Step::Leave(ip("C"))]);
+        assert_eq!(
+            leave_steps(&all, "B").unwrap(),
+            [Step::HandOver(ip("B"), "A".into())]
+        );
+        assert_eq!(leave_steps(&all, "D").unwrap(), []); // on its own already
     }
 
     #[test]

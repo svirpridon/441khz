@@ -1,6 +1,6 @@
 //! Sonos speakers on the LAN, over UPnP (port 1400): find them (SSDP, then the zone
 //! group topology from any one), see what each room plays, and control it: play,
-//! pause, next, group volume, and start one of our programs.
+//! pause, next, group volume, start one of our programs, and group or ungroup speakers.
 //!
 //! Blocking (ureq and a UDP socket); call from `spawn_blocking`.
 
@@ -172,15 +172,13 @@ pub struct Group {
 }
 
 impl Group {
+    /// Its speakers' names, in order: `Den + Kitchen`.
     pub fn name(&self) -> String {
-        let mut names: Vec<&str> = vec![&self.coordinator.name];
-        names.extend(
-            self.members
-                .iter()
-                .filter(|m| m.uuid != self.coordinator.uuid)
-                .map(|m| m.name.as_str()),
-        );
-        names.join(" + ")
+        self.members
+            .iter()
+            .map(|m| m.name.as_str())
+            .collect::<Vec<_>>()
+            .join(" + ")
     }
 }
 
@@ -228,13 +226,112 @@ fn parse_topology(state: &str) -> Result<Vec<Group>> {
             });
         }
     }
-    groups.sort_by(|a, b| {
-        a.coordinator
-            .name
-            .to_lowercase()
-            .cmp(&b.coordinator.name.to_lowercase())
-    });
+    sort_groups(&mut groups);
     Ok(groups)
+}
+
+/// Speakers in a group alphabetically; groups largest first, then by their speakers'
+/// names in order (the first, then the second for a tie, and so on).
+pub fn sort_groups(groups: &mut [Group]) {
+    let key = |m: &Member| m.name.to_lowercase();
+    for g in groups.iter_mut() {
+        g.members.sort_by_key(key);
+    }
+    groups.sort_by_cached_key(|g| {
+        (
+            std::cmp::Reverse(g.members.len()),
+            g.members.iter().map(key).collect::<Vec<_>>(),
+        )
+    });
+}
+
+// ---------- grouping ----------
+
+/// Put the speaker at `ip` into the group `coordinator` (a UUID) leads.
+pub fn join(ip: &str, coordinator: &str) -> Result<()> {
+    call(
+        ip,
+        AV,
+        "AVTransport",
+        "SetAVTransportURI",
+        &[
+            ("InstanceID", "0"),
+            ("CurrentURI", &format!("x-rincon:{coordinator}")),
+            ("CurrentURIMetaData", ""),
+        ],
+    )
+    .map(|_| ())
+}
+
+/// Take the speaker at `ip` out of its group: it plays on its own (and stops).
+pub fn leave(ip: &str) -> Result<()> {
+    call(
+        ip,
+        AV,
+        "AVTransport",
+        "BecomeCoordinatorOfStandaloneGroup",
+        &[("InstanceID", "0")],
+    )
+    .map(|_| ())
+}
+
+/// A group's coordinator at `ip` hands the group (and what it plays) to `to` and
+/// leaves it, so the music carries on in the rest of the group.
+pub fn hand_over(ip: &str, to: &str) -> Result<()> {
+    call(
+        ip,
+        AV,
+        "AVTransport",
+        "DelegateGroupCoordinationTo",
+        &[
+            ("InstanceID", "0"),
+            ("NewCoordinator", to),
+            ("RejoinGroup", "0"),
+        ],
+    )
+    .map(|_| ())
+}
+
+// ---------- what a speaker is ----------
+
+/// A speaker's model, from its device description.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+pub struct Device {
+    /// What Sonos calls it, e.g. `Era 100`, `Five`, `Bookshelf`.
+    pub model: String,
+    /// The model's icon on the speaker, e.g. `/img/icon-S39.png`.
+    pub icon: Option<String>,
+}
+
+pub fn describe(ip: &str) -> Result<Device> {
+    let mut resp = agent()
+        .get(&format!("http://{ip}:1400/xml/device_description.xml"))
+        .call()
+        .with_context(|| format!("device description from {ip}"))?;
+    Ok(parse_description(&resp.body_mut().read_to_string()?))
+}
+
+fn parse_description(xml: &str) -> Device {
+    let model = tag(xml, "displayName")
+        .filter(|m| !m.is_empty())
+        .or_else(|| tag(xml, "modelName"))
+        .unwrap_or_default();
+    let icon = tag(xml, "iconList")
+        .and_then(|l| tag(&l, "url"))
+        .filter(|u| u.starts_with('/'));
+    Device { model, icon }
+}
+
+/// An image the speaker serves (its icon), as bytes.
+pub fn image(ip: &str, path: &str) -> Result<Vec<u8>> {
+    let mut resp = agent()
+        .get(&format!("http://{ip}:1400{path}"))
+        .call()
+        .with_context(|| format!("{path} from {ip}"))?;
+    if resp.status() != 200 {
+        bail!("{path} from {ip}: HTTP {}", resp.status());
+    }
+    Ok(resp.body_mut().with_config().limit(1 << 20).read_to_vec()?)
 }
 
 // ---------- what a room plays ----------
@@ -420,9 +517,70 @@ mod tests {
         let state = r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_A" ID="x"><ZoneGroupMember UUID="RINCON_A" Location="http://10.0.0.160:1400/xml/device_description.xml" ZoneName="Kitchen"/><ZoneGroupMember UUID="RINCON_B" Location="http://10.0.0.85:1400/xml/device_description.xml" ZoneName="Living Room"><Satellite UUID="RINCON_S" Invisible="1"/></ZoneGroupMember></ZoneGroup><ZoneGroup Coordinator="RINCON_C" ID="y"><ZoneGroupMember UUID="RINCON_C" Location="http://10.0.0.208:1400/xml/device_description.xml" ZoneName="Bathroom"/></ZoneGroup></ZoneGroups></ZoneGroupState>"#;
         let g = parse_topology(state).unwrap();
         assert_eq!(g.len(), 2);
-        assert_eq!(g[0].coordinator.name, "Bathroom");
-        assert_eq!(g[1].name(), "Kitchen + Living Room");
-        assert_eq!(g[1].coordinator.ip, "10.0.0.160");
+        assert_eq!(g[0].name(), "Kitchen + Living Room");
+        assert_eq!(g[0].coordinator.ip, "10.0.0.160");
+        assert_eq!(g[1].coordinator.name, "Bathroom");
+    }
+
+    #[test]
+    fn groups_sort_bigger_first_then_by_names() {
+        let m = |n: &str| Member {
+            uuid: n.into(),
+            ip: String::new(),
+            name: n.into(),
+        };
+        let g = |names: &[&str]| Group {
+            coordinator: m(names[0]),
+            members: names.iter().map(|n| m(n)).collect(),
+        };
+        let mut v = vec![
+            g(&["office"]),
+            g(&["Kitchen", "Den"]),
+            g(&["attic"]),
+            g(&["Den2", "Zoo", "Bath"]),
+            g(&["Den", "Kitchen2"]),
+        ];
+        sort_groups(&mut v);
+        let names: Vec<Vec<&str>> = v
+            .iter()
+            .map(|g| g.members.iter().map(|m| m.name.as_str()).collect())
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                vec!["Bath", "Den2", "Zoo"],
+                vec!["Den", "Kitchen"],
+                vec!["Den", "Kitchen2"],
+                vec!["attic"],
+                vec!["office"],
+            ]
+        );
+        // The coordinator stays the coordinator, wherever it sorts.
+        assert_eq!(v[1].coordinator.name, "Kitchen");
+    }
+
+    #[test]
+    fn device_descriptions_give_model_and_icon() {
+        let xml = "<root><device><deviceType>urn:schemas-upnp-org:device:ZonePlayer:1</deviceType>\
+            <friendlyName>10.0.0.9 - Sonos Era 100</friendlyName><modelNumber>S39</modelNumber>\
+            <modelName>Sonos Era 100</modelName><displayName>Era 100</displayName>\
+            <iconList><icon><id>0</id><mimetype>image/png</mimetype><width>48</width><height>48</height>\
+            <url>/img/icon-S39.png</url></icon></iconList><serviceList><service><SCPDURL>/x.xml</SCPDURL></service></serviceList>\
+            <roomName>Office</roomName></device></root>";
+        assert_eq!(
+            parse_description(xml),
+            Device {
+                model: "Era 100".into(),
+                icon: Some("/img/icon-S39.png".into())
+            }
+        );
+        assert_eq!(
+            parse_description("<modelName>Sonos Five</modelName>"),
+            Device {
+                model: "Sonos Five".into(),
+                icon: None
+            }
+        );
     }
 
     #[test]

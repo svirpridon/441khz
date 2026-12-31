@@ -1,75 +1,106 @@
 {% extends "base.html" %}
 {% block title %}Sonos · 441khz{% endblock %}
 {% block main %}
-<div class="bar"><h1>Rooms <span class="count">{{ rooms|length }}</span></h1></div>
-<p class="hint">Your Sonos rooms. Start a station or a collection's DJ in a room, and when a room plays one of
-  ours, see what's coming and change it. The song right after the current one is already on its way to the speaker;
-  changes apply to the ones after it.</p>
-{# Refreshes itself every 5 s; actions answer with the same block. #}
-<div id="rooms" hx-get="/speakers" hx-trigger="every 5s [!this.contains(document.activeElement)]" hx-select="#rooms" hx-target="this" hx-swap="outerHTML">
+{#- Refreshes itself every 5 s (not while a control has focus or a speaker is being
+    dragged); actions answer with the same block. -#}
+{% set here = "/speakers?g=" ~ sel.id if sel else "/speakers" %}
+<div id="speakers" hx-get="{{ here }}" hx-trigger="every 5s [!this.contains(document.activeElement) && !document.body.classList.contains('spk-dragging')]" hx-select="#speakers" hx-target="this" hx-swap="outerHTML" data-selected="{{ sel.id if sel else '' }}">
+<div class="bar"><h1>Sonos</h1><span class="hint">Drag a speaker onto another to group them.</span></div>
 {% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
 {% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
-<ul class="rooms">
+{% if not rooms %}<p class="empty">No Sonos speakers found on the network.</p>{% else %}
+<div class="spk-layout">
+<ul class="spk-groups" aria-label="Speakers">
   {% for r in rooms %}
-  <li class="room{% if r.playing %} playing{% endif %}">
-    <div class="room-head">
-      <strong>{{ r.name }}</strong>
-      {% if r.program %}<span class="tag good" title="{% if r.program_owner %}Playing as {{ r.program_owner }}{% endif %}">{{ r.program }}</span>{% endif %}
-    </div>
-    {% if r.error %}
-    <p class="hint">Not answering: {{ r.error }}</p>
-    {% elif r.now %}
-    <div class="room-now">
-      {% if r.now.art %}<img src="{{ r.now.art }}" alt="" width="56" height="56" loading="lazy">{% endif %}
-      <div>
-        {% if r.now.title %}<div><strong>{{ r.now.title }}</strong>{% if r.now.artist %} — {{ r.now.artist }}{% endif %}</div>
-        <div class="hint">{{ r.now.album }}{% if r.clock %} · {{ r.clock }}{% endif %}</div>
-        {% else %}<div class="hint">Nothing playing</div>{% endif %}
-      </div>
-    </div>
-    <form method="post" action="/speakers/{{ r.id }}" class="room-ctl" hx-post="/speakers/{{ r.id }}" hx-select="#rooms" hx-target="#rooms" hx-swap="outerHTML">
-      {% if r.playing %}
-      <button type="submit" name="action" value="pause" class="small" aria-label="Pause {{ r.name }}">&#10074;&#10074; Pause</button>
-      {% else %}
-      <button type="submit" name="action" value="play" class="small" aria-label="Play {{ r.name }}">&#9654; Play</button>
+  <li class="spk-group{% if sel and r.id == sel.id %} on{% endif %}{% if r.playing %} playing{% endif %}" data-group="{{ r.id }}">
+    <a class="spk-open" href="/speakers?g={{ r.id }}"{% if sel and r.id == sel.id %} aria-current="true"{% endif %}><span class="visually-hidden">{{ r.name }}</span></a>
+    {% for m in r.members %}
+    <div class="spk" data-speaker="{{ m.uuid }}">
+      {% if m.icon %}<img src="/speakers/icon/{{ m.uuid }}" alt="" width="32" height="32" title="{{ m.model }}">{% else %}<svg class="spk-generic" viewBox="0 0 24 24" width="32" height="32" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="14" r="3.2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="7" r="1" fill="currentColor"/></svg>{% endif %}
+      <span class="spk-name">{{ m.name }}{% if m.model %}<span class="visually-hidden"> ({{ m.model }})</span>{% endif %}</span>
+      {% if loop.first and r.playing %}<span class="spk-playing" title="Playing"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M2 14V8M6 14V3M10 14V6M14 14V10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span class="visually-hidden">Playing</span></span>{% endif %}
+      {% if r.members|length > 1 %}
+      <form method="post" action="/speakers/{{ m.uuid }}" hx-post="/speakers/{{ m.uuid }}" hx-select="#speakers" hx-target="#speakers" hx-swap="outerHTML" class="spk-x-form">
+        <input type="hidden" name="action" value="leave"><input type="hidden" name="g" value="{{ r.id }}">
+        <button type="submit" class="spk-x" aria-label="Take {{ m.name }} out of the group" title="Take {{ m.name }} out of the group"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
+      </form>
       {% endif %}
-      <button type="submit" name="action" value="next" class="small" aria-label="Skip in {{ r.name }}">&#9197; Skip</button>
-    </form>
-    {% if r.now.volume is not none %}
-    <form method="post" action="/speakers/{{ r.id }}" class="room-vol" hx-post="/speakers/{{ r.id }}" hx-trigger="change" hx-select="#rooms" hx-target="#rooms" hx-swap="outerHTML">
-      <input type="hidden" name="action" value="volume">
-      <label>Volume <input type="range" name="volume" min="0" max="100" value="{{ r.now.volume }}" aria-label="Volume in {{ r.name }}"></label>
-    </form>
-    {% endif %}
-    {% endif %}
-    <form method="post" action="/speakers/{{ r.id }}" class="room-start" hx-post="/speakers/{{ r.id }}" hx-select="#rooms" hx-target="#rooms" hx-swap="outerHTML">
-      <input type="hidden" name="action" value="start">
-      <select name="program" aria-label="Station or DJ to start in {{ r.name }}">
-        {% for c in choices %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}
-      </select>
-      <button type="submit" class="small"{% if not can_start %} title="Play anything from 441khz in the Sonos app once first"{% endif %}>Start here</button>
-    </form>
-    {% if r.upcoming %}
-    <details class="room-queue" open>
-      <summary>Up next <span class="count">{{ r.upcoming|length }}</span></summary>
-      <ol>
-        {% for u in r.upcoming %}
-        <li{% if u.locked %} class="locked"{% endif %}><span><strong>{{ u.title or "(untitled)" }}</strong>{% if u.artist %} — {{ u.artist }}{% endif %}</span>
-          {% if u.locked %}<span class="hint" title="The speaker has picked this song already; changes apply after it">next</span>
-          {% else %}<form method="post" action="/speakers/{{ r.id }}" hx-post="/speakers/{{ r.id }}" hx-select="#rooms" hx-target="#rooms" hx-swap="outerHTML">
-            <input type="hidden" name="item" value="{{ u.item }}">
-            <button type="submit" name="action" value="up" class="small" aria-label="Move up"{% if loop.index == 2 %} disabled{% endif %}>&#8593;</button>
-            <button type="submit" name="action" value="down" class="small" aria-label="Move down"{% if loop.last %} disabled{% endif %}>&#8595;</button>
-            <button type="submit" name="action" value="remove" class="small" aria-label="Remove from the queue">&#215;</button>
-          </form>{% endif %}</li>
-        {% endfor %}
-      </ol>
-    </details>
-    {% endif %}
+    </div>
+    {% endfor %}
   </li>
-  {% else %}
-  <li class="empty">No Sonos rooms found on the network.</li>
   {% endfor %}
 </ul>
+
+{% if sel %}{% set r = sel %}
+<section class="spk-pane" aria-label="{{ r.name }}">
+  <div class="spk-pane-head">
+    <h2>{{ r.name }}</h2>
+    {% if r.program %}<span class="tag good" title="{% if r.program_owner %}Playing as {{ r.program_owner }}{% endif %}">{{ r.program }}</span>{% endif %}
+  </div>
+  {% if r.error %}
+  <p class="hint">Not answering: {{ r.error }}</p>
+  {% elif r.now %}
+  <div class="spk-now">
+    {% if r.now.art %}<img src="{{ r.now.art }}" alt="" width="140" height="140">{% else %}<div class="spk-noart" aria-hidden="true"></div>{% endif %}
+    <div>
+      {% if r.now.title %}<div class="spk-title">{{ r.now.title }}</div>
+      <div>{{ r.now.artist }}</div>
+      <div class="hint">{{ r.now.album }}{% if r.clock %} · {{ r.clock }}{% endif %}</div>
+      {% else %}<div class="hint">Nothing playing</div>{% endif %}
+      <form method="post" action="/speakers/{{ r.id }}" class="spk-ctl" hx-post="/speakers/{{ r.id }}" hx-select="#speakers" hx-target="#speakers" hx-swap="outerHTML">
+        <input type="hidden" name="g" value="{{ r.id }}">
+        {% if r.playing %}
+        <button type="submit" name="action" value="pause" aria-label="Pause {{ r.name }}"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
+        {% else %}
+        <button type="submit" name="action" value="play" aria-label="Play {{ r.name }}"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M7 4v16l13-8z"/></svg></button>
+        {% endif %}
+        <button type="submit" name="action" value="next" aria-label="Skip in {{ r.name }}"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
+      </form>
+      {% if r.now.volume is not none %}
+      <form method="post" action="/speakers/{{ r.id }}" class="spk-vol" hx-post="/speakers/{{ r.id }}" hx-trigger="change" hx-select="#speakers" hx-target="#speakers" hx-swap="outerHTML">
+        <input type="hidden" name="action" value="volume"><input type="hidden" name="g" value="{{ r.id }}">
+        <label>Volume <input type="range" name="volume" min="0" max="100" value="{{ r.now.volume }}" aria-label="Volume in {{ r.name }}"></label>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+  <form method="post" action="/speakers/{{ r.id }}" class="spk-row" hx-post="/speakers/{{ r.id }}" hx-select="#speakers" hx-target="#speakers" hx-swap="outerHTML">
+    <input type="hidden" name="action" value="start"><input type="hidden" name="g" value="{{ r.id }}">
+    <select name="program" aria-label="Station or DJ to start in {{ r.name }}">
+      {% for c in choices %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}
+    </select>
+    <button type="submit" class="small"{% if not can_start %} title="Play anything from 441khz in the Sonos app once first"{% endif %}>Start here</button>
+  </form>
+  {% if others %}
+  <form method="post" action="/speakers/{{ r.id }}" class="spk-row" hx-post="/speakers/{{ r.id }}" hx-select="#speakers" hx-target="#speakers" hx-swap="outerHTML">
+    <input type="hidden" name="action" value="add"><input type="hidden" name="g" value="{{ r.id }}">
+    <select name="speaker" aria-label="Speaker to add to {{ r.name }}">
+      {% for m in others %}<option value="{{ m.uuid }}">{{ m.name }}</option>{% endfor %}
+    </select>
+    <button type="submit" class="small">Add a speaker</button>
+  </form>
+  {% endif %}
+  {% if r.upcoming %}
+  <details class="room-queue" open>
+    <summary>Up next <span class="count">{{ r.upcoming|length }}</span></summary>
+    <ol>
+      {% for u in r.upcoming %}
+      <li{% if u.locked %} class="locked"{% endif %}><span><strong>{{ u.title or "(untitled)" }}</strong>{% if u.artist %} — {{ u.artist }}{% endif %}</span>
+        {% if u.locked %}<span class="hint" title="The speaker has picked this song already; changes apply after it">next</span>
+        {% else %}<form method="post" action="/speakers/{{ r.id }}" hx-post="/speakers/{{ r.id }}" hx-select="#speakers" hx-target="#speakers" hx-swap="outerHTML">
+          <input type="hidden" name="item" value="{{ u.item }}"><input type="hidden" name="g" value="{{ r.id }}">
+          <button type="submit" name="action" value="up" class="small" aria-label="Move up"{% if loop.index == 2 %} disabled{% endif %}>&#8593;</button>
+          <button type="submit" name="action" value="down" class="small" aria-label="Move down"{% if loop.last %} disabled{% endif %}>&#8595;</button>
+          <button type="submit" name="action" value="remove" class="small" aria-label="Remove from the queue">&#215;</button>
+        </form>{% endif %}</li>
+      {% endfor %}
+    </ol>
+  </details>
+  {% endif %}
+</section>
+{% endif %}
+</div>
+{% endif %}
 </div>
 {% endblock %}
