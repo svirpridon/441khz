@@ -40,17 +40,34 @@ loginctl enable-linger $USER                     # user services run without a l
 systemctl --user enable --now podman-restart.service
 ```
 
-## Settings (environment, or a `.env` next to `compose.yaml`)
+## Settings
+
+Settings live in **`khz.toml`** in the data folder (`$KHZ_DATA_DIR/khz.toml`, which the
+container sees as `/data/khz.toml`); or set `KHZ_CONFIG` to another path. Start from
+[`khz.example.toml`](../khz.example.toml): every key is optional, and a misspelled one
+stops the server with an error rather than being ignored. The log names the file it read.
+Keep it private (`chmod 600`): it can hold secrets, or name files that hold them
+(`key_file`, `client_secret_file`).
+
+Environment variables (or a `.env` next to `compose.yaml`) still work, and a non-blank one
+overrides the matching key: `KHZ_LISTEN` → `listen`, `KHZ_SPEAKER_URL` → `speaker_url`,
+`KHZ_MB_CONTACT` → `musicbrainz_contact`, `KHZ_GATEWAY_URL`/`KHZ_GATEWAY_KEY` →
+`[gateway]`. Two only make sense as variables, because compose uses them to mount folders:
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `KHZ_MUSIC` | `/srv/music` | Host folder holding the rips and `library/`; mounted at `/music`. Rips and library must be on one btrfs filesystem (reflinks). |
 | `KHZ_DATA_DIR` | `./data` | Host folder for the database and the thumbnail cache; mounted at `/data`. Back it up: it holds logins, collections, decisions and (from Phase 3) listening history. |
-| `KHZ_LISTEN` | `0.0.0.0:4410` | Where the server listens. Use `127.0.0.1:4410` if Traefik runs on this host, so nothing reaches it except through Traefik. |
-| `KHZ_MB_CONTACT` | project URL | MusicBrainz contact (email or URL) in the User-Agent. |
-| `KHZ_SPEAKER_URL` | (none) | Sonos: this server's LAN address, which speakers stream audio and covers from (e.g. `http://192.168.1.10:4410`). Unset = no Sonos. |
-| `KHZ_GATEWAY_URL` | (none) | The gateway to connect out to (e.g. `wss://gateway.441khz.net`); see below. |
-| `KHZ_GATEWAY_KEY` | (none) | This home's key for the gateway, from `khz gateway-key <home>`. Keep it secret. |
+
+The keys (see the example for each):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `listen` | `0.0.0.0:4410` | Where the server listens. Use `127.0.0.1:4410` if Traefik runs on this host, so nothing reaches it except through Traefik. |
+| `musicbrainz_contact` | project URL | MusicBrainz contact (email or URL) in the User-Agent. |
+| `speaker_url` | (none) | Sonos: this server's LAN address, which speakers stream audio and covers from (e.g. `http://192.168.1.10:4410`). Unset = no Sonos. |
+| `[gateway]` `url`, `key` / `key_file` | (none) | The gateway to connect out to (`wss://gateway.441khz.net`) and a key from `khz gateway-key`; see below. |
+| `[oidc]` | (none) | Signing in through Authelia; see Logins. |
 
 The database stores paths relative to the music folder and the library, so the same
 `data/` works from the container (`/music`) and from a host binary (`/srv/music`).
@@ -62,7 +79,55 @@ podman-compose run --rm khz user add <name> --admin   # prompts for the password
 podman-compose run --rm khz user add <name>           # a non-admin; re-run to reset a password
 ```
 
-Later: Authelia in front (see PLAN.md, Users and visibility).
+### Signing in through Authelia
+
+With an `[oidc]` table in `khz.toml`, the sign-in page gets a "Sign in with Authelia"
+button (OpenID Connect; any provider works). The first sign-in links the person to the
+441khz user of the same name (`username_claim`, `preferred_username` by default), or
+creates one (`create_users`, on by default) with no password. `admin_group` makes the
+group's members admins (and everyone else not) at every sign-in; `user_group` limits who
+may sign in at all. `password_login = false` drops the password form and sends sign-ins
+straight to Authelia (signing out stays on the page, so it doesn't sign you straight back
+in). Users made with `khz user add` keep their passwords either way, unless password
+sign-in is off.
+
+```toml
+[oidc]
+issuer = "https://auth.example.net"
+client_id = "441khz"
+client_secret_file = "/data/oidc.secret"
+admin_group = "441khz-admins"
+```
+
+On Authelia's side, a client like this (generate the secret's digest with
+`authelia crypto hash generate pbkdf2 --variant sha512`; 441khz gets the plain secret):
+
+```yaml
+identity_providers:
+  oidc:
+    clients:
+      - client_id: '441khz'
+        client_name: '441khz'
+        client_secret: '$pbkdf2-sha512$…'
+        public: false
+        authorization_policy: 'one_factor'   # or two_factor
+        require_pkce: true
+        pkce_challenge_method: 'S256'
+        redirect_uris:
+          - 'https://music.example.net/auth/callback'           # 441khz as you reach it
+          - 'https://gateway.441khz.net/Sonos_…/1/auth/callback' # only for Sonos linking, below
+        scopes: ['openid', 'profile', 'email', 'groups']
+        response_types: ['code']
+        grant_types: ['authorization_code']
+        token_endpoint_auth_method: 'client_secret_basic'
+```
+
+The redirect URI is 441khz's own address as the browser reached it, plus
+`/auth/callback`; Authelia only accepts the ones listed. Sonos account linking signs in
+through the gateway's address: with password sign-in on, that uses the password form;
+with it off, list the server's gateway address too (`/<household>/<n>`, from the log's
+`gateway: answering at …` line), and the phone doing the linking has to be able to reach
+Authelia.
 
 ## MCP (an assistant working through the library)
 
@@ -134,21 +199,38 @@ through the gateway instead (next section), so nothing needs to be open to the i
 Sonos speakers and the Sonos app call the music service from Sonos's cloud. Rather than
 opening a port, the server keeps a WebSocket open *out* to a small Cloudflare Worker
 (the separate `441khz-cloudflare` repo), and the Worker passes requests for the Sonos paths (`/smapi`, `/sonos`,
-`/login`, `/static`, and signed cover thumbnails under `/thumb`) down it. Nothing else is
+`/login`, `/auth/oidc` and `/auth/callback`, `/static`, and signed cover thumbnails under
+`/thumb`) down it. Nothing else is
 reachable that way. Audio still goes straight from the server to the speakers on the LAN;
 covers go through the gateway because the Sonos app only loads them over HTTPS.
 
-1. Make a key for this home: `podman-compose run --rm khz gateway-key home`. It prints
-   `KHZ_GATEWAY_KEY=…` and the key's hash.
-2. In the Worker's repo, give it the hash (comma-separate several homes' hashes):
+One gateway serves many 441khz servers (yours, a friend's, one for trying things), and
+nobody names them. A key (`HOME_KEYS`) only decides who may use the gateway; one person's
+servers can share one. Each server makes up its own ID (kept in `gateway-server.id` in
+the data folder), finds its Sonos household from the speakers on its network (with
+`speaker_url` set: shortly after it starts and every 6 hours), and answers at
+`https://gateway.441khz.net/<household>/<n>/`, where the gateway numbers the servers it
+has seen in that household 1, 2, … . Servers never see each other's traffic or sign-ins.
+
+1. Make a key: `podman-compose run --rm khz gateway-key` (anywhere; a key isn't tied to a
+   machine). It prints `KHZ_GATEWAY_KEY=…` and the hash for `HOME_KEYS`.
+2. In the Worker's repo, add the hash to its secret (comma-separated):
    `npx wrangler secret put HOME_KEYS`.
 3. Deploy it: `npm install && npm run deploy` (Node from `mise`). Its `wrangler.jsonc`
-   names the account, the address (`gateway.441khz.net`) and `DEFAULT_HOME`, the home
-   public traffic goes to.
-4. Set `KHZ_GATEWAY_URL=wss://gateway.441khz.net` and `KHZ_GATEWAY_KEY` in `.env` and
-   restart. The log says `gateway: connected to …`, and `https://gateway.441khz.net/healthz`
-   answers `ok`.
-5. In the Sonos developer portal, point the endpoints at the gateway's address: SOAP
-   `/smapi`, reporting `/smapi/reporting/v2.3`, radio `/smapi/radio/v2.3`.
+   names the account and the address.
+4. Set the server's `[gateway]` (`url = "wss://gateway.441khz.net"` and the key) in
+   `khz.toml`, or `KHZ_GATEWAY_URL`/`KHZ_GATEWAY_KEY` in `.env`, and restart. The log says
+   `gateway: connected to …`.
+5. Sonos, once: one integration serves every server. In the Sonos developer portal its
+   endpoints are on `https://gateway.441khz.net`: SOAP `/smapi`, reporting
+   `/smapi/reporting/v2.3`, radio `/smapi/radio/v2.3`.
+
+Linking: add 441khz in the Sonos app, and it opens your 441khz's sign-in (the server in
+that Sonos household); sign in and confirm. Only when several servers play on one Sonos
+household does the gateway first ask which of those (by each one's LAN address). The
+server you link issues a token starting with its ID, and the gateway sends everything
+that Sonos system asks with it there. Add 441khz once per server in such a household
+(Sonos allows several accounts of a service). An older token (no ID in it) goes to the
+household's most recently seen server.
 
 `/healthz` answers without a login: `ok` when the database opens, 503 otherwise.

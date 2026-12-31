@@ -79,9 +79,9 @@ enum Command {
     },
     /// Run the web UI.
     Serve {
-        /// Address to listen on.
-        #[arg(long, env = "KHZ_LISTEN", default_value = "0.0.0.0:4410")]
-        listen: String,
+        /// Address to listen on (default: `listen` in the settings, or 0.0.0.0:4410).
+        #[arg(long)]
+        listen: Option<String>,
     },
     /// Manage web logins.
     #[command(subcommand)]
@@ -97,12 +97,9 @@ enum Command {
         #[arg(long)]
         again: bool,
     },
-    /// Make a key for this home to connect to the gateway (docs/deploy.md). Prints the key, for
-    /// KHZ_GATEWAY_KEY, and its hash, for the gateway's HOME_KEYS secret.
-    GatewayKey {
-        /// This home's name at the gateway: a-z, 0-9 and '-'.
-        home: String,
-    },
+    /// Make a key that lets servers use the gateway (docs/deploy.md). Prints the key, for
+    /// KHZ_GATEWAY_KEY, and the entry for the gateway's HOME_KEYS secret.
+    GatewayKey,
     /// One-off: rename library folders to the current layout (`diskid-<discid>`), then rescan.
     Relayout,
     /// Undo Repair placements today's rules reject (a whole CD imported in part), so
@@ -157,7 +154,8 @@ fn main() -> Result<()> {
         eprintln!("{msg}");
     }));
     let cli = Cli::parse();
-    let cfg = config::Config::from_env();
+    let cfg = config::Config::load()?;
+    mb::set_contact(cfg.musicbrainz_contact.clone());
     let mut conn = db::open(&cfg.db_path())?;
     match cli.command {
         Command::Inventory => {
@@ -303,6 +301,10 @@ fn main() -> Result<()> {
         }
         Command::Serve { listen } => {
             drop(conn);
+            let listen = listen.unwrap_or_else(|| cfg.listen.clone());
+            if let Some(f) = &cfg.file {
+                eprintln!("settings from {}", f.display());
+            }
             tokio::runtime::Runtime::new()?.block_on(web::serve(cfg, &listen))?;
         }
         Command::Covers { limit, again } => {
@@ -323,8 +325,8 @@ fn main() -> Result<()> {
                 mb.requests
             );
         }
-        Command::GatewayKey { home } => {
-            let (key, hash) = web::new_gateway_key(&home)?;
+        Command::GatewayKey => {
+            let (key, hash) = web::new_gateway_key()?;
             println!("KHZ_GATEWAY_KEY={key}");
             println!("HOME_KEYS entry (the gateway's secret): {hash}");
         }

@@ -38,25 +38,197 @@ pub(super) fn allowed(path: &str) -> bool {
         || under("/sonos")
         || p == "/login"
         || p == "/logout"
+        // Signing in through the provider (Sonos account linking, with [oidc]).
+        || p == "/auth/oidc"
+        || p == "/auth/callback"
         || p == "/healthz"
         || p.starts_with("/static/")
         // Covers: signed URLs (or a session), checked by the handler.
         || p.starts_with("/thumb/")
 }
 
-/// A new home key, `<home>.<secret>`, and the SHA-256 (hex) of the whole key, which the
-/// gateway is given in its `HOME_KEYS` secret.
-pub fn new_key(home: &str) -> Result<(String, String)> {
-    if home.is_empty()
-        || home.len() > 40
-        || !home
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-    {
-        bail!("a home name is 1–40 of a-z, 0-9 and '-'");
-    }
-    let key = format!("{home}.{}", super::random_token()?);
+/// A new key for the gateway (64 hex digits) and its SHA-256 (hex), which goes in the
+/// gateway's `HOME_KEYS` secret. A key only lets a server use the gateway; one person's
+/// servers can share one.
+pub fn new_key() -> Result<(String, String)> {
+    let key = super::random_token()?;
     Ok((key.clone(), key_hash(&key)))
+}
+
+static SERVER_ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// This server's ID at the gateway: random, made once and kept in the data folder
+/// (`gateway-server.id`). The gateway numbers servers by it within a Sonos household, and
+/// Sonos tokens start with it so the gateway knows where they go.
+pub fn load_server_id(data: &std::path::Path) -> Result<&'static str> {
+    if let Some(id) = SERVER_ID.get() {
+        return Ok(id);
+    }
+    let path = data.join("gateway-server.id");
+    let id = match std::fs::read_to_string(&path) {
+        Ok(s) if is_server_id(s.trim()) => s.trim().to_string(),
+        _ => {
+            let id = super::random_token()?[..16].to_string();
+            std::fs::write(&path, &id).with_context(|| format!("writing {}", path.display()))?;
+            id
+        }
+    };
+    Ok(SERVER_ID.get_or_init(|| id))
+}
+
+/// This server's ID, once loaded (only when it uses the gateway).
+pub fn server_id() -> Option<&'static str> {
+    SERVER_ID.get().map(String::as_str)
+}
+
+fn is_server_id(s: &str) -> bool {
+    s.len() == 16
+        && s.chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+}
+
+/// The headers a server presents itself to the gateway with.
+fn present(
+    req: ureq::RequestBuilder<ureq::typestate::WithBody>,
+    key: &str,
+) -> ureq::RequestBuilder<ureq::typestate::WithBody> {
+    req.header("authorization", &format!("Bearer {key}"))
+        .header("x-khz-server", server_id().unwrap_or(""))
+}
+
+/// `wss://gateway…` → `https://gateway…` (and ws → http).
+fn https_base(url: &str) -> String {
+    let url = url.trim_end_matches('/');
+    match url.split_once("://") {
+        Some(("wss", rest)) => format!("https://{rest}"),
+        Some(("ws", rest)) => format!("http://{rest}"),
+        _ => url.to_string(),
+    }
+}
+
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(8)))
+        .http_status_as_error(false)
+        .user_agent(format!("441khz/{}", crate::version::VERSION))
+        .build()
+        .into()
+}
+
+/// Tell the gateway which Sonos households this home plays on, so a Sonos system
+/// linking from one of them is sent to this home's sign-in.
+/// Its answer: where this server answers on the gateway, one address per household.
+pub fn report_households(
+    url: &str,
+    key: &str,
+    households: &[String],
+    label: &str,
+) -> Result<Vec<String>> {
+    let u = format!("{}/_home/households", https_base(url));
+    let mut resp = present(agent().post(&u), key)
+        .header("content-type", "application/json")
+        .send(&serde_json::json!({ "households": households, "label": label }).to_string())
+        .with_context(|| format!("asking {u}"))?;
+    #[derive(Deserialize)]
+    struct Place {
+        address: String,
+    }
+    let status = resp.status().as_u16();
+    let text = resp.body_mut().read_to_string()?;
+    if status != 200 {
+        bail!("{u} answered {status}: {}", text.trim());
+    }
+    let places: Vec<Place> = serde_json::from_str(&text)?;
+    Ok(places.into_iter().map(|p| p.address).collect())
+}
+
+/// Every 6 hours (shortly after starting, and sooner again after a failure): find this
+/// home's Sonos households, from its speakers and its linked accounts, and tell the
+/// gateway. Only with Sonos set up (`speaker_url`).
+pub async fn households(app: super::Shared, url: String, key: String) {
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    let mut said: Vec<String> = Vec::new();
+    loop {
+        let (a, u, k) = (app.clone(), url.clone(), key.clone());
+        let done = tokio::task::spawn_blocking(move || -> Result<Vec<String>> {
+            let mut list = crate::upnp::households();
+            let conn = a.db()?;
+            let mut linked = conn.prepare("SELECT DISTINCT household FROM sonos_link")?;
+            for h in linked.query_map([], |r| r.get::<_, String>(0))? {
+                let h = h?;
+                list.push(h.split('_').take(2).collect::<Vec<_>>().join("_"));
+            }
+            list.sort();
+            list.dedup();
+            if list.is_empty() {
+                return Ok(Vec::new());
+            }
+            {
+                // How the gateway tells servers in one household apart when asking which
+                // one an account is for: the LAN address speakers stream from.
+                let label = a
+                    .cfg
+                    .speaker_url
+                    .as_deref()
+                    .map(|s| {
+                        s.trim_start_matches("http://")
+                            .trim_start_matches("https://")
+                    })
+                    .unwrap_or("")
+                    .to_string();
+                report_households(&u, &k, &list, &label)
+            }
+        })
+        .await;
+        let wait = match done {
+            Ok(Ok(at)) if at.is_empty() => {
+                eprintln!("gateway: no Sonos speakers found on this network");
+                30 * 60
+            }
+            Ok(Ok(at)) => {
+                if at != said {
+                    for a in &at {
+                        eprintln!("gateway: answering at {a}");
+                    }
+                    said = at;
+                }
+                6 * 60 * 60
+            }
+            Ok(Err(e)) => {
+                eprintln!("gateway: telling it this home's Sonos households: {e:#}");
+                5 * 60
+            }
+            Err(_) => 5 * 60,
+        };
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+    }
+}
+
+/// Claim a link code the gateway handed out, for this home (someone signed in here with
+/// it): its Sonos household and device secret, or None if the gateway has no such code
+/// waiting for this home (expired, claimed, or from a Sonos household this home hasn't
+/// reported).
+pub fn claim_link(url: &str, key: &str, code: &str) -> Result<Option<(String, String)>> {
+    #[derive(Deserialize)]
+    struct Claimed {
+        household: String,
+        device: String,
+    }
+    let u = format!("{}/_home/links/claim", https_base(url));
+    let mut resp = present(agent().post(&u), key)
+        .header("content-type", "application/json")
+        .send(&serde_json::json!({ "code": code }).to_string())
+        .with_context(|| format!("asking {u}"))?;
+    let status = resp.status().as_u16();
+    let text = resp.body_mut().read_to_string()?;
+    match status {
+        200 => {
+            let c: Claimed = serde_json::from_str(&text)?;
+            Ok(Some((c.household, c.device)))
+        }
+        409 => Ok(None),
+        _ => bail!("{u} answered {status}: {}", text.trim()),
+    }
 }
 
 pub fn key_hash(key: &str) -> String {
@@ -125,6 +297,10 @@ async fn session(router: &Router, url: &str, key: &str) -> Result<()> {
     req.headers_mut().insert(
         header::AUTHORIZATION,
         HeaderValue::from_str(&format!("Bearer {key}")).context("gateway key")?,
+    );
+    req.headers_mut().insert(
+        "x-khz-server",
+        HeaderValue::from_str(server_id().context("no server ID")?)?,
     );
     let (ws, _) = tokio_tungstenite::connect_async(req)
         .await
@@ -253,6 +429,15 @@ mod tests {
     use axum::routing::{get, post};
 
     #[test]
+    fn addresses() {
+        assert_eq!(
+            https_base("wss://gateway.441khz.net/"),
+            "https://gateway.441khz.net"
+        );
+        assert_eq!(https_base("ws://127.0.0.1:8787"), "http://127.0.0.1:8787");
+    }
+
+    #[test]
     fn paths() {
         for p in [
             "/smapi",
@@ -284,14 +469,12 @@ mod tests {
     }
 
     #[test]
-    fn keys() {
-        let (key, hash) = new_key("home-1").unwrap();
-        assert!(key.starts_with("home-1."));
-        assert_eq!(hash.len(), 64);
+    fn keys_and_ids() {
+        let (key, hash) = new_key().unwrap();
+        assert_eq!((key.len(), hash.len()), (64, 64));
         assert_eq!(key_hash(&key), hash);
-        assert!(new_key("Home").is_err());
-        assert!(new_key("").is_err());
-        assert!(new_key("a.b").is_err());
+        assert!(is_server_id("0123456789abcdef"));
+        assert!(!is_server_id("0123456789ABCDEF") && !is_server_id("0123"));
     }
 
     fn parse(f: &[u8]) -> (serde_json::Value, Vec<u8>) {

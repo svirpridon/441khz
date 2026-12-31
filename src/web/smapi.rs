@@ -747,7 +747,7 @@ pub(super) fn public_base(headers: &HeaderMap) -> Option<String> {
     let host = get("x-forwarded-host").or_else(|| get("host"))?;
     let ok = |c: char| c.is_ascii_alphanumeric() || ".-:[]".contains(c);
     (proto == "https" && !host.is_empty() && host.chars().all(ok))
-        .then(|| format!("https://{host}"))
+        .then(|| format!("https://{host}{}", super::forwarded_prefix(headers)))
 }
 
 /// `<tag>…</tag>` → `…`.
@@ -865,11 +865,15 @@ enum Linked {
 }
 
 /// `getDeviceAuthToken`: once the code is confirmed, issue the account's token (once).
+/// The token starts with this server's gateway ID when it's on the gateway, so the
+/// gateway can send everything Sonos asks with it here (one Sonos integration for every
+/// server).
 fn device_token(
     conn: &Connection,
     household: &str,
     code: &str,
     device: &str,
+    home: Option<&str>,
 ) -> anyhow::Result<Linked> {
     let row: Option<(String, String, Option<i64>)> = conn
         .query_row(
@@ -888,7 +892,10 @@ fn device_token(
     let Some(user) = user else {
         return Ok(Linked::Waiting);
     };
-    let token = super::random_token()?;
+    let token = match home {
+        Some(h) => format!("{h}.{}", super::random_token()?),
+        None => super::random_token()?,
+    };
     conn.execute(
         "INSERT INTO sonos_link (token_hash, user_id, household) VALUES (?, ?, ?)",
         params![token_hash(&token), user, household],
@@ -981,7 +988,8 @@ pub async fn post(
             "getDeviceAuthToken" => {
                 let code = field(&body, "linkCode").unwrap_or_default();
                 let device = field(&body, "linkDeviceId").unwrap_or_default();
-                return Ok(match device_token(&conn, &household, &code, &device)? {
+                let home = super::gateway::server_id();
+                return Ok(match device_token(&conn, &household, &code, &device, home)? {
                     Linked::Token(t) => {
                         let user = token_user(&conn, &t)?.unwrap_or(0);
                         let x = token_result(&conn, user, &t)?;

@@ -19,7 +19,7 @@ COPY --from=build /src/target/release/khz /usr/local/bin/khz
 LABEL org.opencontainers.image.title="441khz" \
       org.opencontainers.image.description="A self-hosted, CD-centric music library and streaming server" \
       org.opencontainers.image.source="https://github.com/svirpridon/441khz"
-ENV KHZ_SOURCE=/music KHZ_LIBRARY=/music/library KHZ_DATA=/data KHZ_LISTEN=0.0.0.0:4410
+ENV KHZ_SOURCE=/music KHZ_LIBRARY=/music/library KHZ_DATA=/data
 VOLUME ["/data"]
 EXPOSE 4410
 ENTRYPOINT ["khz"]

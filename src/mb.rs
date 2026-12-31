@@ -25,13 +25,23 @@ pub struct Mb {
 }
 
 /// MusicBrainz wants a way to reach whoever maintains the client: "app/version ( contact )".
-/// The project's URL by default; `KHZ_MB_CONTACT` (an email or URL) overrides it.
+/// The project's URL by default; `musicbrainz_contact` (an email or URL, in the settings
+/// or `KHZ_MB_CONTACT`) overrides it.
 pub const PROJECT_URL: &str = "https://github.com/svirpridon/441khz";
 
+static CONTACT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+/// Set once at startup, from the settings.
+pub fn set_contact(contact: Option<String>) {
+    let _ = CONTACT.set(contact.filter(|c| !c.trim().is_empty()));
+}
+
 pub fn user_agent() -> String {
-    let contact = std::env::var("KHZ_MB_CONTACT")
-        .ok()
-        .filter(|c| !c.trim().is_empty());
+    let contact = CONTACT.get().cloned().flatten().or_else(|| {
+        std::env::var("KHZ_MB_CONTACT")
+            .ok()
+            .filter(|c| !c.trim().is_empty())
+    });
     format!(
         "441khz/{} ( {} )",
         crate::version::VERSION,

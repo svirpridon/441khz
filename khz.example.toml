@@ -1,0 +1,40 @@
+# 441khz settings. Copy to khz.toml in the data folder (/data/khz.toml in the container,
+# ./data/khz.toml otherwise), or point KHZ_CONFIG at it. Every key is optional; a
+# misspelled one stops the server rather than being ignored. An environment variable
+# (KHZ_LISTEN, KHZ_SPEAKER_URL, …; see docs/deploy.md) overrides the key it names.
+# Keep this file private: it can hold secrets.
+
+# Where the web server listens.
+# listen = "0.0.0.0:4410"
+
+# The rips (never written to) and the managed library (same btrfs/XFS filesystem).
+# In the container these are /music and /music/library.
+# source = "/srv/music"
+# library = "/srv/music/library"
+
+# Sonos: this server's LAN address, which speakers stream from. Unset = no Sonos.
+# speaker_url = "http://192.168.1.10:4410"
+
+# MusicBrainz contact (an email or URL) for the User-Agent; the project URL if unset.
+# musicbrainz_contact = ""
+
+# The gateway (Sonos from the internet; docs/deploy.md). The key is from
+# `khz gateway-key`: give `key`, or `key_file` naming a file that holds it.
+# [gateway]
+# url = "wss://gateway.441khz.net"
+# key_file = "/data/gateway.key"
+
+# Signing in through Authelia (or another OpenID Connect provider); docs/deploy.md has
+# the client to add on Authelia's side.
+# [oidc]
+# issuer = "https://auth.example.net"
+# client_id = "441khz"
+# client_secret_file = "/data/oidc.secret"   # or client_secret = "…"
+# label = "Sign in with Authelia"            # the button
+# username_claim = "preferred_username"      # becomes the 441khz user name
+# groups_claim = "groups"
+# admin_group = "441khz-admins"              # admins here, checked at each sign-in
+# user_group = "441khz-users"                # only these may sign in (unset: anyone)
+# create_users = true                        # make a user at first sign-in
+# password_login = true                      # keep the password form beside the button
+# token_auth = "client_secret_basic"         # or client_secret_post

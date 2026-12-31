@@ -434,6 +434,25 @@ const MIGRATIONS: &[&str] = &[
         fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     "#,
+    // 27: signing in through an OpenID Connect provider (Authelia): sign-ins on their way
+    // through the provider, and the provider's subject each user is linked to.
+    r#"
+    CREATE TABLE oidc_pending (
+        state        TEXT PRIMARY KEY,
+        nonce        TEXT NOT NULL,
+        verifier     TEXT NOT NULL,      -- PKCE
+        redirect_uri TEXT NOT NULL,
+        next         TEXT NOT NULL,
+        created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    ALTER TABLE user ADD COLUMN oidc_subject TEXT;
+    CREATE UNIQUE INDEX user_oidc_subject ON user(oidc_subject) WHERE oidc_subject IS NOT NULL;
+    "#,
+    // 28: link codes the gateway handed out (one Sonos integration for every home) and
+    // this home claimed.
+    r#"
+    ALTER TABLE sonos_link_code ADD COLUMN gateway INTEGER NOT NULL DEFAULT 0;
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

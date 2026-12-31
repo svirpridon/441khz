@@ -7,6 +7,11 @@
 //! `Sonos_<home>_<account>`; attempts from a home that's already linked here get a Link
 //! button, others are shown to admins only, with a warning (anyone on the internet can
 //! start a link).
+//!
+//! On the gateway, one Sonos integration serves every home: the gateway hands out the
+//! link codes and sends the Sonos app here when this home's speakers are in the Sonos
+//! household linking (gateway::households reports them). Linking claims the code at the
+//! gateway for this home; nothing about it is stored here before.
 
 use super::auth::User;
 use super::{AppError, Shared};
@@ -117,6 +122,26 @@ fn render(
     Ok(app.render("sonos.html", ctx)?.into_response())
 }
 
+/// A code this server doesn't know may be one the gateway handed out: claim it there
+/// for `user`. false = the gateway doesn't have it waiting either.
+fn claim(app: &Shared, code: &str, user: i64) -> anyhow::Result<bool> {
+    let Some((url, key)) = &app.cfg.gateway else {
+        return Ok(false);
+    };
+    if code.is_empty() || code.len() > 32 {
+        return Ok(false);
+    }
+    let Some((household, device)) = super::gateway::claim_link(url, key, code)? else {
+        return Ok(false);
+    };
+    app.db()?.execute(
+        "INSERT OR REPLACE INTO sonos_link_code (code, device, household, user_id, gateway)
+         VALUES (?, ?, ?, ?, 1)",
+        params![code, device, household, user],
+    )?;
+    Ok(true)
+}
+
 pub async fn page(
     State(app): State<Shared>,
     user: User,
@@ -148,7 +173,10 @@ pub async fn link_page(
     Query(q): Query<PageQuery>,
 ) -> Result<Response, AppError> {
     let code = q.code.unwrap_or_default().trim().to_uppercase();
-    let state = code_state(&app.db()?, &code)?;
+    let mut state = code_state(&app.db()?, &code)?;
+    if state == "unknown" && app.cfg.gateway.is_some() && !code.is_empty() {
+        state = "fresh"; // probably the gateway's: checked when you confirm
+    }
     render(&app, &user, Some(code), state, None)
 }
 
@@ -163,6 +191,15 @@ pub async fn link(
     Form(f): Form<LinkForm>,
 ) -> Result<Response, AppError> {
     let code = f.code.trim().to_uppercase();
+    if code_state(&app.db()?, &code)? == "unknown" {
+        let (a, c, u) = (app.clone(), code.clone(), user.id);
+        let state = if tokio::task::spawn_blocking(move || claim(&a, &c, u)).await?? {
+            "done"
+        } else {
+            "unknown"
+        };
+        return render(&app, &user, Some(code), state, None);
+    }
     let n = app.db()?.execute(
         "UPDATE sonos_link_code SET user_id = ? WHERE code = ? AND user_id IS NULL AND created_at >= datetime('now', '-1 hour')",
         params![user.id, code],

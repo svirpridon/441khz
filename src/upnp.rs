@@ -101,6 +101,31 @@ pub fn call(
     Ok(text)
 }
 
+/// The Sonos household a speaker belongs to (`Sonos_…`).
+pub fn household(ip: &str) -> Result<String> {
+    let x = call(
+        ip,
+        "/DeviceProperties/Control",
+        "DeviceProperties",
+        "GetHouseholdID",
+        &[],
+    )?;
+    tag(&x, "CurrentHouseholdID")
+        .filter(|h| !h.is_empty())
+        .with_context(|| format!("no household from {ip}"))
+}
+
+/// The Sonos households of the speakers on this network.
+pub fn households() -> Vec<String> {
+    let mut out: Vec<String> = search(Duration::from_secs(2))
+        .iter()
+        .filter_map(|ip| household(ip).ok())
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 // ---------- finding the rooms ----------
 
 /// Speaker IPs that answer an SSDP search within `wait`.

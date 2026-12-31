@@ -10,6 +10,7 @@ mod guide;
 mod library;
 mod lists;
 mod mcp;
+mod oidc;
 mod previews;
 mod ratings;
 mod review;
@@ -51,6 +52,21 @@ pub struct App {
 }
 
 pub type Shared = Arc<App>;
+
+/// Where this server answers on the gateway (`/Sonos_…/1`), for URLs it hands out that
+/// the gateway doesn't rewrite (Sonos's XML, the sign-in provider's callback); "" when
+/// not reached through it.
+pub fn forwarded_prefix(headers: &axum::http::HeaderMap) -> &str {
+    let p = headers
+        .get("x-forwarded-prefix")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let ok = p.starts_with('/')
+        && p.len() <= 100
+        && p.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '/' || c == '_' || c == '-');
+    if ok { p } else { "" }
+}
 
 impl App {
     /// A connection per request: SQLite opens in microseconds, and WAL lets readers run
@@ -171,13 +187,19 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/mcp", post(mcp::post).get(mcp::other).delete(mcp::other))
         .route("/healthz", get(healthz))
         .route("/login", get(auth::login_page).post(auth::login))
+        .route("/auth/oidc", get(oidc::start))
+        .route("/auth/callback", get(oidc::callback))
         .route("/logout", post(auth::logout))
         .route("/static/{name}", get(static_file))
         .layer(axum::middleware::map_response(no_store_html))
         .with_state(app.clone());
     previews::warm(app.clone());
     if let Some((url, key)) = app.cfg.gateway.clone() {
-        tokio::spawn(gateway::run(router.clone(), url, key));
+        gateway::load_server_id(&app.cfg.data)?;
+        tokio::spawn(gateway::run(router.clone(), url.clone(), key.clone()));
+        if app.cfg.speaker_url.is_some() {
+            tokio::spawn(gateway::households(app.clone(), url, key));
+        }
     }
     let listener = tokio::net::TcpListener::bind(listen).await?;
     eprintln!("441khz listening on http://{listen}");

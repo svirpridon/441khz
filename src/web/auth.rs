@@ -91,7 +91,7 @@ fn encode(s: &str) -> String {
 }
 
 /// Only same-site paths, so the login page can't be used to bounce people elsewhere.
-fn safe_next(next: Option<&str>) -> &str {
+pub(super) fn safe_next(next: Option<&str>) -> &str {
     match next {
         Some(n) if n.starts_with('/') && !n.starts_with("//") && !n.starts_with("/\\") => n,
         _ => "/",
@@ -101,14 +101,38 @@ fn safe_next(next: Option<&str>) -> &str {
 #[derive(Deserialize)]
 pub struct NextQuery {
     next: Option<String>,
+    /// Just signed out: show the page rather than going straight back to the provider.
+    out: Option<String>,
+}
+
+/// What the login page offers: the provider's button (`[oidc]` in the settings), and the
+/// password form unless the settings turn it off.
+fn login_ctx(app: &Shared, next: &str) -> minijinja::Value {
+    let o = app.cfg.oidc.as_ref();
+    minijinja::context! {
+        next, oidc => o.map(|o| o.label.clone()),
+        passwords => o.is_none_or(|o| o.password_login),
+    }
 }
 
 pub async fn login_page(
     State(app): State<Shared>,
     Query(q): Query<NextQuery>,
 ) -> Result<Response, AppError> {
-    let ctx = minijinja::context! { next => safe_next(q.next.as_deref()), error => false };
+    let next = safe_next(q.next.as_deref());
+    if app.cfg.oidc.as_ref().is_some_and(|o| !o.password_login) && q.out.is_none() {
+        return Ok(Redirect::to(&format!("/auth/oidc?next={}", encode(next))).into_response());
+    }
+    let ctx =
+        minijinja::context! { ..login_ctx(&app, next), ..minijinja::context! { error => false } };
     Ok(app.render("login.html", ctx)?.into_response())
+}
+
+/// The login page saying why a sign-in through the provider didn't work.
+pub(super) fn login_with_problem(app: &Shared, msg: &str) -> Result<Response, AppError> {
+    let ctx =
+        minijinja::context! { ..login_ctx(app, "/"), ..minijinja::context! { problem => msg } };
+    Ok((StatusCode::FORBIDDEN, app.render("login.html", ctx)?).into_response())
 }
 
 #[derive(Deserialize)]
@@ -123,6 +147,9 @@ pub async fn login(
     headers: HeaderMap,
     Form(f): Form<LoginForm>,
 ) -> Result<Response, AppError> {
+    if app.cfg.oidc.as_ref().is_some_and(|o| !o.password_login) {
+        return Ok((StatusCode::FORBIDDEN, "Sign in through the provider.").into_response());
+    }
     let conn = app.db()?;
     let found: Option<(i64, String)> = conn
         .query_row(
@@ -138,9 +165,19 @@ pub async fn login(
     });
     let next = safe_next(f.next.as_deref()).to_string();
     let Some((user_id, _)) = found.filter(|_| ok) else {
-        let ctx = minijinja::context! { next => next, error => true, name => f.name };
+        let ctx = minijinja::context! { ..login_ctx(&app, &next), ..minijinja::context! { error => true, name => f.name } };
         return Ok((StatusCode::UNAUTHORIZED, app.render("login.html", ctx)?).into_response());
     };
+    Ok(start_session(&conn, user_id, &headers, &next)?)
+}
+
+/// A new session for the user: the cookie, and on to `next`.
+pub(super) fn start_session(
+    conn: &Connection,
+    user_id: i64,
+    headers: &HeaderMap,
+    next: &str,
+) -> Result<Response> {
     let token = random_token()?;
     conn.execute(
         "INSERT INTO session (token, user_id) VALUES (?, ?)",
@@ -154,7 +191,7 @@ pub async fn login(
         "{COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000{}",
         if https { "; Secure" } else { "" }
     );
-    let mut r = Redirect::to(&next).into_response();
+    let mut r = Redirect::to(next).into_response();
     r.headers_mut()
         .insert(header::SET_COOKIE, HeaderValue::from_str(&cookie)?);
     Ok(r)
@@ -165,7 +202,7 @@ pub async fn logout(State(app): State<Shared>, headers: HeaderMap) -> Result<Res
         app.db()?
             .execute("DELETE FROM session WHERE token = ?", [token])?;
     }
-    let mut r = Redirect::to("/login").into_response();
+    let mut r = Redirect::to("/login?out=1").into_response();
     r.headers_mut().insert(
         header::SET_COOKIE,
         HeaderValue::from_static("khz_session=; Path=/; Max-Age=0"),

@@ -25,6 +25,7 @@ strsim = "0.11.1"
 tokio = { version = "1.55.1", features = ["rt-multi-thread", "macros", "net", "process", "io-util", "sync", "signal", "fs"] }
 tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }
 tokio-util = { version = "0.7.20", features = ["io"] }
+toml = "1.2.3"
 tower = { version = "0.5", features = ["util"] }
 ureq = "3.6.0"
 

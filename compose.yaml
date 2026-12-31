@@ -10,10 +10,13 @@ services:
     image: ${KHZ_IMAGE:-localhost/441khz:dev}
     restart: unless-stopped
     # Host networking: Sonos speakers are found by SSDP multicast on the LAN (Phase 5),
-    # which a bridged container can't see. The server listens on KHZ_LISTEN.
+    # which a bridged container can't see. The server listens on `listen` (khz.toml),
+    # KHZ_LISTEN, or 0.0.0.0:4410.
     network_mode: host
+    # Settings belong in khz.toml in the data folder (/data/khz.toml here; see
+    # khz.example.toml). These variables, when set and not blank, override it.
     environment:
-      KHZ_LISTEN: ${KHZ_LISTEN:-0.0.0.0:4410}
+      KHZ_LISTEN: ${KHZ_LISTEN:-}
       # MusicBrainz asks every client for a contact. Defaults to the project URL; set an
       # email or URL here to be the contact yourself.
       KHZ_MB_CONTACT: ${KHZ_MB_CONTACT:-}
