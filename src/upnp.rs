@@ -230,19 +230,14 @@ pub fn parse_topology(state: &str) -> Result<Vec<Group>> {
     Ok(groups)
 }
 
-/// Speakers in a group alphabetically; groups largest first, then by their speakers'
-/// names in order (the first, then the second for a tie, and so on).
+/// Speakers in a group alphabetically; groups by their speakers' names in order (the
+/// first, then the second for a tie, and so on), whatever their size.
 pub fn sort_groups(groups: &mut [Group]) {
     let key = |m: &Member| m.name.to_lowercase();
     for g in groups.iter_mut() {
         g.members.sort_by_key(key);
     }
-    groups.sort_by_cached_key(|g| {
-        (
-            std::cmp::Reverse(g.members.len()),
-            g.members.iter().map(key).collect::<Vec<_>>(),
-        )
-    });
+    groups.sort_by_cached_key(|g| g.members.iter().map(key).collect::<Vec<_>>());
 }
 
 // ---------- grouping ----------
@@ -539,13 +534,13 @@ mod tests {
         let state = r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_A" ID="x"><ZoneGroupMember UUID="RINCON_A" Location="http://10.0.0.160:1400/xml/device_description.xml" ZoneName="Kitchen"/><ZoneGroupMember UUID="RINCON_B" Location="http://10.0.0.85:1400/xml/device_description.xml" ZoneName="Living Room"><Satellite UUID="RINCON_S" Invisible="1"/></ZoneGroupMember></ZoneGroup><ZoneGroup Coordinator="RINCON_C" ID="y"><ZoneGroupMember UUID="RINCON_C" Location="http://10.0.0.208:1400/xml/device_description.xml" ZoneName="Bathroom"/></ZoneGroup></ZoneGroups></ZoneGroupState>"#;
         let g = parse_topology(state).unwrap();
         assert_eq!(g.len(), 2);
-        assert_eq!(g[0].name(), "Kitchen + Living Room");
-        assert_eq!(g[0].coordinator.ip, "10.0.0.160");
-        assert_eq!(g[1].coordinator.name, "Bathroom");
+        assert_eq!(g[0].coordinator.name, "Bathroom");
+        assert_eq!(g[1].name(), "Kitchen + Living Room");
+        assert_eq!(g[1].coordinator.ip, "10.0.0.160");
     }
 
     #[test]
-    fn groups_sort_bigger_first_then_by_names() {
+    fn groups_sort_by_their_speakers_names() {
         let m = |n: &str| Member {
             uuid: n.into(),
             ip: String::new(),
@@ -570,15 +565,15 @@ mod tests {
         assert_eq!(
             names,
             vec![
+                vec!["attic"],
                 vec!["Bath", "Den2", "Zoo"],
                 vec!["Den", "Kitchen"],
                 vec!["Den", "Kitchen2"],
-                vec!["attic"],
                 vec!["office"],
             ]
         );
         // The coordinator stays the coordinator, wherever it sorts.
-        assert_eq!(v[1].coordinator.name, "Kitchen");
+        assert_eq!(v[2].coordinator.name, "Kitchen");
     }
 
     #[test]

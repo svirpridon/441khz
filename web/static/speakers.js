@@ -87,3 +87,38 @@
   // Touch-and-hold would otherwise open the browser's menu over the speaker.
   document.addEventListener("contextmenu", (e) => { if (e.target.closest(".spk")) e.preventDefault(); });
 })();
+
+// When the speaker list changes (a speaker taken out, added, or moved by someone else),
+// each speaker glides from where it was to its new place instead of jumping; a group
+// box that's new fades in around it.
+(() => {
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  let before = null; // {speakers: Map uuid → rect, groups: Set group}
+  document.addEventListener("htmx:beforeSwap", (e) => {
+    const old = document.getElementById("speakers");
+    if (!old || still.matches || !old.contains(e.detail.target) && e.detail.target !== old) return;
+    before = { speakers: new Map(), groups: new Set() };
+    old.querySelectorAll(".spk[data-speaker]").forEach((el) => before.speakers.set(el.dataset.speaker, el.getBoundingClientRect()));
+    old.querySelectorAll(".spk-group[data-group]").forEach((el) => before.groups.add(el.dataset.group));
+  });
+  document.addEventListener("htmx:afterSwap", () => {
+    const now = document.getElementById("speakers");
+    const was = before;
+    before = null;
+    if (!now || !was) return;
+    now.querySelectorAll(".spk-group[data-group]").forEach((g) => {
+      if (!was.groups.has(g.dataset.group)) g.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: "ease-out" });
+    });
+    now.querySelectorAll(".spk[data-speaker]").forEach((el) => {
+      const from = was.speakers.get(el.dataset.speaker);
+      if (!from) return;
+      const to = el.getBoundingClientRect();
+      const dx = from.left - to.left, dy = from.top - to.top;
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+      el.animate(
+        [{ transform: `translate(${dx}px, ${dy}px)`, zIndex: 2 }, { transform: "none", zIndex: 2 }],
+        { duration: 350, easing: "cubic-bezier(.2, .7, .3, 1)" },
+      );
+    });
+  });
+})();
