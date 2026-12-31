@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "pick.html" import picker, album_item %}
 {% block title %}{% if q %}{{ q }} · {% endif %}Search · 441khz{% endblock %}
 {% block main %}
 {% if not q %}
@@ -12,31 +13,25 @@
   <ul class="names">{% for a in artists %}<li><a href="/catalog?artist={{ a.name|q }}">{{ a.name }}</a> <span class="count">{{ a.albums }}</span></li>{% endfor %}</ul>
 </section>
 {% endif %}
-{% if my_albums %}
-<section>
-  <h2>In your library <span class="count">{{ my_albums|length }}</span></h2>
-  <ul class="grid">
-    {% for a in my_albums %}
-    <li><a href="/album/{{ a.key }}" class="card">
-      {% if a.cover %}<img src="{{ a.cover }}" alt="" loading="lazy" width="160" height="160">{% else %}<div class="nocover" aria-hidden="true">{{ a.album[:1] }}</div>{% endif %}
-      <span class="t">{{ a.album }}</span><span class="a">{{ a.artist }}{% if a.year %} · {{ a.year }}{% endif %}</span>
-    </a></li>
-    {% endfor %}
-  </ul>
-</section>
-{% endif %}
-{% if albums %}
-<section>
-  <h2>{% if my_albums %}Elsewhere in the catalog{% else %}Albums in the catalog{% endif %} <span class="count">{{ albums|length }}</span></h2>
-  <ul class="grid">
-    {% for a in albums %}
-    <li><a href="/album/{{ a.key }}" class="card">
-      {% if a.cover %}<img src="{{ a.cover }}" alt="" loading="lazy" width="160" height="160">{% else %}<div class="nocover" aria-hidden="true">{{ a.album[:1] }}</div>{% endif %}
-      <span class="t">{{ a.album }}</span><span class="a">{{ a.artist }}{% if a.year %} · {{ a.year }}{% endif %}</span>
-    </a></li>
-    {% endfor %}
-  </ul>
-</section>
+{% if my_albums or albums %}
+{% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
+{% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
+<form method="post" action="/collections/add" class="pickform" id="pick">
+  <input type="hidden" name="back" value="/search?q={{ q|q }}">
+  {{ picker(targets) }}
+  {% if my_albums %}
+  <section>
+    <h2>In your library <span class="count">{{ my_albums|length }}</span> <button type="button" class="small" data-select-toggle aria-pressed="false">Select</button></h2>
+    <ul class="grid">{% for a in my_albums %}{{ album_item(a) }}{% endfor %}</ul>
+  </section>
+  {% endif %}
+  {% if albums %}
+  <section>
+    <h2>{% if my_albums %}Elsewhere in the catalog{% else %}Albums in the catalog{% endif %} <span class="count">{{ albums|length }}</span>{% if not my_albums %} <button type="button" class="small" data-select-toggle aria-pressed="false">Select</button>{% endif %}</h2>
+    <ul class="grid">{% for a in albums %}{{ album_item(a) }}{% endfor %}</ul>
+  </section>
+  {% endif %}
+</form>
 {% endif %}
 {% if tracks %}
 <section data-tracks='{{ tracks|tojson }}'>

@@ -224,6 +224,9 @@ a.button:hover { background: var(--hover); }
 .grid li { position: relative; }
 .grid input.pick { display: none; position: absolute; top: .4rem; left: .4rem; width: 1.3rem; height: 1.3rem; z-index: 2; accent-color: var(--accent); }
 .pickform.selecting input.pick { display: block; }
+.pickform li:has(> input.pick) { -webkit-touch-callout: none; }
+.grid .card { -webkit-user-select: none; user-select: none; }
+.pickform.selecting li:has(> input.pick) { cursor: pointer; }
 .pickform.selecting .card img, .pickform.selecting .card .nocover { opacity: .75; }
 .pickform.selecting li:has(input.pick:checked) .card img, .pickform.selecting li:has(input.pick:checked) .nocover { opacity: 1; outline: 3px solid var(--accent); outline-offset: 2px; }
 .newcoll { display: flex; gap: .8rem; align-items: center; flex-wrap: wrap; margin-bottom: .6rem; }

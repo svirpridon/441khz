@@ -311,6 +311,7 @@ fn templates() -> Result<Environment<'static>> {
         "stations.html",
         "station.html",
         "card.html",
+        "pick.html",
         "sonos.html",
         "rooms.html"
     );

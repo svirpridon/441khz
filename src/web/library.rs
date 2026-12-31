@@ -380,6 +380,8 @@ struct Hit {
 #[derive(Deserialize)]
 pub struct SearchQuery {
     q: Option<String>,
+    msg: Option<String>,
+    err: Option<String>,
 }
 
 /// One box: albums (by title or album artist), artists, and tracks (by title or artist).
@@ -443,9 +445,14 @@ pub async fn search(
     for t in &mut tracks {
         t.mine = mine.contains(&t.album_key);
     }
+    let targets: Vec<super::lists::Coll> = super::lists::collections(&conn, &user)?
+        .into_iter()
+        .filter(|c| c.editable)
+        .collect();
     let ctx = minijinja::context! {
         user => Serde(&user), q, my_albums => Serde(&my_albums), albums => Serde(&albums),
-        artists => Serde(&artists), tracks => Serde(&tracks)
+        artists => Serde(&artists), tracks => Serde(&tracks), targets => Serde(&targets),
+        msg => sq.msg, err => sq.err
     };
     Ok(app.render("search.html", ctx)?.into_response())
 }

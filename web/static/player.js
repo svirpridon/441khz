@@ -350,37 +350,89 @@
       case "queue-one": { const at = add([tracks[i]]); if (cur < 0) load(at); else { show(); save(); } break; }
     }
   });
-  // Select mode on album lists: tick albums, then add them to a collection.
+  // Select mode on album grids and track lists (the form #pick): tick items, then add
+  // them to a collection. In: the Select button, or a long press on an item (as on a
+  // phone). While selecting, a click anywhere on an item ticks it instead of opening or
+  // playing it. Out: Done, Escape, or unticking the last one; ticks clear on the way out.
+  const pickForm = () => document.getElementById("pick");
+  const itemOf = (el) => el.closest(".pickform li:has(> input.pick)");
+  function setSelecting(on) {
+    const form = pickForm();
+    if (!form) return;
+    form.classList.toggle("selecting", on);
+    document.querySelectorAll("[data-select-toggle]").forEach((t) => {
+      t.setAttribute("aria-pressed", String(on));
+      t.textContent = on ? "Done" : "Select";
+    });
+    if (!on) form.querySelectorAll("input.pick:checked").forEach((c) => { c.checked = false; });
+    countPicked();
+  }
+  function tick(li, value) {
+    const cb = li.querySelector(":scope > input.pick");
+    cb.checked = value ?? !cb.checked;
+    countPicked();
+    if (!pickForm().querySelector("input.pick:checked")) setSelecting(false);
+  }
+  let press = null; // a long press under way: {li, x, y, timer}
+  let swallowClick = false;
+  document.addEventListener("pointerdown", (e) => {
+    const li = itemOf(e.target);
+    if (!li || e.button > 0 || pickForm()?.classList.contains("selecting")) return;
+    if (e.target.closest("input, select, .rate, .cut, button.add")) return;
+    press = { li, x: e.clientX, y: e.clientY, timer: setTimeout(() => {
+      setSelecting(true);
+      tick(li, true);
+      swallowClick = true;
+      navigator.vibrate?.(10);
+      press = null;
+    }, 500) };
+  });
+  const cancelPress = () => { if (press) { clearTimeout(press.timer); press = null; } };
+  document.addEventListener("pointermove", (e) => {
+    if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) cancelPress();
+  });
+  document.addEventListener("pointerup", cancelPress);
+  document.addEventListener("pointercancel", cancelPress);
+  document.addEventListener("scroll", cancelPress, { passive: true });
+  // No browser menu (or image callout) over an item while pressing it.
+  document.addEventListener("contextmenu", (e) => { if (itemOf(e.target)) e.preventDefault(); });
   document.addEventListener("click", (e) => {
-    const toggle = e.target.closest("[data-select-toggle]");
-    const form = document.getElementById("pick");
-    if (toggle && form) {
-      const on = form.classList.toggle("selecting");
-      toggle.setAttribute("aria-pressed", String(on));
-      toggle.textContent = on ? "Done" : "Select";
-      return;
+    if (swallowClick) {
+      // The click that ends a long press doesn't open the album or play the track.
+      swallowClick = false;
+      if (itemOf(e.target)) { e.preventDefault(); e.stopImmediatePropagation(); return; }
     }
+    const toggle = e.target.closest("[data-select-toggle]");
+    const form = pickForm();
+    if (toggle && form) return setSelecting(!form.classList.contains("selecting"));
     if (e.target.closest("[data-select-all]") && form) {
       const boxes = [...form.querySelectorAll("input.pick")];
       const all = boxes.every((c) => c.checked);
       boxes.forEach((c) => { c.checked = !all; });
-      return countPicked();
-    }
-    const card = e.target.closest(".pickform.selecting .card");
-    if (card) {
-      e.preventDefault();
-      const cb = card.parentElement.querySelector("input.pick");
-      cb.checked = !cb.checked;
       countPicked();
+      if (all) setSelecting(false);
+      return;
     }
+    const li = form?.classList.contains("selecting") && itemOf(e.target);
+    if (li && !e.target.matches("input.pick")) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      tick(li);
+    }
+  }, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && pickForm()?.classList.contains("selecting")) setSelecting(false);
   });
   function countPicked() {
-    const form = document.getElementById("pick");
+    const form = pickForm();
     const n = form ? form.querySelectorAll("input.pick:checked").length : 0;
     document.querySelectorAll("[data-picked]").forEach((el) => { el.textContent = String(n); });
   }
   document.addEventListener("change", (e) => {
-    if (e.target.matches("input.pick")) countPicked();
+    if (e.target.matches("input.pick")) {
+      countPicked();
+      if (!pickForm()?.querySelector("input.pick:checked")) setSelecting(false);
+    }
     if (e.target.matches("select[data-new-toggle]")) {
       const nn = e.target.form.querySelector(".newname");
       nn.hidden = e.target.value !== "new";
