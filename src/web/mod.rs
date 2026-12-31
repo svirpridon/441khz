@@ -168,8 +168,6 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/api/envelope/{*file}", get(split::envelope))
         .route("/review", get(covers::page))
         .route("/review/flags", get(review::list))
-        .route("/review/cards", get(covers::old_page))
-        .route("/review/covers", get(covers::old_page))
         .route("/maintenance", get(covers::maintenance))
         .route("/review/proposal/{id}", post(covers::decide))
         .route("/review/cards/later", post(covers::later))

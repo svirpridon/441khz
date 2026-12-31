@@ -108,11 +108,6 @@ fn back_to(album: Option<&str>, msg: Result<String, String>) -> Response {
     Redirect::to(&format!("/review?{q}")).into_response()
 }
 
-/// Review → Covers grew into the cards, which are Review now.
-pub async fn old_page() -> Redirect {
-    Redirect::permanent("/review")
-}
-
 /// Albums (`a`): key, names, whether matched, whether a disc lacks a cover, and a
 /// folder with a cover for the thumbnail.
 const ALBUMS: &str = "SELECT coalesce(release_id, folder) AS k, coalesce(max(album), '') AS title,
