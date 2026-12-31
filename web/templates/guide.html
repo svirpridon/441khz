@@ -4,7 +4,7 @@
 {% block main %}
 <div class="guide" id="guide">
   <div class="bar">
-    <h1>Building <a href="/?in={{ guide.id }}">{{ guide.name }}</a></h1>
+    <h1>Building <a href="/collection/{{ guide.id }}">{{ guide.name }}</a></h1>
     {% if guide.editable %}
     <form method="post" action="/guide/{{ guide.id }}/settings" class="g-from"
           hx-confirm="Change where {{ guide.name }} draws from? Your answers are kept; albums already in the new source count as seen.">

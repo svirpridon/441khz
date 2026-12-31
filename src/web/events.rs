@@ -208,7 +208,7 @@ pub async fn history(
     let mut plays = group(&conn, rows)?;
     plays.reverse();
     let next = if more { oldest } else { None };
-    let ctx = minijinja::context! { user => Serde(&user), plays => Serde(&plays), next => next };
+    let ctx = minijinja::context! { section => "history", user => Serde(&user), plays => Serde(&plays), next => next };
     Ok(app.render("history.html", ctx)?.into_response())
 }
 

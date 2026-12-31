@@ -105,6 +105,14 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         pill.map(|h| minijinja::Value::from(minijinja::value::Serde(h)))
             .unwrap_or(minijinja::Value::from(()))
     });
+    // The gear menu's count of Review cards waiting (admins only ask).
+    let db_path = cfg.db_path();
+    env.add_function("review_waiting", move || -> i64 {
+        db::connect(&db_path)
+            .ok()
+            .and_then(|c| covers::waiting(&c).ok())
+            .unwrap_or(0)
+    });
     let sign_key = signed::load_key(&cfg.data)?;
     let app = Arc::new(App {
         cfg,
@@ -113,13 +121,14 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         sign_key,
     });
     let router = Router::new()
-        .route("/", get(library::albums))
+        .route("/", get(stations::list))
         .route("/album/{*key}", get(library::album))
-        .route("/artists", get(library::artists))
-        .route("/genres", get(library::genres))
         .route("/library", get(library::library_albums))
         .route("/library/artists", get(library::library_artists))
         .route("/library/genres", get(library::library_genres))
+        .route("/catalog", get(library::catalog_albums))
+        .route("/catalog/artists", get(library::catalog_artists))
+        .route("/catalog/genres", get(library::catalog_genres))
         .route("/search", get(library::search))
         .route("/edit/{*key}", get(edit::page).post(edit::save))
         .route(
@@ -131,10 +140,13 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/collections", get(lists::list).post(lists::create))
         .route("/collections/add", post(lists::add))
         .route("/collections/remove", post(lists::remove))
-        .route("/collection/{id}", post(lists::manage))
+        .route(
+            "/collection/{id}",
+            get(library::collection_albums).post(lists::manage),
+        )
         .route("/api/collection/{id}/tracks", get(lists::collection_tracks))
-        .route("/rooms", get(rooms::page))
-        .route("/rooms/{id}", post(rooms::act))
+        .route("/speakers", get(rooms::page))
+        .route("/speakers/{id}", post(rooms::act))
         .route("/stations", get(stations::list).post(stations::create))
         .route("/stations/{id}", get(stations::page).post(stations::manage))
         .route("/api/dj", post(stations::dj))

@@ -14,7 +14,7 @@
     <tbody>
     {% for src in station.sources %}
     <tr>
-      <td><a href="/?in={{ src.collection }}">{{ src.name }}</a> <span class="hint">{{ src.albums }} album{% if src.albums != 1 %}s{% endif %}</span></td>
+      <td><a href="/collection/{{ src.collection }}">{{ src.name }}</a> <span class="hint">{{ src.albums }} album{% if src.albums != 1 %}s{% endif %}</span></td>
       <td><input type="number" name="share:{{ src.collection }}" value="{{ src.share }}" min="1" max="1000" aria-label="Share for {{ src.name }}"></td>
       <td class="pct">{{ src.percent }}%</td>
       <td class="moves">

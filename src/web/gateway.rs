@@ -461,7 +461,7 @@ mod tests {
             "/mcp",
             "/users",
             "/history",
-            "/rooms",
+            "/speakers",
             "/login/x",
         ] {
             assert!(!allowed(p), "{p}");

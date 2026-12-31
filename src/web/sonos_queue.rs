@@ -67,7 +67,7 @@ impl Program {
     pub(super) fn context(self) -> String {
         match self {
             Program::Station(n) => format!("/stations/{n}"),
-            Program::Collection(n) => format!("/?in={n}"),
+            Program::Collection(n) => format!("/collection/{n}"),
         }
     }
 }

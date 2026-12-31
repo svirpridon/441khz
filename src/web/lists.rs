@@ -107,7 +107,7 @@ pub fn collections(conn: &Connection, user: &User) -> anyhow::Result<Vec<Coll>> 
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// The user's main collection ("My music"), which the home tab shows.
+/// The user's main collection (the Library), which the home tab shows.
 pub fn main_collection(conn: &Connection, user: i64) -> rusqlite::Result<Option<i64>> {
     use rusqlite::OptionalExtension;
     conn.query_row(
@@ -132,7 +132,7 @@ pub async fn list(State(app): State<Shared>, user: User) -> Result<Response, App
             sorting.insert(c.id.to_string(), n);
         }
     }
-    let ctx = minijinja::context! { user => Serde(&user), collections => Serde(&colls), sorting => Serde(&sorting) };
+    let ctx = minijinja::context! { section => "collections", user => Serde(&user), collections => Serde(&colls), sorting => Serde(&sorting) };
     Ok(app.render("collections.html", ctx)?.into_response())
 }
 
@@ -166,7 +166,7 @@ pub async fn create(
 ) -> Result<Response, AppError> {
     let conn = app.db()?;
     match create_collection(&conn, &user, &f.name, f.public.is_some()) {
-        Ok(id) => Ok(Redirect::to(&format!("/?in={id}")).into_response()),
+        Ok(id) => Ok(Redirect::to(&format!("/collection/{id}")).into_response()),
         Err(e) => Ok(back(Some("/collections"), Err(format!("{e:#}")))),
     }
 }
@@ -276,7 +276,7 @@ pub async fn manage(
             let name = name.trim();
             if name.is_empty() {
                 return Ok(back(
-                    Some(&format!("/?in={id}")),
+                    Some(&format!("/collection/{id}")),
                     Err("The name is empty.".into()),
                 ));
             }
@@ -284,13 +284,16 @@ pub async fn manage(
                 "UPDATE collection SET name = ? WHERE id = ?",
                 params![name, id],
             )?;
-            Ok(back(Some(&format!("/?in={id}")), Ok("Renamed.".into())))
+            Ok(back(
+                Some(&format!("/collection/{id}")),
+                Ok("Renamed.".into()),
+            ))
         }
         // Only the owner (or an admin) may change who owns it.
         "public" if c.mine || user.admin => {
             conn.execute("UPDATE collection SET owner = NULL WHERE id = ?", [id])?;
             Ok(back(
-                Some(&format!("/?in={id}")),
+                Some(&format!("/collection/{id}")),
                 Ok("Now public: anyone can edit it.".into()),
             ))
         }
@@ -360,7 +363,7 @@ pub async fn playlists(State(app): State<Shared>, user: User) -> Result<Response
         }
     }
     cards.sort_by_key(|c| (!c.mine, c.owner.to_lowercase(), c.name.to_lowercase()));
-    let ctx = minijinja::context! { user => Serde(&user), playlists => Serde(&cards) };
+    let ctx = minijinja::context! { section => "playlists", user => Serde(&user), playlists => Serde(&cards) };
     Ok(app.render("playlists.html", ctx)?.into_response())
 }
 
@@ -417,7 +420,7 @@ pub async fn playlist_page(
     let queue: Vec<&Item> = rows.iter().filter_map(|r| r.item.as_ref()).collect();
     let total: f64 = queue.iter().map(|i| i.seconds).sum();
     let editable = user.admin || owner == user.name;
-    let ctx = minijinja::context! {
+    let ctx = minijinja::context! { section => "playlists",
         user => Serde(&user), owner, name, rows => Serde(&rows), queue => Serde(&queue), total, editable,
         msg => flash.msg, err => flash.err,
     };

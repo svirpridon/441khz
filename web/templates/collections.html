@@ -11,7 +11,7 @@
   To fill one, open any album list (or another collection), press <strong>Select</strong>, tick albums and add them.</p>
 <ul class="colls">
   {% for c in collections %}
-  <li><a href="/?in={{ c.id }}"><strong>{{ c.name }}</strong></a>
+  <li><a href="/collection/{{ c.id }}"><strong>{{ c.name }}</strong></a>
     <span class="count">{{ c.albums }} album{% if c.albums != 1 %}s{% endif %}</span>
     {% set st = sorting[c.id|string] %}
     {% if st %}<a href="/guide/{{ c.id }}" class="guide-link">{% if st.left + st.later %}{% if st.new %}{{ st.new }} new · {% endif %}{{ st.left + st.later }} to sort{% else %}guide: caught up{% endif %}</a>

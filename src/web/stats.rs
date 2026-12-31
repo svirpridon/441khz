@@ -207,7 +207,7 @@ pub async fn page(
         songs: all.iter().filter(|s| s.plays > 0).count() as i64,
         ..totals
     };
-    let ctx = minijinja::context! {
+    let ctx = minijinja::context! { section => "history",
         user => Serde(&user), period, totals => Serde(&totals), played => Serde(&played),
         skipped => Serde(&skipped), again => Serde(&again), artists => Serde(&artists),
     };

@@ -1,6 +1,6 @@
-{#- Albums / Artists / Genres within the current tab (My music or Library). Set `page`
+{#- Albums / Artists / Genres within the current tab (Library or Catalog). Set `page`
     before including. -#}
-<nav class="sort scopenav" aria-label="{{ 'My music' if section == 'mine' else 'Library' }}">
+<nav class="sort scopenav" aria-label="{{ 'Library' if section == 'library' else 'Catalog' }}">
   <a href="{{ path }}"{% if page == "albums" %} aria-current="page"{% endif %}>Albums</a>
   <a href="{{ root }}/artists"{% if page == "artists" %} aria-current="page"{% endif %}>Artists</a>
   <a href="{{ root }}/genres"{% if page == "genres" %} aria-current="page"{% endif %}>Genres</a>

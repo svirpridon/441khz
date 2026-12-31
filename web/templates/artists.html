@@ -16,6 +16,6 @@
   </ul>
 </section>
 {% else %}
-<p class="empty">{% if section == "mine" %}No artists in your music yet: add albums from the <a href="/library">Library</a> or with the guide.{% else %}No artists yet. Run <code>khz scan</code>.{% endif %}</p>
+<p class="empty">{% if section == "library" %}No artists in your library yet: add albums from the <a href="/catalog">Catalog</a> or with the guide.{% else %}No artists yet. Run <code>khz scan</code>.{% endif %}</p>
 {% endfor %}
 {% endblock %}

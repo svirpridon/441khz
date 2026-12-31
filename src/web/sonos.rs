@@ -115,7 +115,7 @@ fn render(
     msg: Option<String>,
 ) -> Result<Response, AppError> {
     let conn = app.db()?;
-    let ctx = minijinja::context! {
+    let ctx = minijinja::context! { section => "account",
         user => Serde(user), links => Serde(&links(&conn, user)?), code, state, msg,
         waiting => Serde(&waiting(&conn, user)?),
     };

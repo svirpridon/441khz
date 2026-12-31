@@ -453,6 +453,9 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE sonos_link_code ADD COLUMN gateway INTEGER NOT NULL DEFAULT 0;
     "#,
+    // 29: "My music" is called the Library in the UI now; main collections still named
+    // the old default follow.
+    "UPDATE collection SET name = 'Library' WHERE main = 1 AND name = 'My music';",
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

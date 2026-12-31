@@ -36,7 +36,7 @@
     <p class="hint">Restarted, or gone back to with the previous-track button.</p>
     {% if again %}{{ songs(again, "again") }}{% else %}<p class="empty">None yet.</p>{% endif %}</section>
   <section><h2>Top artists</h2>
-    {% if artists %}<ol class="names top-artists">{% for a in artists %}<li><a href="/library?artist={{ a.name|q }}">{{ a.name }}</a> <span class="count">{{ a.completes }}</span></li>{% endfor %}</ol>
+    {% if artists %}<ol class="names top-artists">{% for a in artists %}<li><a href="/catalog?artist={{ a.name|q }}">{{ a.name }}</a> <span class="count">{{ a.completes }}</span></li>{% endfor %}</ol>
     {% else %}<p class="empty">None yet.</p>{% endif %}</section>
 </div>
 {% endif %}

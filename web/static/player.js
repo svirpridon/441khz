@@ -317,7 +317,7 @@
     if (!b) return;
     if (b.dataset.act === "dj") {
       const req = b.dataset.station ? { station: Number(b.dataset.station) } : { collection: Number(b.dataset.collection) };
-      return startDj(req, b.dataset.station ? `/stations/${b.dataset.station}` : `/?in=${b.dataset.collection}`);
+      return startDj(req, b.dataset.station ? `/stations/${b.dataset.station}` : `/collection/${b.dataset.collection}`);
     }
     if (b.dataset.act === "play-url") {
       const src = b.closest("[data-tracks-url]");
@@ -386,6 +386,18 @@
       nn.hidden = e.target.value !== "new";
       if (!nn.hidden) nn.focus();
     }
+  });
+
+  // Header menus (gear, person): one open at a time; a click elsewhere or on one of
+  // their links closes them (htmx swaps only <main>, so they'd stay open otherwise).
+  document.addEventListener("click", (e) => {
+    const inside = e.target.closest("details.menu");
+    document.querySelectorAll("details.menu[open]").forEach((m) => {
+      if (m !== inside || e.target.closest(".menu-list a")) m.open = false;
+    });
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") document.querySelectorAll("details.menu[open]").forEach((m) => { m.open = false; });
   });
 
   // For pages that drive the player from the keyboard (the guided builder).

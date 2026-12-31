@@ -2,7 +2,7 @@
 //! Sonos app. Sonos's cloud calls this over public HTTPS; the speakers then fetch audio
 //! and covers straight from us on the LAN (`KHZ_SPEAKER_URL`) with signed links.
 //!
-//! Phase 5 step 1 (the spike): anonymous, acting as the first admin. Menus: My music,
+//! Phase 5 step 1 (the spike): anonymous, acting as the first admin. Menus: Library (was My music),
 //! Library (albums → tracks) and Stations (programmed radio from the DJ). Every call is
 //! logged, since what Sonos actually sends is half of what the spike is for.
 
@@ -537,11 +537,11 @@ impl<'a> Ctx<'a> {
         };
         Ok(Some(match kind {
             "root" => page(vec![
-                menu("mine", "My music").xml(),
+                menu("mine", "Library").xml(),
                 menu("stations", "Stations").xml(),
                 menu("colls", "Collections").xml(),
                 menu("playlists", "Playlists").xml(),
-                menu("library", "Library").xml(),
+                menu("library", "Catalog").xml(),
             ]),
             "mine" => page(browse("mine")),
             "library" => page(browse("lib")),
@@ -634,8 +634,8 @@ impl<'a> Ctx<'a> {
         let m = |t: &str| Some(menu(id, t));
         Ok(match kind {
             "root" => m("441khz"),
-            "mine" => m("My music"),
-            "library" => m("Library"),
+            "mine" => m("Library"),
+            "library" => m("Catalog"),
             "stations" => m("Stations"),
             "colls" => m("Collections"),
             "playlists" => m("Playlists"),

@@ -47,7 +47,7 @@ impl Level {
         }
     }
 
-    /// Your own main collection ("My music") is the general level.
+    /// Your own main collection (the Library) is the general level.
     pub fn for_user(self, conn: &Connection, user: i64) -> rusqlite::Result<Level> {
         Ok(match self {
             Level::Collection(id) if super::lists::main_collection(conn, user)? == Some(id) => {

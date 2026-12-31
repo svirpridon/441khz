@@ -237,10 +237,10 @@ pub fn set_password(
         params![name, hash, admin],
     )?;
     if !existed {
-        // Everyone starts with their own "My music", guided from the whole library.
+        // Everyone starts with their own Library (main collection), guided from the whole library.
         conn.execute(
             "INSERT INTO collection (name, owner, main, guided, guide_since)
-             SELECT 'My music', id, 1, 1, datetime('now') FROM user WHERE name = ?",
+             SELECT 'Library', id, 1, 1, datetime('now') FROM user WHERE name = ?",
             [name],
         )?;
     }

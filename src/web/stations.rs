@@ -355,7 +355,7 @@ pub async fn list(
     let conn = app.db()?;
     let all = stations(&conn, &user)?;
     let colls = super::lists::collections(&conn, &user)?;
-    let ctx = minijinja::context! {
+    let ctx = minijinja::context! { section => "stations",
         user => Serde(&user), stations => Serde(&all), collections => Serde(&colls), msg => f.msg, err => f.err,
     };
     Ok(app.render("stations.html", ctx)?.into_response())
@@ -407,7 +407,7 @@ pub async fn page(
         .into_iter()
         .filter(|c| !used.contains(&c.id))
         .collect();
-    let ctx = minijinja::context! {
+    let ctx = minijinja::context! { section => "stations",
         user => Serde(&user), station => Serde(&st), addable => Serde(&addable), msg => f.msg, err => f.err,
     };
     Ok(app.render("station.html", ctx)?.into_response())

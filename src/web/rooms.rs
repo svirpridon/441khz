@@ -1,4 +1,4 @@
-//! `/rooms`: the Sonos rooms on the LAN, what each plays, and control from the web:
+//! `/speakers` (the "Sonos" tab): the Sonos rooms on the LAN, what each plays, and control from the web:
 //! play/pause, skip, volume, start a station or a collection's DJ, and, when a room
 //! plays one of ours, its upcoming songs (from the cloud queue, sonos_queue.rs) to
 //! remove or reorder. A queue change bumps its version; the speaker checks that as each
@@ -289,7 +289,7 @@ fn render(
     let conn = app.db()?;
     let fresh = err.is_some();
     let rooms = rooms(&conn, fresh)?;
-    let ctx = minijinja::context! {
+    let ctx = minijinja::context! { section => "sonos",
         user => Serde(user), rooms => Serde(&rooms), choices => Serde(&choices(&conn, user.id)?),
         can_start => account(&conn, user.id)?.is_some(), msg, err,
     };
@@ -380,7 +380,7 @@ fn edit_queue(
     Ok(true)
 }
 
-/// `POST /rooms/<coordinator uuid>` with an `action`.
+/// `POST /speakers/<coordinator uuid>` with an `action`.
 pub async fn act(
     State(app): State<Shared>,
     user: User,

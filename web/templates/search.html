@@ -9,12 +9,12 @@
 {% if artists %}
 <section>
   <h2>Artists <span class="count">{{ artists|length }}</span></h2>
-  <ul class="names">{% for a in artists %}<li><a href="/library?artist={{ a.name|q }}">{{ a.name }}</a> <span class="count">{{ a.albums }}</span></li>{% endfor %}</ul>
+  <ul class="names">{% for a in artists %}<li><a href="/catalog?artist={{ a.name|q }}">{{ a.name }}</a> <span class="count">{{ a.albums }}</span></li>{% endfor %}</ul>
 </section>
 {% endif %}
 {% if my_albums %}
 <section>
-  <h2>In my music <span class="count">{{ my_albums|length }}</span></h2>
+  <h2>In your library <span class="count">{{ my_albums|length }}</span></h2>
   <ul class="grid">
     {% for a in my_albums %}
     <li><a href="/album/{{ a.key }}" class="card">
@@ -27,7 +27,7 @@
 {% endif %}
 {% if albums %}
 <section>
-  <h2>{% if my_albums %}Elsewhere in the library{% else %}Albums in the library{% endif %} <span class="count">{{ albums|length }}</span></h2>
+  <h2>{% if my_albums %}Elsewhere in the catalog{% else %}Albums in the catalog{% endif %} <span class="count">{{ albums|length }}</span></h2>
   <ul class="grid">
     {% for a in albums %}
     <li><a href="/album/{{ a.key }}" class="card">
@@ -48,7 +48,7 @@
         <span class="tt">{{ t.title or "(untitled)" }}<span class="ta"> · {{ t.artist }}</span></span>
         <span class="d">{{ t.seconds|dur }}</span>
       </button>
-      <a class="from" href="/album/{{ t.album_key }}">{{ t.album }}{% if not t.mine %} <span class="lib" title="Not in your music">· library</span>{% endif %}</a>
+      <a class="from" href="/album/{{ t.album_key }}">{{ t.album }}{% if not t.mine %} <span class="lib" title="Not in your library">· catalog</span>{% endif %}</a>
       <button type="button" class="add" data-act="queue-one" data-i="{{ loop.index0 }}" aria-label="Add {{ t.title }} to queue">+</button>
     </li>
     {% endfor %}

@@ -335,7 +335,7 @@ mod tests {
             r#"{"type":"final","actions":[{"skip":[{"positionMillis":2341}]}],"positionMillis":2341}"#,
         );
         assert_eq!(outcome(&v23, Some(200_000)), Some("skip"));
-        assert_eq!(context("cdj:4").as_deref(), Some("/?in=4"));
+        assert_eq!(context("cdj:4").as_deref(), Some("/collection/4"));
         assert_eq!(context("smapicontainer:2").as_deref(), Some("/stations/2"));
         assert_eq!(
             context("artist:lib:X").as_deref(),

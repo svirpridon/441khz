@@ -283,6 +283,11 @@ struct Counts {
     left: i64,
 }
 
+/// Cards waiting on Review (put off ones included), for the gear menu's count.
+pub fn waiting(conn: &Connection) -> rusqlite::Result<i64> {
+    counts(conn).map(|c| c.left + c.later)
+}
+
 fn counts(conn: &Connection) -> rusqlite::Result<Counts> {
     // An item still waiting on an album that's gone (its key changed) is moot; a cover
     // offered for an album that has one now is settled.

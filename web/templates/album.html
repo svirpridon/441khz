@@ -12,7 +12,7 @@
       <div class="in-colls">
         {% for c in member %}
         <form method="post" action="/collections/remove" class="chip">
-          <a href="/?in={{ c.id }}">{{ c.name }}</a>
+          <a href="/collection/{{ c.id }}">{{ c.name }}</a>
           <input type="hidden" name="collection" value="{{ c.id }}"><input type="hidden" name="album" value="{{ key }}"><input type="hidden" name="back" value="/album/{{ key }}">
           {% if c.editable %}<button type="submit" class="x" aria-label="Remove from {{ c.name }}">&#215;</button>{% endif %}
         </form>

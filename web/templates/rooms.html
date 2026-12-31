@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% block title %}Rooms · 441khz{% endblock %}
+{% block title %}Sonos · 441khz{% endblock %}
 {% block main %}
 <div class="bar"><h1>Rooms <span class="count">{{ rooms|length }}</span></h1></div>
 <p class="hint">Your Sonos rooms. Start a station or a collection's DJ in a room, and when a room plays one of
   ours, see what's coming and change it. The song right after the current one is already on its way to the speaker;
   changes apply to the ones after it.</p>
 {# Refreshes itself every 5 s; actions answer with the same block. #}
-<div id="rooms" hx-get="/rooms" hx-trigger="every 5s [!this.contains(document.activeElement)]" hx-select="#rooms" hx-target="this" hx-swap="outerHTML">
+<div id="rooms" hx-get="/speakers" hx-trigger="every 5s [!this.contains(document.activeElement)]" hx-select="#rooms" hx-target="this" hx-swap="outerHTML">
 {% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
 {% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
 <ul class="rooms">
@@ -27,7 +27,7 @@
         {% else %}<div class="hint">Nothing playing</div>{% endif %}
       </div>
     </div>
-    <form method="post" action="/rooms/{{ r.id }}" class="room-ctl" hx-post="/rooms/{{ r.id }}" hx-select="#rooms" hx-target="#rooms" hx-swap="outerHTML">
+    <form method="post" action="/speakers/{{ r.id }}" class="room-ctl" hx-post="/speakers/{{ r.id }}" hx-select="#rooms" hx-target="#rooms" hx-swap="outerHTML">
       {% if r.playing %}
       <button type="submit" name="action" value="pause" class="small" aria-label="Pause {{ r.name }}">&#10074;&#10074; Pause</button>
       {% else %}
@@ -36,13 +36,13 @@
       <button type="submit" name="action" value="next" class="small" aria-label="Skip in {{ r.name }}">&#9197; Skip</button>
     </form>
     {% if r.now.volume is not none %}
-    <form method="post" action="/rooms/{{ r.id }}" class="room-vol" hx-post="/rooms/{{ r.id }}" hx-trigger="change" hx-select="#rooms" hx-target="#rooms" hx-swap="outerHTML">
+    <form method="post" action="/speakers/{{ r.id }}" class="room-vol" hx-post="/speakers/{{ r.id }}" hx-trigger="change" hx-select="#rooms" hx-target="#rooms" hx-swap="outerHTML">
       <input type="hidden" name="action" value="volume">
       <label>Volume <input type="range" name="volume" min="0" max="100" value="{{ r.now.volume }}" aria-label="Volume in {{ r.name }}"></label>
     </form>
     {% endif %}
     {% endif %}
-    <form method="post" action="/rooms/{{ r.id }}" class="room-start" hx-post="/rooms/{{ r.id }}" hx-select="#rooms" hx-target="#rooms" hx-swap="outerHTML">
+    <form method="post" action="/speakers/{{ r.id }}" class="room-start" hx-post="/speakers/{{ r.id }}" hx-select="#rooms" hx-target="#rooms" hx-swap="outerHTML">
       <input type="hidden" name="action" value="start">
       <select name="program" aria-label="Station or DJ to start in {{ r.name }}">
         {% for c in choices %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}
@@ -56,7 +56,7 @@
         {% for u in r.upcoming %}
         <li{% if u.locked %} class="locked"{% endif %}><span><strong>{{ u.title or "(untitled)" }}</strong>{% if u.artist %} — {{ u.artist }}{% endif %}</span>
           {% if u.locked %}<span class="hint" title="The speaker has picked this song already; changes apply after it">next</span>
-          {% else %}<form method="post" action="/rooms/{{ r.id }}" hx-post="/rooms/{{ r.id }}" hx-select="#rooms" hx-target="#rooms" hx-swap="outerHTML">
+          {% else %}<form method="post" action="/speakers/{{ r.id }}" hx-post="/speakers/{{ r.id }}" hx-select="#rooms" hx-target="#rooms" hx-swap="outerHTML">
             <input type="hidden" name="item" value="{{ u.item }}">
             <button type="submit" name="action" value="up" class="small" aria-label="Move up"{% if loop.index == 2 %} disabled{% endif %}>&#8593;</button>
             <button type="submit" name="action" value="down" class="small" aria-label="Move down"{% if loop.last %} disabled{% endif %}>&#8595;</button>

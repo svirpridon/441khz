@@ -1,7 +1,7 @@
 //! Guided collection building. A guide belongs to a collection and has a source: the
-//! whole library, or another collection ("80s" from "My music"). Its work is whatever in
+//! whole library, or another collection ("80s" from the Library). Its work is whatever in
 //! the source has no answer yet, computed fresh every time, so guides are long-lived and
-//! chain by themselves: a new album on the server gives "My music" something to sort;
+//! chain by themselves: a new album on the server gives the Library something to sort;
 //! adding it there gives "80s" something to sort. Albums that arrived in the source after
 //! the guide was set up are "new" and asked first.
 
@@ -355,7 +355,7 @@ pub async fn page(
         .into_iter()
         .map(|(d, c)| serde_json::json!({ "id": d.id, "name": d.name, "new": c.new }))
         .collect();
-    let ctx = minijinja::context! {
+    let ctx = minijinja::context! { section => "collections",
         user => Serde(&user), guide => Serde(&g), sources => Serde(&sources),
         counts => Serde(&guide_counts(&conn, &g)?), album => Serde(&current), related => Serde(&rel),
         queue => Serde(&queue), prev => q.prev, downstream => Serde(&down),
@@ -494,7 +494,7 @@ pub async fn settings(
                 "UPDATE collection SET guided = 0, guide_snooze = NULL WHERE id = ?",
                 [id],
             )?;
-            Ok(Redirect::to(&format!("/?in={id}")).into_response())
+            Ok(Redirect::to(&format!("/collection/{id}")).into_response())
         }
         _ => Ok(StatusCode::BAD_REQUEST.into_response()),
     }

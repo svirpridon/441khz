@@ -24,7 +24,18 @@ code { font-size: .9em; background: var(--hover); padding: .1em .35em; border-ra
 .top nav { display: flex; gap: 1rem; flex: 1; }
 .top nav a { text-decoration: none; color: var(--muted); }
 .top nav a:hover { color: var(--fg); }
-.signout { display: flex; gap: .7rem; align-items: center; color: var(--muted); }
+.menu { position: relative; }
+.menu summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; color: var(--muted); padding: .2rem; border-radius: 6px; position: relative; }
+.menu summary::-webkit-details-marker { display: none; }
+.menu summary:hover, .menu[open] summary, .menu summary[aria-current] { color: var(--fg); }
+.menu summary[aria-current] path { stroke-width: 2.2; }
+.menu .dot { position: absolute; top: 0; right: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.menu-list { position: absolute; right: 0; top: calc(100% + .4rem); min-width: 12rem; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / .15); padding: .35rem; display: flex; flex-direction: column; z-index: 10; }
+.menu-list a, .menu-list button.link, .menu-who { display: block; padding: .45rem .7rem; border-radius: 5px; text-decoration: none; color: var(--fg); text-align: left; width: 100%; }
+.menu-list a:hover, .menu-list button.link:hover { background: var(--hover); }
+.menu-list a[aria-current] { font-weight: 600; }
+.menu-list form { margin: 0; }
+.menu-who { color: var(--muted); font-size: .85rem; border-bottom: 1px solid var(--line); border-radius: 0; margin-bottom: .25rem; }
 main { padding: 1.2rem 1.5rem; max-width: 1400px; margin: 0 auto; }
 
 .bar { display: flex; align-items: baseline; gap: 1.5rem; flex-wrap: wrap; margin-bottom: 1rem; }
@@ -415,8 +426,6 @@ kbd { font: inherit; font-size: .75em; border: 1px solid currentColor; border-ra
 .ca-x-box svg { width: 100%; height: 100%; stroke: #d64545; stroke-width: 1.5; fill: none; stroke-linecap: round; }
 .ca-x-box:hover, .ca-x-box:focus-visible { border-color: #d64545; }
 .ca-own .spacer { visibility: hidden; }
-.nav-gear { display: inline-flex; align-items: center; }
-.nav-gear[aria-current] path { stroke-width: 2.2; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .ca-own .cover-drop { aspect-ratio: 1; display: grid; place-items: center; text-align: center; padding: .6rem; font-size: .85rem; border-radius: 5px; }
 .ca-own .cover-drop label { cursor: pointer; display: grid; justify-items: center; gap: .2rem; }

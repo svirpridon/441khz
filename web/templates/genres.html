@@ -5,6 +5,6 @@
 <div class="bar"><h1>Genres <span class="count">{{ genres|length }}</span></h1></div>
 <ul class="names">
   {% for g in genres %}<li><a href="{{ path }}?genre={{ g.name|q }}">{{ g.name }}</a> <span class="count">{{ g.albums }}</span></li>
-  {% else %}<li class="empty">{% if section == "mine" %}No genres in your music yet.{% else %}No genres yet. Run <code>khz scan</code>.{% endif %}</li>{% endfor %}
+  {% else %}<li class="empty">{% if section == "library" %}No genres in your library yet.{% else %}No genres yet. Run <code>khz scan</code>.{% endif %}</li>{% endfor %}
 </ul>
 {% endblock %}
