@@ -24,6 +24,7 @@ mod split;
 mod stations;
 mod stats;
 mod stream;
+mod strips;
 mod users;
 
 pub use auth::set_password;
@@ -155,6 +156,7 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
             "/playlist/{owner}/{name}",
             get(lists::playlist_page).post(lists::playlist_edit),
         )
+        .route("/api/playlist/{owner}/{name}", get(lists::playlist_tracks))
         .route(
             "/api/playlists",
             get(lists::my_playlists).post(lists::save_queue),
@@ -307,6 +309,7 @@ fn templates() -> Result<Environment<'static>> {
         "listen_nav.html",
         "stations.html",
         "station.html",
+        "card.html",
         "sonos.html",
         "rooms.html"
     );

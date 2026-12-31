@@ -433,3 +433,22 @@ kbd { font: inherit; font-size: .75em; border: 1px solid currentColor; border-ra
 .ca-choices { list-style: none; padding: 0; margin: 0; display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 .ca-choices li { display: flex; flex-direction: column; gap: .35rem; font-size: .85rem; }
 .ca-choices img { width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; border-radius: 5px; background: var(--line); }
+
+/* Cards on Stations, Collections and Playlists: name, facts, Play, and a strip of covers
+   overlapping by half. The name's link stretches over the whole card. */
+.lcards { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: .8rem; }
+.lcard { position: relative; display: grid; grid-template-columns: minmax(11rem, 16rem) 1fr; gap: 1.2rem; align-items: center; padding: .8rem 1rem; background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.lcard:hover { border-color: var(--muted); }
+.lcard-head { display: flex; flex-direction: column; align-items: flex-start; gap: .3rem; min-width: 0; }
+.lcard-name { font-weight: 700; font-size: 1.1rem; text-decoration: none; overflow-wrap: anywhere; }
+a.lcard-name::after { content: ""; position: absolute; inset: 0; }
+.lcard-facts { color: var(--muted); font-size: .88rem; }
+.lcard-facts a, .lcard-play { position: relative; z-index: 1; }
+.strip { display: flex; overflow: hidden; height: 96px; min-width: 0; }
+.strip img { width: 96px; height: 96px; flex: none; object-fit: cover; border-radius: 4px; background: var(--hover); box-shadow: 0 1px 4px rgb(0 0 0 / .25); }
+.strip img + img { margin-left: -48px; }
+.strip-empty { width: 96px; height: 96px; border-radius: 4px; background: var(--hover); border: 1px dashed var(--line); }
+@media (max-width: 640px) {
+  .lcard { grid-template-columns: 1fr; gap: .6rem; }
+  .strip, .strip img, .strip-empty { height: 72px; } .strip img, .strip-empty { width: 72px; } .strip img + img { margin-left: -36px; }
+}

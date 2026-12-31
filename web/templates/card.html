@@ -1,0 +1,8 @@
+{#- Cards on Stations, Collections and Playlists: a name, a line of facts, a Play button
+    and a strip of covers (no titles) that shows what it plays. The name's link covers
+    the whole card; buttons and other links sit above it. -#}
+{% macro strip(covers) -%}
+<div class="strip" aria-hidden="true">
+  {%- for c in covers %}<img src="{{ c }}" alt="" loading="lazy" width="96" height="96">{% else %}<span class="strip-empty"></span>{% endfor -%}
+</div>
+{%- endmacro %}

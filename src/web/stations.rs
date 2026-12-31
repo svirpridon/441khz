@@ -355,8 +355,18 @@ pub async fn list(
     let conn = app.db()?;
     let all = stations(&conn, &user)?;
     let colls = super::lists::collections(&conn, &user)?;
+    let likes = super::strips::Likes::load(&conn, &user)?;
+    let mut strips = HashMap::new();
+    for s in &all {
+        let src: Vec<(i64, u32)> = s.sources.iter().map(|x| (x.collection, x.share)).collect();
+        strips.insert(
+            s.id.to_string(),
+            super::strips::station(&conn, &likes, s.id, &src)?,
+        );
+    }
     let ctx = minijinja::context! { section => "stations",
-        user => Serde(&user), stations => Serde(&all), collections => Serde(&colls), msg => f.msg, err => f.err,
+        user => Serde(&user), stations => Serde(&all), collections => Serde(&colls), strips => Serde(&strips),
+        msg => f.msg, err => f.err,
     };
     Ok(app.render("stations.html", ctx)?.into_response())
 }

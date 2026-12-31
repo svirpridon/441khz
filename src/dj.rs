@@ -260,11 +260,144 @@ impl<'a> Clear<'a> {
     }
 }
 
-/// splitmix64: plenty for shuffling songs, and seedable for tests.
+// ---------- a representative sample of albums (the cover strips on cards) ----------
+
+/// An album a card's cover strip could show.
+#[derive(Clone, Debug)]
+pub struct SampleAlbum {
+    pub key: String,
+    /// What the strip shows: the cover's URL.
+    pub cover: String,
+    pub artist: String,
+    pub year: Option<i32>,
+    /// Position (0 = top) of the station's collection it's in; 0 outside stations.
+    pub tier: usize,
+    /// 1 as is, 2 when the listener likes songs on it, 0 to leave it out.
+    pub weight: u64,
+}
+
+/// Up to `n` covers that show what a station or collection plays, picked the way the
+/// DJ picks songs: a collection by its share (an album counts in the highest one it's
+/// in), then an album from it by weight; no artist twice until every artist has had a
+/// turn, never an album twice, and a different decade from the last pick when there's
+/// one to choose.
+pub fn sample_albums(
+    shares: &[u32],
+    albums: Vec<SampleAlbum>,
+    n: usize,
+    rng: &mut Rng,
+) -> Vec<String> {
+    let mut best: HashMap<String, SampleAlbum> = HashMap::new();
+    for a in albums.into_iter().filter(|a| a.weight > 0) {
+        match best.get(&a.key) {
+            Some(b) if b.tier <= a.tier => {}
+            _ => {
+                best.insert(a.key.clone(), a);
+            }
+        }
+    }
+    let tiers = shares.len().max(1);
+    let mut pool: Vec<Vec<SampleAlbum>> = vec![Vec::new(); tiers];
+    let mut sorted: Vec<SampleAlbum> = best.into_values().collect();
+    sorted.sort_by(|a, b| a.key.cmp(&b.key)); // HashMap order isn't stable; picks must be
+    for a in sorted {
+        let t = a.tier.min(tiers - 1);
+        pool[t].push(a);
+    }
+    let decade = |a: &SampleAlbum| a.year.map(|y| y / 10);
+    let mut used: HashSet<String> = HashSet::new();
+    let mut last: Option<i32> = None;
+    let mut out = Vec::new();
+    while out.len() < n {
+        let live: Vec<usize> = (0..tiers).filter(|&i| !pool[i].is_empty()).collect();
+        if live.is_empty() {
+            break;
+        }
+        // Every artist left has had a turn: start a new round.
+        if pool
+            .iter()
+            .flatten()
+            .all(|a| used.contains(&artist_key(&a.artist)))
+        {
+            used.clear();
+        }
+        let fresh = |t: usize| {
+            pool[t]
+                .iter()
+                .any(|a| !used.contains(&artist_key(&a.artist)))
+        };
+        let weights: Vec<u64> = live
+            .iter()
+            .map(|&i| shares.get(i).copied().unwrap_or(1).max(1) as u64)
+            .collect();
+        let chosen = live[rng.weighted(&weights)];
+        // The chosen collection has only artists already shown: the next one that has more.
+        let Some(t) = std::iter::once(chosen)
+            .chain(live.iter().copied())
+            .find(|&t| fresh(t))
+        else {
+            break;
+        };
+        let ok: Vec<usize> = (0..pool[t].len())
+            .filter(|&i| !used.contains(&artist_key(&pool[t][i].artist)))
+            .collect();
+        let other_era: Vec<usize> = ok
+            .iter()
+            .copied()
+            .filter(|&i| last.is_none() || decade(&pool[t][i]) != last)
+            .collect();
+        let from = if other_era.is_empty() { ok } else { other_era };
+        let w: Vec<u64> = from.iter().map(|&i| pool[t][i].weight).collect();
+        let a = pool[t].swap_remove(from[rng.weighted(&w)]);
+        used.insert(artist_key(&a.artist));
+        last = decade(&a);
+        out.push(a.cover);
+    }
+    out
+}
+
+/// Covers in the order given (a playlist's albums by first appearance), skipping an
+/// artist already shown until every artist has had a turn; each album once.
+pub fn spaced_in_order(albums: &[(String, String, String)], n: usize) -> Vec<String> {
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut left: Vec<&(String, String, String)> = albums
+        .iter()
+        .filter(|(key, _, _)| seen.insert(key.as_str()))
+        .collect();
+    let mut out = Vec::new();
+    while out.len() < n && !left.is_empty() {
+        let mut used: HashSet<String> = HashSet::new();
+        let mut later = Vec::new();
+        for a in left {
+            if out.len() < n && used.insert(artist_key(&a.1)) {
+                out.push(a.2.clone());
+            } else {
+                later.push(a);
+            }
+        }
+        left = later;
+    }
+    out
+}
+
+/// A seed that stays the same all day for one card, and changes the next day.
+pub fn daily_seed(what: &str) -> u64 {
+    let day = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / 86_400);
+    // FNV-1a: stable across runs and builds, unlike the std hasher.
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in what.bytes().chain(day.to_le_bytes()) {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+/// splitmix64: plenty for shuffling songs, and seedable for tests and daily samples.
 pub struct Rng(u64);
 
 impl Rng {
-    #[cfg(test)]
     pub fn seeded(seed: u64) -> Self {
         Rng(seed)
     }
@@ -354,6 +487,95 @@ mod tests {
             }
         }
         v
+    }
+
+    fn album(key: &str, artist: &str, year: i32, tier: usize, weight: u64) -> SampleAlbum {
+        SampleAlbum {
+            key: key.into(),
+            cover: format!("c/{key}"),
+            artist: artist.into(),
+            year: Some(year),
+            tier,
+            weight,
+        }
+    }
+
+    #[test]
+    fn samples_space_artists_and_skip_muted() {
+        let mut v = Vec::new();
+        for a in 0..4 {
+            for b in 0..3 {
+                v.push(album(
+                    &format!("{a}-{b}"),
+                    &format!("Artist {a}"),
+                    1970 + b * 10,
+                    0,
+                    1,
+                ));
+            }
+        }
+        v.push(album("muted", "Artist 9", 1990, 0, 0));
+        let picks = sample_albums(&[100], v, 12, &mut Rng::seeded(3));
+        assert_eq!(picks.len(), 12, "every album but the muted one");
+        assert!(!picks.contains(&"c/muted".to_string()));
+        // The first four are four different artists.
+        let first: HashSet<char> = picks[..4]
+            .iter()
+            .map(|c| c.chars().nth(2).unwrap())
+            .collect();
+        assert_eq!(first.len(), 4, "{picks:?}");
+        let unique: HashSet<&String> = picks.iter().collect();
+        assert_eq!(unique.len(), picks.len(), "no album twice");
+    }
+
+    #[test]
+    fn samples_follow_shares_and_highest_collection() {
+        let mut v = Vec::new();
+        for i in 0..200 {
+            v.push(album(&format!("a{i}"), &format!("A{i}"), 1980, 0, 1));
+            v.push(album(&format!("b{i}"), &format!("B{i}"), 1980, 1, 1));
+        }
+        // In both: counts in the top one only, once.
+        v.push(album("a0", "A0", 1980, 1, 1));
+        let picks = sample_albums(&[75, 25], v, 100, &mut Rng::seeded(9));
+        let top = picks.iter().filter(|c| c.starts_with("c/a")).count();
+        assert!((60..90).contains(&top), "top collection got {top} of 100");
+    }
+
+    #[test]
+    fn samples_alternate_decades_and_are_stable() {
+        let v: Vec<SampleAlbum> = (0..10)
+            .map(|i| {
+                album(
+                    &format!("{i}"),
+                    &format!("Ar{i}"),
+                    if i % 2 == 0 { 1975 } else { 1995 },
+                    0,
+                    1,
+                )
+            })
+            .collect();
+        let a = sample_albums(&[1], v.clone(), 6, &mut Rng::seeded(5));
+        let b = sample_albums(&[1], v.clone(), 6, &mut Rng::seeded(5));
+        assert_eq!(a, b);
+        let decade = |c: &String| c[2..].parse::<usize>().unwrap() % 2;
+        for w in a.windows(2) {
+            assert_ne!(decade(&w[0]), decade(&w[1]), "{a:?}");
+        }
+    }
+
+    #[test]
+    fn playlist_strips_keep_order_and_space_artists() {
+        let s = |k: &str, a: &str| (k.to_string(), a.to_string(), format!("c/{k}"));
+        let v = vec![
+            s("1", "X"),
+            s("2", "X"),
+            s("1", "X"),
+            s("3", "Y"),
+            s("4", "Z"),
+        ];
+        assert_eq!(spaced_in_order(&v, 10), vec!["c/1", "c/3", "c/4", "c/2"]);
+        assert_eq!(spaced_in_order(&v, 2), vec!["c/1", "c/3"]);
     }
 
     fn tier_of(t: &str) -> char {

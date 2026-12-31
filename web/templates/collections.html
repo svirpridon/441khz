@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "card.html" import strip %}
 {% block title %}Collections · 441khz{% endblock %}
 {% block main %}
 <div class="bar"><h1>Collections <span class="count">{{ collections|length }}</span></h1></div>
@@ -7,16 +8,20 @@
   <label><input type="checkbox" name="public" value="1"> Public (anyone can edit)</label>
   <button type="submit" class="primary">Create</button>
 </form>
-<p class="hint">A collection is a chosen set of albums. Everyone can see and play every collection.
-  To fill one, open any album list (or another collection), press <strong>Select</strong>, tick albums and add them.</p>
-<ul class="colls">
+<p class="hint">To fill one, select albums in any album list (press Select, or hold a cover) and add them.</p>
+<ul class="lcards">
   {% for c in collections %}
-  <li><a href="/collection/{{ c.id }}"><strong>{{ c.name }}</strong></a>
-    <span class="count">{{ c.albums }} album{% if c.albums != 1 %}s{% endif %}</span>
-    {% set st = sorting[c.id|string] %}
-    {% if st %}<a href="/guide/{{ c.id }}" class="guide-link">{% if st.left + st.later %}{% if st.new %}{{ st.new }} new · {% endif %}{{ st.left + st.later }} to sort{% else %}guide: caught up{% endif %}</a>
-    {% elif c.editable %}<a href="/guide/{{ c.id }}" class="guide-link">start a guide</a>{% endif %}
-    <span class="owner">{% if c.mine %}yours{% elif not c.owner %}public{% else %}{{ c.owner }}'s{% endif %}</span></li>
+  <li class="lcard" data-tracks-url="/api/collection/{{ c.id }}/tracks" data-scope="{% if not c.main %}collection:{{ c.id }}{% endif %}">
+    <div class="lcard-head">
+      <a class="lcard-name" href="/collection/{{ c.id }}">{{ c.name }}</a>
+      <span class="lcard-facts">{% if c.mine %}yours{% elif not c.owner %}public{% else %}{{ c.owner }}'s{% endif %} · {{ c.albums }} album{% if c.albums != 1 %}s{% endif %}
+        {% set st = sorting[c.id|string] %}
+        {% if st %}· <a href="/guide/{{ c.id }}" class="guide-link">{% if st.left + st.later %}{% if st.new %}{{ st.new }} new · {% endif %}{{ st.left + st.later }} to sort{% else %}guide: caught up{% endif %}</a>
+        {% elif c.editable %}· <a href="/guide/{{ c.id }}" class="guide-link">start a guide</a>{% endif %}</span>
+      <button type="button" class="small lcard-play" data-act="play-url" aria-label="Play {{ c.name }}">&#9654; Play</button>
+    </div>
+    {{ strip(strips[c.id|string]) }}
+  </li>
   {% else %}
   <li class="empty">No collections yet.</li>
   {% endfor %}

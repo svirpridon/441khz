@@ -1,14 +1,19 @@
 {% extends "base.html" %}
+{% from "card.html" import strip %}
 {% block title %}Playlists · 441khz{% endblock %}
 {% block main %}
 <div class="bar"><h1>Playlists <span class="count">{{ playlists|length }}</span></h1></div>
-<p class="hint">Make one from the player: queue tracks, open <strong>Queue</strong>, then <strong>Save as playlist</strong>.
-  Or use “Add to playlist” on an album. Playlists are M3U8 files in the library's <code>playlists/</code> folder, so other players can read them.</p>
-<ul class="colls">
+<p class="hint">Make one from the player's <strong>Queue</strong> (Save as playlist), or with “Add to playlist” on an album.</p>
+<ul class="lcards">
   {% for p in playlists %}
-  <li><a href="/playlist/{{ p.owner|q }}/{{ p.name|q }}"><strong>{{ p.name }}</strong></a>
-    <span class="count">{{ p.tracks }} track{% if p.tracks != 1 %}s{% endif %}</span>
-    <span class="owner">{% if p.mine %}yours{% else %}{{ p.owner }}'s{% endif %}</span></li>
+  <li class="lcard" data-tracks-url="/api/playlist/{{ p.owner|q }}/{{ p.name|q }}">
+    <div class="lcard-head">
+      <a class="lcard-name" href="/playlist/{{ p.owner|q }}/{{ p.name|q }}">{{ p.name }}</a>
+      <span class="lcard-facts">{% if p.mine %}yours{% else %}{{ p.owner }}'s{% endif %} · {{ p.tracks }} track{% if p.tracks != 1 %}s{% endif %}</span>
+      <button type="button" class="small lcard-play" data-act="play-url" aria-label="Play {{ p.name }}">&#9654; Play</button>
+    </div>
+    {{ strip(p.strip) }}
+  </li>
   {% else %}
   <li class="empty">No playlists yet.</li>
   {% endfor %}

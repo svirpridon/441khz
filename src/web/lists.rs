@@ -132,7 +132,15 @@ pub async fn list(State(app): State<Shared>, user: User) -> Result<Response, App
             sorting.insert(c.id.to_string(), n);
         }
     }
-    let ctx = minijinja::context! { section => "collections", user => Serde(&user), collections => Serde(&colls), sorting => Serde(&sorting) };
+    let likes = super::strips::Likes::load(&conn, &user)?;
+    let mut strips = std::collections::HashMap::new();
+    for c in &colls {
+        strips.insert(
+            c.id.to_string(),
+            super::strips::collection(&conn, &likes, c.id, c.main)?,
+        );
+    }
+    let ctx = minijinja::context! { section => "collections", user => Serde(&user), collections => Serde(&colls), sorting => Serde(&sorting), strips => Serde(&strips) };
     Ok(app.render("collections.html", ctx)?.into_response())
 }
 
@@ -344,21 +352,29 @@ struct PlaylistCard {
     name: String,
     tracks: usize,
     mine: bool,
+    strip: Vec<String>,
 }
 
 pub async fn playlists(State(app): State<Shared>, user: User) -> Result<Response, AppError> {
     let lib = &app.cfg.library;
+    let conn = app.db()?;
     let mut cards = Vec::new();
     for owner in playlist::owners(lib)? {
         for name in playlist::list(lib, &owner)? {
-            let tracks = playlist::read(lib, &owner, &name)
-                .map(|e| e.len())
-                .unwrap_or(0);
+            let entries = playlist::read(lib, &owner, &name).unwrap_or_default();
+            let items: Vec<Item> = entries
+                .iter()
+                .map(|e| resolve(&conn, e))
+                .collect::<anyhow::Result<Vec<_>>>()?
+                .into_iter()
+                .flatten()
+                .collect();
             cards.push(PlaylistCard {
                 mine: owner == user.name,
                 owner: owner.clone(),
                 name,
-                tracks,
+                tracks: entries.len(),
+                strip: super::strips::playlist(&conn, &items)?,
             });
         }
     }
@@ -384,6 +400,26 @@ pub fn resolve(conn: &Connection, e: &Entry) -> anyhow::Result<Option<Item>> {
             item,
         )
         .optional()?)
+}
+
+/// A playlist's tracks for the player (Play on its card).
+pub async fn playlist_tracks(
+    State(app): State<Shared>,
+    _user: User,
+    Path((owner, name)): Path<(String, String)>,
+) -> Result<Response, AppError> {
+    let Ok(entries) = playlist::read(&app.cfg.library, &owner, &name) else {
+        return Ok(not_found());
+    };
+    let conn = app.db()?;
+    let items: Vec<Item> = entries
+        .iter()
+        .map(|e| resolve(&conn, e))
+        .collect::<anyhow::Result<Vec<_>>>()?
+        .into_iter()
+        .flatten()
+        .collect();
+    Ok(Json(items).into_response())
 }
 
 #[derive(Serialize)]
