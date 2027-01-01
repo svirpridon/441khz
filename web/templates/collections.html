@@ -1,13 +1,10 @@
 {% extends "base.html" %}
-{% from "card.html" import strip, add_button, search_box, hits_line, where %}
+{% from "card.html" import strip, new_card, search_here, hits_line, where %}
 {% block title %}Collections · 441khz{% endblock %}
 {% block main %}
 {% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
 {% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
-<div class="listbar">
-  {{ add_button("new-coll", "New collection") }}
-  {{ search_box("/collections", q, "Search collections: artists, albums, tracks") }}
-</div>
+{{ search_here("/collections", "collections", q) }}
 <dialog id="new-coll" class="dlg">
   <form method="post" action="/collections">
     <h2>New collection</h2>
@@ -26,7 +23,7 @@
     <div class="dlg-actions"><button type="button" data-close>Cancel</button><button type="submit" class="primary">Create</button></div>
   </form>
 </dialog>
-<ul class="lcards" id="cards">
+<ul class="lcards">
   {% for c in collections if not q or q|lower in c.name|lower or hits[c.id|string] %}
   <li class="lcard" data-tracks-url="/api/collection/{{ c.id }}/tracks" data-scope="{% if not c.main %}collection:{{ c.id }}{% endif %}">
     <div class="lcard-head">
@@ -41,7 +38,8 @@
     {{ strip(strips[c.id|string]) }}
   </li>
   {% else %}
-  <li class="empty">{% if q %}No collection’s name, artists, albums or tracks match “{{ q }}”.{% else %}No collections yet.{% endif %}</li>
+  {% if q %}<li class="empty">No collection’s name, artists, albums or tracks match “{{ q }}”.</li>{% endif %}
   {% endfor %}
+  {% if not q %}{{ new_card("new-coll", "New collection") }}{% endif %}
 </ul>
 {% endblock %}

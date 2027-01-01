@@ -664,7 +664,7 @@
   // The header stays put while pages swap in (only <main> changes): mark the tab,
   // menu item and menu of the page now showing.
   function markSection() {
-    const sec = document.getElementById("main")?.dataset.section || "";
+    const sec = $("section")?.dataset.is || "";
     document.querySelectorAll("header [data-section]").forEach((a) => {
       if (a.dataset.section === sec) a.setAttribute("aria-current", "page");
       else a.removeAttribute("aria-current");
@@ -674,13 +674,53 @@
       else m.removeAttribute("aria-current");
     });
   }
-  // The gear's counts and dot: taken from each page as it loads, but put in place only once
-  // the page is in: the link that was clicked may be in the gear, and htmx still needs it.
+  // The header's search box looks through what the page is about: its [data-search] (the
+  // page then follows as you type), or else its section's list, or the catalog, on Enter.
+  const searchForm = $("search"), searchBox = searchForm.elements.q;
+  const LISTS = { stations: "/stations", collections: "/collections", playlists: "/playlists" };
+  const noKeys = matchMedia("(hover: none)").matches;
+  let searchAt = {}, searchTimer;
+  function syncSearch(moved) {
+    const here = $("main")?.querySelector("[data-search]"), sec = $("section")?.dataset.is;
+    const was = searchAt.to;
+    searchAt = here ? { to: here.dataset.search, what: here.dataset.what, q: here.dataset.q, live: true }
+      : LISTS[sec] ? { to: LISTS[sec], what: sec, q: "" } : { to: "/catalog", what: "the catalog", q: "" };
+    searchBox.placeholder = (noKeys ? "Search " : "[/] to search ") + searchAt.what;
+    searchBox.setAttribute("aria-label", `Search ${searchAt.what}`);
+    // Not under someone's typing: what they've typed since is newer than this page.
+    if (moved || was !== searchAt.to || document.activeElement !== searchBox) searchBox.value = searchAt.q;
+  }
+  function search() {
+    clearTimeout(searchTimer);
+    const q = searchBox.value.trim(), here = location.pathname === searchAt.to;
+    if (!q && !here) return;
+    searchForm.removeAttribute(here ? "hx-push-url" : "hx-replace-url");
+    searchForm.setAttribute(here ? "hx-replace-url" : "hx-push-url", "true");
+    htmx.ajax("GET", searchAt.to + (q ? "?q=" + encodeURIComponent(q) : ""),
+      { source: searchForm, target: "#main", select: "#main", swap: "outerHTML show:window:top" });
+  }
+  searchForm.addEventListener("submit", (e) => { e.preventDefault(); search(); });
+  searchBox.addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    if (searchAt.live) searchTimer = setTimeout(search, 200);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+    if (e.target.closest("input:not([type=checkbox], [type=radio], [type=range]), textarea, select, [contenteditable]") || document.querySelector("dialog[open]")) return;
+    e.preventDefault();
+    searchBox.focus();
+    searchBox.select();
+  });
+  document.body.addEventListener("htmx:beforeRequest", (e) => { if (e.detail.elt !== searchForm) clearTimeout(searchTimer); });
+  document.body.addEventListener("htmx:afterSettle", () => syncSearch(false));
+  document.body.addEventListener("htmx:historyRestore", () => { markSection(); syncSearch(true); });
+  syncSearch(true);
+  // The gear's dot: taken from each page as it loads.
   let newGear = null;
   document.body.addEventListener("htmx:beforeSwap", (e) => {
     const html = e.detail.target.id === "main" && e.detail.serverResponse;
-    const at = html ? html.indexOf('<details class="menu" id="gear">') : -1;
-    if (at >= 0) newGear = html.slice(at, html.indexOf("</details>", at) + 10);
+    const at = html ? html.indexOf('<a id="gear"') : -1;
+    if (at >= 0) newGear = html.slice(at, html.indexOf("</a>", at) + 4);
   });
   document.body.addEventListener("htmx:afterSettle", () => {
     const gear = $("gear");
@@ -689,7 +729,6 @@
     t.innerHTML = newGear;
     newGear = null;
     gear.replaceChildren(...t.content.firstElementChild.childNodes);
-    htmx.process(gear);
   });
   document.body.addEventListener("htmx:afterSettle", markSection);
   // Re-mark the playing track after htmx swaps in a new page.

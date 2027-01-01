@@ -1,24 +1,13 @@
 {% extends "base.html" %}
 {% block title %}History · 441khz{% endblock %}
 {% block main %}
+<p class="crumb"><a href="/maintenance">Maintenance</a></p>
 {% set page = "recent" %}{% include "listen_nav.html" %}
 <div class="bar"><h1>Recently played</h1></div>
 <p class="hint">What you played, newest first: in the web player, and on Sonos (marked). Moving on with more than 10 s left is a skip;
   ⏮ after 10 s restarts the song; ⏮ in the first 10 s goes back, and the song you go back to counts as a “return”.
   Choosing something else to play, pausing, seeking and removing from the queue aren't judgements and aren't counted.
   On Sonos, skipping with more than 10 s left is a skip and reaching the end is a play.</p>
-<ul class="history">
-  {% for p in plays %}
-  <li>
-    <time datetime="{{ p.at }}" data-local>{{ p.at[:16]|replace("T", " ") }}</time>
-    <span class="h-track"><strong>{{ p.title or "(untitled)" }}</strong>{% if p.artist %} — {{ p.artist }}{% endif %}
-      {% if p.album_key %}<a class="h-album" href="/album/{{ p.album_key }}">{{ p.album or "album" }}</a>{% endif %}</span>
-    <span class="h-out">{% if p.sonos %}<span class="tag" title="Played on Sonos">Sonos</span> {% endif %}{% if p.returned %}<span class="tag good" title="You went back to hear this again">returned</span> {% endif %}
-      {% for o in p.outcome %}<span class="tag {{ o.mood }}">{{ o.text }}</span> {% else %}<span class="tag">started</span>{% endfor %}</span>
-  </li>
-  {% else %}
-  <li class="empty">Nothing yet. Play something; it shows up here.</li>
-  {% endfor %}
-</ul>
+{% include "plays.html" %}
 {% if next %}<p><a href="/history?before={{ next|q }}">Older</a></p>{% endif %}
 {% endblock %}

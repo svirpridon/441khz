@@ -4,27 +4,19 @@ use super::auth::{User, set_password};
 use super::library::encode;
 use super::{AppError, Shared};
 use axum::Form;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
-use minijinja::value::Serde;
-use rusqlite::params;
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize)]
-struct Account {
+pub(super) struct Account {
     id: i64,
     name: String,
     admin: bool,
-    created_at: String,
     last_seen: Option<String>,
     me: bool,
-}
-
-#[derive(Deserialize)]
-pub struct Flash {
-    msg: Option<String>,
-    err: Option<String>,
 }
 
 fn forbidden() -> Response {
@@ -36,30 +28,26 @@ fn back(msg: Result<String, String>) -> Response {
         Ok(m) => format!("msg={}", encode(&m)),
         Err(e) => format!("err={}", encode(&e)),
     };
-    Redirect::to(&format!("/users?{q}")).into_response()
+    Redirect::to(&format!("/maintenance?{q}")).into_response()
 }
 
-pub async fn list(
-    State(app): State<Shared>,
-    user: User,
-    Query(f): Query<Flash>,
-) -> Result<Response, AppError> {
-    if !user.admin {
-        return Ok(forbidden());
-    }
-    let conn = app.db()?;
-    let accounts: Vec<Account> = conn
-        .prepare(
-            "SELECT u.id, u.name, u.admin, u.created_at, (SELECT max(last_seen) FROM session s WHERE s.user_id = u.id)
-             FROM user u ORDER BY lower(u.name)",
-        )?
-        .query_map([], |r| {
-            let id: i64 = r.get(0)?;
-            Ok(Account { id, name: r.get(1)?, admin: r.get(2)?, created_at: r.get(3)?, last_seen: r.get(4)?, me: id == user.id })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    let ctx = minijinja::context! { user => Serde(&user), accounts => Serde(&accounts), msg => f.msg, err => f.err, section => "maintenance" };
-    Ok(app.render("users.html", ctx)?.into_response())
+/// Everyone with an account, for Maintenance.
+pub(super) fn accounts(conn: &Connection, user: &User) -> rusqlite::Result<Vec<Account>> {
+    conn.prepare(
+        "SELECT u.id, u.name, u.admin, (SELECT max(last_seen) FROM session s WHERE s.user_id = u.id)
+         FROM user u ORDER BY lower(u.name)",
+    )?
+    .query_map([], |r| {
+        let id: i64 = r.get(0)?;
+        Ok(Account {
+            id,
+            name: r.get(1)?,
+            admin: r.get(2)?,
+            last_seen: r.get(3)?,
+            me: id == user.id,
+        })
+    })?
+    .collect()
 }
 
 #[derive(Deserialize)]

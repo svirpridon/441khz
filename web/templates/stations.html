@@ -1,13 +1,10 @@
 {% extends "base.html" %}
-{% from "card.html" import strip, add_button, where %}
+{% from "card.html" import strip, new_card, search_here, hits_line, where %}
 {% block title %}Stations · 441khz{% endblock %}
 {% block main %}
 {% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
 {% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
-<div class="listbar">
-  {{ add_button("new-station", "New station") }}
-  <span class="hint">A DJ playing from your collections: 👍 songs more often, 👎 never.</span>
-</div>
+{{ search_here("/stations", "stations", q) }}
 <dialog id="new-station" class="dlg">
   <form method="post" action="/stations">
     <h2>New station</h2>
@@ -21,17 +18,19 @@
   </form>
 </dialog>
 <ul class="lcards">
-  {% for s in stations %}
+  {% for s in stations if not q or s.id in named or hits[s.id|string] %}
   <li class="lcard">
     <div class="lcard-head">
       <a class="lcard-name" href="/stations/{{ s.id }}">{{ s.name }}</a>
       <span class="lcard-facts">{% if s.mine %}yours{% else %}{{ s.owner }}'s{% endif %} · {% for src in s.sources %}{{ src.name }}{% if not loop.last %}, {% endif %}{% else %}no collections yet{% endfor %}</span>
+      {% if hits[s.id|string] %}{{ hits_line(hits[s.id|string]) }}{% endif %}
       <span class="split lcard-play"><button type="button" class="small" data-act="dj" data-station="{{ s.id }}" aria-label="Play {{ s.name }}">&#9654; Play</button>{{ where(s.name) }}</span>
     </div>
     {{ strip(strips[s.id|string]) }}
   </li>
   {% else %}
-  <li class="empty">No stations yet.</li>
+  {% if q %}<li class="empty">No station’s name, collections, artists, albums or tracks match “{{ q }}”.</li>{% endif %}
   {% endfor %}
+  {% if not q %}{{ new_card("new-station", "New station") }}{% endif %}
 </ul>
 {% endblock %}

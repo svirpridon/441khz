@@ -422,6 +422,7 @@ pub async fn cover(
     State(app): State<Shared>,
     user: User,
     Path(key): Path<String>,
+    headers: axum::http::HeaderMap,
     mut form: Multipart,
 ) -> Result<Response, AppError> {
     if let Some(r) = admin_only(&user) {
@@ -443,7 +444,7 @@ pub async fn cover(
     }
     let done = |r: Result<String, String>| {
         if to_cards {
-            super::covers::back(r)
+            super::covers::back(&headers, Some(&key), r)
         } else {
             back(&key, r)
         }

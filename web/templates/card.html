@@ -7,9 +7,10 @@
 </div>
 {%- endmacro %}
 
-{#- A round + that opens the dialog `id` (player.js opens <dialog>s). -#}
-{% macro add_button(id, label) -%}
-<button type="button" class="add-btn" data-dialog="{{ id }}" aria-label="{{ label }}" title="{{ label }}"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
+{#- A ghost card at the end of a list, for making a new one: opens the dialog `id`
+    (player.js opens <dialog>s). -#}
+{% macro new_card(id, label) -%}
+<li class="lcard ghost"><button type="button" data-dialog="{{ id }}"><span class="add-btn"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></span> {{ label }}</button></li>
 {%- endmacro %}
 
 {#- The ▾ beside a Play button: play it in this browser or on a Sonos group (player.js).
@@ -19,13 +20,10 @@
 <button type="button" class="where" data-where data-title="{{ title }}" aria-haspopup="menu" aria-expanded="false" aria-label="Choose where to play {{ title }}" title="Play on…"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 {%- endmacro %}
 
-{#- A search box for a listing: the cards (#cards) filter as you type, to the lists
-    whose name matches or that hold a match; the page stays put. -#}
-{% macro search_box(action, q, label) -%}
-<form method="get" action="{{ action }}" class="page-search" role="search"
-      hx-get="{{ action }}" hx-trigger="submit, input delay:200ms, search" hx-target="#cards" hx-select="#cards" hx-swap="outerHTML" hx-replace-url="true" hx-sync="this:replace">
-  <input type="search" name="q" value="{{ q or '' }}" placeholder="{{ label }}" aria-label="{{ label }}" autocomplete="off">
-</form>
+{#- What the header's search box looks through on this page: results are at `to`?q=. The
+    page follows as you type; pages without this search their section's list on Enter. -#}
+{% macro search_here(to, what, q) -%}
+<span data-search="{{ to }}" data-what="{{ what }}" data-q="{{ q or '' }}" hidden></span>
 {%- endmacro %}
 
 {#- What in a list matched the search (find::Hits). -#}

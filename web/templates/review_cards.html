@@ -2,19 +2,26 @@
 {% block title %}Review · 441khz{% endblock %}
 {% block main %}
 <div class="guide" id="cards">
+  <p class="crumb"><a href="/maintenance">Maintenance</a></p>
   <h1 class="visually-hidden">Review</h1>
+  {% if kinds %}
+  <nav class="codes" aria-label="Show">
+    <a href="/review" class="code"{% if not kind %} aria-current="true"{% endif %}>all <span class="count">{{ counts.left + counts.later }}</span></a>
+    {% for k in kinds %}<a href="/review?kind={{ k.kind }}" class="code {% if k.question %}blocking{% else %}advisory{% endif %}"{% if k.kind == kind %} aria-current="true"{% endif %}{% if k.about %} title="{{ k.about }}"{% endif %}>{{ k.label }} <span class="count">{{ k.cards }}</span></a>{% endfor %}
+  </nav>
+  {% endif %}
   {# What just happened: a corner toast that fades by itself. Errors stay on the page. #}
   {% if msg %}<div class="flash-toast" role="status">{{ msg }}</div>{% endif %}
   {% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
 
   {% if not card %}
-  <p class="empty">All caught up: nothing is waiting. Proposals made through MCP, and covers a search finds (Maintenance), show up here.</p>
+  <p class="empty">{% if kinds %}None of these left. <a href="/review">Show everything that's waiting</a>.{% else %}All caught up: nothing is waiting. What an import flags, covers a search finds and fixes Claude suggests show up here.{% endif %}</p>
   {% else %}
   <article class="g-album">
     {% if card.thumb %}<img src="{{ card.thumb }}" alt="Cover of {{ card.title }}" class="g-cover">{% else %}<div class="g-cover nocover" aria-hidden="true">?</div>{% endif %}
     <div class="g-info">
-      <h2>{% if card.later %}<span class="badge">Put off</span> {% endif %}<a href="/album/{{ card.key }}">{{ card.title or "(untitled)" }}</a></h2>
-      <p class="artist">{{ card.artist }}{% if card.date %}<span class="meta"> · {{ card.date[:4] }}</span>{% endif %}<span class="meta"> · {% if card.matched %}matched to MusicBrainz{% else %}not matched to MusicBrainz{% endif %}</span></p>
+      <h2>{% if card.later %}<span class="badge">Put off</span> {% endif %}{% if card.key[:5] == "disc:" %}<a href="/review/{{ card.flagged[0].disc }}">{{ card.title or "(untitled)" }}</a>{% else %}<a href="/album/{{ card.key }}">{{ card.title or "(untitled)" }}</a>{% endif %}</h2>
+      <p class="artist">{{ card.artist }}{% if card.date %}<span class="meta"> · {{ card.date[:4] }}</span>{% endif %}<span class="meta"> · {% if card.key[:5] == "disc:" %}not in the library yet{% elif card.matched %}matched to MusicBrainz{% else %}not matched to MusicBrainz{% endif %}</span></p>
 
       {% for p in card.proposals %}
       <section class="proposal p-{{ p.kind }}">
@@ -50,6 +57,34 @@
         <form method="post" action="/review/proposal/{{ p.id }}" class="p-actions" hx-disabled-elt="find button">
           <button type="submit" name="action" value="accept" class="primary"{% if loop.first %} data-key="y" title="Keyboard shortcut: Y"{% endif %}>{% if p.kind == "note" %}Done{% else %}Approve{% endif %}{% if loop.first %} <kbd>Y</kbd>{% endif %}</button>
           {% if p.kind != "note" %}<button type="submit" name="action" value="reject"{% if loop.first %} data-key="x" title="Keyboard shortcut: X"{% endif %}>Reject{% if loop.first %} <kbd>X</kbd>{% endif %}</button>{% endif %}
+        </form>
+      </section>
+      {% endfor %}
+
+      {# What the import asked about a disc: pick the release, or keep its own tags. #}
+      {% for d in card.flagged if d.questions %}
+      {% set first = loop.first %}
+      <section class="proposal p-flag">
+        {% for f in d.questions %}<h3>{{ f.code }}</h3>
+        <p class="hint">{{ f.about }}</p>
+        {% if f.detail %}<p class="p-reason">{{ f.detail }}</p>{% endif %}{% endfor %}
+        <p class="hint">{{ d.folder }} · <a href="/review/{{ d.disc }}">Compare tracks and files</a></p>
+        {% for c in d.candidates %}
+        <form method="post" action="/review/{{ d.disc }}/match" class="p-cand" hx-disabled-elt="find button">
+          <input type="hidden" name="card" value="{{ card.key }}"><input type="hidden" name="release" value="{{ c.release_id }}"><input type="hidden" name="medium" value="{{ c.medium }}">
+          <button type="submit" class="small"{% if first and not card.choices %} data-key="{{ loop.index }}"{% endif %}>Use this{% if first and not card.choices %} <kbd>{{ loop.index }}</kbd>{% endif %}</button>
+          <span><a href="https://musicbrainz.org/release/{{ c.release_id }}" target="_blank" rel="noopener">{{ c.title }}</a> · {{ c.artist }}
+            <span class="hint">{% for x in [c.date, c.country, c.format] %}{% if x %} · {{ x }}{% endif %}{% endfor %}{% if c.exact %} · Disc ID matches{% endif %}{% if c.score is not none %} · tags {{ (c.score * 100)|round|int }}%{% endif %}{% if c.max_diff_ms is not none %} · lengths within {{ (c.max_diff_ms / 1000)|round(1) }} s{% endif %}</span></span>
+        </form>
+        {% endfor %}
+        <form method="post" action="/review/{{ d.disc }}/match" class="p-paste" hx-disabled-elt="find button">
+          <input type="hidden" name="card" value="{{ card.key }}">
+          <input name="release" required placeholder="{% if d.candidates %}Another{% else %}A{% endif %} MusicBrainz release: URL or ID" aria-label="MusicBrainz release URL or ID"> <button type="submit" class="small">Use it</button>
+          <a href="https://musicbrainz.org/search?query={{ (card.title ~ ' ' ~ card.artist)|q }}&amp;type=release" target="_blank" rel="noopener">Search MusicBrainz</a>
+        </form>
+        <form method="post" action="/review/{{ d.disc }}/keep" class="p-actions" hx-disabled-elt="find button">
+          <input type="hidden" name="card" value="{{ card.key }}">
+          <button type="submit"{% if first %} data-key="k"{% endif %} title="The tags in the files are right; stop asking">Keep my tags{% if first %} <kbd>K</kbd>{% endif %}</button>
         </form>
       </section>
       {% endfor %}
@@ -95,6 +130,20 @@
       </section>
       {% endif %}
 
+      {# For information: closed together. #}
+      {% set ns = namespace(notes=false) %}
+      {% for d in card.flagged if d.notes %}{% set ns.notes = true %}{% endfor %}
+      {% if ns.notes %}
+      <section class="proposal p-notes">
+        {% for d in card.flagged %}{% for f in d.notes %}<p><strong>{{ f.code }}</strong>: {{ f.detail or f.about }}</p>{% endfor %}{% endfor %}
+        <form method="post" action="/review/flags/close" class="p-actions">
+          <input type="hidden" name="album" value="{{ card.key }}">
+          <button type="submit" data-key="c" title="Nothing to do about {% if card.flagged|length > 1 %}these{% else %}this{% endif %}. Keyboard shortcut: C">Close <kbd>C</kbd></button>
+          {% if card.key[:5] != "disc:" %}<a href="/edit/{{ card.key }}">Edit tags &amp; cover</a>{% endif %}
+        </form>
+      </section>
+      {% endif %}
+
       <form method="post" action="/review/cards/later" class="g-decide">
         <input type="hidden" name="album" value="{{ card.key }}">
         <button type="submit" data-key="l" title="Ask again after everything else. Keyboard shortcut: L">Later <kbd>L</kbd></button>
@@ -117,7 +166,7 @@
     u.searchParams.delete("msg"); u.searchParams.delete("err");
     history.replaceState(history.state, "", u);
   }
-  // Y / X / L / 1–9 click the buttons marked data-key (a space-separated list). One listener per session.
+  // Y / X / K / C / L / 1–9 click the buttons marked data-key (a space-separated list). One listener per session.
   if (!window.__khzCardKeys) {
     window.__khzCardKeys = true;
     document.addEventListener("keydown", (e) => {

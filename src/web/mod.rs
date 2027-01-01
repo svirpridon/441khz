@@ -10,6 +10,7 @@ mod gateway;
 mod guide;
 mod library;
 mod lists;
+mod maintenance;
 mod mcp;
 mod oidc;
 mod previews;
@@ -87,7 +88,7 @@ impl App {
 pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
     db::open(&cfg.db_path())?; // apply migrations once, up front
     let mut env = templates()?;
-    // The gear menu's "To sort" list, looked up when a page renders.
+    // Collections to sort, for the gear's dot, looked up when a page renders.
     let db_path = cfg.db_path();
     env.add_function("guides_waiting", move |user: i64| -> minijinja::Value {
         let list = db::connect(&db_path).ok().and_then(|c| {
@@ -108,12 +109,12 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         });
         minijinja::Value::from(minijinja::value::Serde(list.unwrap_or_default()))
     });
-    // The gear menu's count of Review cards waiting (admins only ask).
+    // Review cards newly offered, for the gear's dot (admins only ask).
     let db_path = cfg.db_path();
-    env.add_function("review_waiting", move || -> i64 {
+    env.add_function("review_offered", move || -> i64 {
         db::connect(&db_path)
             .ok()
-            .and_then(|c| covers::waiting(&c).ok())
+            .and_then(|c| covers::offered(&c).ok())
             .unwrap_or(0)
     });
     let sign_key = signed::load_key(&cfg.data)?;
@@ -162,7 +163,10 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/stations", get(stations::list).post(stations::create))
         .route("/stations/{id}", get(stations::page).post(stations::manage))
         .route("/api/dj", post(stations::dj))
-        .route("/playlists", get(lists::playlists))
+        .route(
+            "/playlists",
+            get(lists::playlists).post(lists::create_playlist),
+        )
         .route(
             "/playlist/{owner}/{name}",
             get(lists::playlist_page).post(lists::playlist_edit),
@@ -177,8 +181,8 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/api/split/{*file}", post(split::save))
         .route("/api/envelope/{*file}", get(split::envelope))
         .route("/review", get(covers::page))
-        .route("/review/flags", get(review::list))
-        .route("/maintenance", get(covers::maintenance))
+        .route("/review/flags/close", post(covers::close_notes))
+        .route("/maintenance", get(maintenance::page))
         .route("/review/proposal/{id}", post(covers::decide))
         .route("/review/cards/later", post(covers::later))
         .route("/review/image/{id}", get(previews::get))
@@ -197,7 +201,7 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/history", get(events::history))
         .route("/history/stats", get(stats::page))
         .route("/api/export", get(stats::download))
-        .route("/users", get(users::list).post(users::create))
+        .route("/users", post(users::create))
         .route("/users/{id}", post(users::manage))
         .route("/smapi", get(smapi::get).post(smapi::post))
         .route(
@@ -303,7 +307,6 @@ fn templates() -> Result<Environment<'static>> {
         "album.html",
         "artists.html",
         "genres.html",
-        "review.html",
         "review_disc.html",
         "review_cards.html",
         "maintenance.html",
@@ -314,6 +317,7 @@ fn templates() -> Result<Environment<'static>> {
         "playlist.html",
         "guide.html",
         "users.html",
+        "plays.html",
         "history.html",
         "rate.html",
         "scopenav.html",

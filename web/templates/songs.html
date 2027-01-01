@@ -10,7 +10,7 @@
 <h1 class="coll-title" title="{% if coll.owner %}{{ coll.owner }}'s collection{% else %}Public: anyone can edit it{% endif %}">{{ coll.name }}</h1>
 {% include "collforms.html" %}
 {% set page = "songs" %}
-{% set search_label = (coll.name ~ ", or find songs to add") if coll.editable else coll.name %}
+{% set search_label = (coll.name ~ " or add songs") if coll.editable else coll.name %}
 {% set count_label = total ~ (" song" if total == 1 else " songs") ~ (" found" if q else "") %}
 {% include "scopenav.html" %}
 {% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}

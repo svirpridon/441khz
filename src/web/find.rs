@@ -192,17 +192,36 @@ impl Gather {
 /// For each collection holding something that matches `q` (an artist, an album or a track
 /// it plays), what matched.
 pub fn in_collections(conn: &Connection, q: &str) -> rusqlite::Result<HashMap<i64, Hits>> {
+    in_lists(
+        conn,
+        q,
+        "SELECT collection_id AS list, track_id FROM collection_track",
+    )
+}
+
+/// The same for stations: what's in their collections.
+pub fn in_stations(conn: &Connection, q: &str) -> rusqlite::Result<HashMap<i64, Hits>> {
+    in_lists(
+        conn,
+        q,
+        "SELECT ss.station_id AS list, ct.track_id FROM station_source ss
+         JOIN collection_track ct ON ct.collection_id = ss.collection_id",
+    )
+}
+
+/// `lists`: SQL giving each list's tracks (`list`, `track_id`).
+fn in_lists(conn: &Connection, q: &str, lists: &str) -> rusqlite::Result<HashMap<i64, Hits>> {
     let q = q.trim().to_lowercase();
     let mut by: HashMap<i64, Gather> = HashMap::new();
     if q.is_empty() {
         return Ok(HashMap::new());
     }
-    let mut stmt = conn.prepare(
-        "SELECT ct.collection_id, coalesce(d.albumartist, ''), coalesce(d.album, ''), coalesce(t.title, ''), coalesce(t.artist, '')
-         FROM collection_track ct JOIN track t ON t.id = ct.track_id JOIN disc d ON d.folder = t.folder
+    let mut stmt = conn.prepare(&format!(
+        "SELECT ct.list, coalesce(d.albumartist, ''), coalesce(d.album, ''), coalesce(t.title, ''), coalesce(t.artist, '')
+         FROM ({lists}) ct JOIN track t ON t.id = ct.track_id JOIN disc d ON d.folder = t.folder
          WHERE instr(lower(d.albumartist), ?1) > 0 OR instr(lower(d.album), ?1) > 0
-            OR instr(lower(t.title), ?1) > 0 OR instr(lower(t.artist), ?1) > 0",
-    )?;
+            OR instr(lower(t.title), ?1) > 0 OR instr(lower(t.artist), ?1) > 0"
+    ))?;
     let mut rows = stmt.query([&q])?;
     while let Some(r) = rows.next()? {
         let (artist, track_artist): (String, String) = (r.get(1)?, r.get(4)?);

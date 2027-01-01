@@ -138,7 +138,7 @@ pub async fn post(
 
 /// One time a track was played, with what happened to it.
 #[derive(Serialize)]
-struct Play {
+pub(super) struct Play {
     track: String,
     title: String,
     artist: String,
@@ -189,27 +189,38 @@ pub async fn history(
         .before
         .filter(|b| looks_like_time(b))
         .unwrap_or_else(|| "9999".into());
+    let (plays, next) = plays(&conn, user.id, &before, PAGE)?;
+    let ctx = minijinja::context! { section => "history", user => Serde(&user), plays => Serde(&plays), next => next };
+    Ok(app.render("history.html", ctx)?.into_response())
+}
+
+/// Someone's last `limit` plays before a time, newest first, and where the next page starts.
+pub(super) fn plays(
+    conn: &Connection,
+    user: i64,
+    before: &str,
+    limit: usize,
+) -> anyhow::Result<(Vec<Play>, Option<String>)> {
     // Newest starts first; then everything that happened to those plays.
     let starts: Vec<String> = conn
         .prepare("SELECT at FROM event WHERE user_id = ? AND kind = 'start' AND at < ? ORDER BY at DESC LIMIT ?")?
-        .query_map(params![user.id, before, PAGE as i64 + 1], |r| r.get(0))?
+        .query_map(params![user, before, limit as i64 + 1], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    let more = starts.len() > PAGE;
-    let oldest = starts.iter().take(PAGE).next_back().cloned();
+    let more = starts.len() > limit;
+    let oldest = starts.iter().take(limit).next_back().cloned();
     let rows: Vec<Row> = match &oldest {
         None => Vec::new(),
         Some(from) => conn
             .prepare("SELECT kind, track_id, position_s, at, context, source FROM event WHERE user_id = ? AND at >= ? AND at < ? ORDER BY at, rowid")?
-            .query_map(params![user.id, from, before], |r| {
+            .query_map(params![user, from, before], |r| {
                 Ok(Row { kind: r.get(0)?, track: r.get(1)?, position: r.get(2)?, at: r.get(3)?, context: r.get(4)?, source: r.get(5)? })
             })?
             .collect::<rusqlite::Result<_>>()?,
     };
-    let mut plays = group(&conn, rows)?;
+    let mut plays = group(conn, rows)?;
     plays.reverse();
     let next = if more { oldest } else { None };
-    let ctx = minijinja::context! { section => "history", user => Serde(&user), plays => Serde(&plays), next => next };
-    Ok(app.render("history.html", ctx)?.into_response())
+    Ok((plays, next))
 }
 
 /// Each `start` opens a play; later events for the same track attach to it. A `return`

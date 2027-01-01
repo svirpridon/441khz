@@ -562,7 +562,7 @@ pub fn to_sort(conn: &Connection, user: &User, id: i64) -> anyhow::Result<Option
     }
 }
 
-/// For the gear menu: your guides with something to sort, the best one first (new albums,
+/// For the gear's page: your guides with something to sort, the best one first (new albums,
 /// then the most left). `quiet`: snoozed, and nothing has arrived since; it's still listed
 /// but doesn't light the gear's dot.
 pub fn waiting(conn: &Connection, user: &User) -> anyhow::Result<Vec<serde_json::Value>> {

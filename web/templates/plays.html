@@ -1,0 +1,14 @@
+{#- Plays, newest first (events::Play). Needs `plays`. -#}
+<ul class="history">
+  {% for p in plays %}
+  <li>
+    <time datetime="{{ p.at }}" data-local>{{ p.at[:16]|replace("T", " ") }}</time>
+    <span class="h-track"><strong>{{ p.title or "(untitled)" }}</strong>{% if p.artist %} — {{ p.artist }}{% endif %}
+      {% if p.album_key %}<a class="h-album" href="/album/{{ p.album_key }}">{{ p.album or "album" }}</a>{% endif %}</span>
+    <span class="h-out">{% if p.sonos %}<span class="tag" title="Played on Sonos">Sonos</span> {% endif %}{% if p.returned %}<span class="tag good" title="You went back to hear this again">returned</span> {% endif %}
+      {% for o in p.outcome %}<span class="tag {{ o.mood }}">{{ o.text }}</span> {% else %}<span class="tag">started</span>{% endfor %}</span>
+  </li>
+  {% else %}
+  <li class="empty">Nothing yet. Play something; it shows up here.</li>
+  {% endfor %}
+</ul>

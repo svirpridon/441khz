@@ -340,10 +340,17 @@ pub struct Flash {
     err: Option<String>,
 }
 
+#[derive(Deserialize)]
+pub struct ListQuery {
+    q: Option<String>,
+    msg: Option<String>,
+    err: Option<String>,
+}
+
 pub async fn list(
     State(app): State<Shared>,
     user: User,
-    Query(f): Query<Flash>,
+    Query(f): Query<ListQuery>,
 ) -> Result<Response, AppError> {
     let conn = app.db()?;
     let all = stations(&conn, &user)?;
@@ -357,7 +364,19 @@ pub async fn list(
             super::strips::station(&conn, &likes, s.id, &src)?,
         );
     }
-    let ctx = minijinja::context! { section => "stations",
+    let q = f.q.unwrap_or_default().trim().to_string();
+    // Searching: the stations whose name or collections' names match, or that play a match.
+    let has = |name: &str| name.to_lowercase().contains(&q.to_lowercase());
+    let named: Vec<i64> = all
+        .iter()
+        .filter(|s| has(&s.name) || s.sources.iter().any(|c| has(&c.name)))
+        .map(|s| s.id)
+        .collect();
+    let hits: HashMap<String, super::find::Hits> = super::find::in_stations(&conn, &q)?
+        .into_iter()
+        .map(|(id, h)| (id.to_string(), h))
+        .collect();
+    let ctx = minijinja::context! { section => "stations", q, named, hits => Serde(&hits),
         user => Serde(&user), stations => Serde(&all), collections => Serde(&colls), strips => Serde(&strips),
         msg => f.msg, err => f.err,
     };

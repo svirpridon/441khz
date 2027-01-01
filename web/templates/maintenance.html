@@ -1,38 +1,70 @@
 {% extends "base.html" %}
 {% block title %}Maintenance · 441khz{% endblock %}
 {% block main %}
-{# While a cover search runs, the page refreshes itself (not while a control has focus). #}
-<div id="maint"{% if searching %} hx-get="/maintenance" hx-trigger="every 3s [!this.contains(document.activeElement)]" hx-select="#maint" hx-target="this" hx-swap="outerHTML"{% endif %}>
-  <div class="bar"><h1>Maintenance</h1></div>
+<h1 class="visually-hidden">Maintenance</h1>
+{% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
+{% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
 
-  <section class="maint-task">
-    <h2>Covers</h2>
-    <p class="hint">{{ total }} album{% if total != 1 %}s{% endif %} without a cover{% if nothing %}, {{ nothing }} searched with nothing found{% endif %}. Covers found wait on <a href="/review">Review</a> for a yes or no.</p>
-    {% if searching %}
-    <p role="status">Looking for covers… {{ progress.done }} of {{ progress.total }} albums, {{ progress.found }} with something new.</p>
-    {% else %}
-    {% if progress %}<p class="hint" role="status">Last search: {{ progress.done }} of {{ progress.total }} albums, {{ progress.found }} with something new{% if progress.errors %}, {{ progress.errors }} failed{% endif %}{% if progress.skipped %}, {{ progress.skipped }} left because MusicBrainz search was busy{% endif %}{% if progress.errors or progress.skipped %} (tried again next time){% endif %}.</p>{% endif %}
-    <form method="post" action="/review/covers/find">
-      {% if unsearched %}
-      <button type="submit">Look for covers in the Cover Art Archive ({{ unsearched }} album{% if unsearched != 1 %}s{% endif %} not searched yet)</button>
-      {% else %}
-      <input type="hidden" name="again" value="1">
-      <button type="submit" title="The Cover Art Archive gains covers over time">Search the Cover Art Archive again</button>
-      {% endif %}
-    </form>
-    {% endif %}
-  </section>
+{% if user.admin %}
+{% set n = review.left + review.later %}
+<section class="maint">
+  <h2>Review{% if n %} <span class="count">{{ n }}</span>{% endif %}</h2>
+  {% if n %}
+  <p><a href="/review" class="button">Start reviewing</a></p>
+  <nav class="codes" aria-label="Review one kind">
+    {% for k in kinds %}<a href="/review?kind={{ k.kind }}" class="code {% if k.question %}blocking{% else %}advisory{% endif %}"{% if k.about %} title="{{ k.about }}"{% endif %}>{{ k.label }} <span class="count">{{ k.cards }}</span></a>{% endfor %}
+  </nav>
+  {% else %}<p class="hint">Nothing is waiting.</p>{% endif %}
+</section>
+{% endif %}
 
-  <section class="maint-task">
-    <h2>Users</h2>
-    <p class="hint">Who can sign in, and who's an admin.</p>
-    <p><a href="/users">Manage users →</a></p>
-  </section>
+<section class="maint">
+  <h2>To sort</h2>
+  {% if guides %}
+  <nav class="codes" aria-label="Collections to sort">
+    {% for g in guides %}<a href="{{ g.url }}" class="code">{{ g.name }} <span class="count">{% if g.new %}{{ g.new }} new · {% endif %}{{ g.left }} to sort</span></a>{% endfor %}
+  </nav>
+  {% else %}<p class="hint">Nothing to sort. A collection with a guide shows here while it has albums waiting for an answer.</p>{% endif %}
+</section>
 
-  <section class="maint-task">
-    <h2>Flags</h2>
-    <p class="hint">What the import noticed about each ripped disc: no match, a guess to confirm, missing tags or covers. {{ flags }} disc{% if flags != 1 %}s have{% else %} has{% endif %} something open.</p>
-    <p><a href="/review/flags">See the flags →</a></p>
-  </section>
-</div>
+<section class="maint">
+  <h2>History</h2>
+  {% include "plays.html" %}
+  <p class="maint-links"><a href="/history">All history</a> <a href="/history/stats">Stats</a> <a href="/api/export" hx-boost="false" download>Download my data (JSON)</a></p>
+</section>
+
+{% if user.admin %}
+<section class="maint" id="users">
+  <h2>Users</h2>
+  {% include "users.html" %}
+</section>
+
+{# While a cover search runs, its task refreshes itself (not while a control has focus). #}
+<section class="maint" id="tasks"{% if search.running %} hx-get="/maintenance" hx-trigger="every 3s [!this.contains(document.activeElement)]" hx-select="#tasks" hx-target="this" hx-swap="outerHTML ignoreTitle:true"{% endif %}>
+  <h2>Maintenance tasks</h2>
+  {% set p = search.progress %}
+  {% if search.running %}
+  <p role="status">Looking for covers… {{ p.done }} of {{ p.total }} albums, {{ p.found }} with something new.</p>
+  {% else %}
+  <form method="post" action="/review/covers/find" class="maint-row">
+    {% if not search.unsearched %}<input type="hidden" name="again" value="1">{% endif %}
+    <button type="submit" class="small"{% if not search.coverless %} disabled{% endif %}>Look for missing covers</button>
+    <span class="hint">{{ search.coverless }} album{% if search.coverless != 1 %}s have{% else %} has{% endif %} no cover{% if search.unsearched and search.unsearched != search.coverless %}, {{ search.unsearched }} not looked for yet{% endif %}. Covers found in the Cover Art Archive wait in Review.</span>
+  </form>
+  {% if p %}<p class="hint" role="status">Last search: {{ p.done }} of {{ p.total }} albums, {{ p.found }} with something new{% if p.errors %}, {{ p.errors }} failed{% endif %}{% if p.skipped %}, {{ p.skipped }} left because MusicBrainz search was busy{% endif %}{% if p.errors or p.skipped %} (tried again next time){% endif %}.</p>{% endif %}
+  {% endif %}
+</section>
+
+<section class="maint" id="mcp">
+  <h2>Connect Claude</h2>
+  <p>Claude can look through the library over MCP and suggest fixes: a MusicBrainz match, covers, or a note. Suggestions wait in Review; nothing changes until you approve it.</p>
+  <ol>
+    <li>Make a token for an admin, next to the server. It's shown once.
+      <pre><code>podman-compose run --rm khz user token {{ user.name }}</code></pre></li>
+    <li>Add the server to Claude Code, with that token.
+      <pre><code>claude mcp add --transport http khz {{ server }}/mcp --header "Authorization: Bearer &lt;token&gt;"</code></pre></li>
+  </ol>
+  <p class="hint">{% if tokens %}Tokens now: {% for t in tokens %}{{ t.label }} ({{ t.user }}, {% if t.last_used %}last used {{ t.last_used }}{% else %}never used{% endif %}){% if not loop.last %}; {% endif %}{% endfor %}.{% else %}No tokens yet.{% endif %} Only your own network reaches this address; the gateway doesn't pass it.</p>
+</section>
+{% endif %}
 {% endblock %}

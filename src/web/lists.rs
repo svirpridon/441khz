@@ -693,8 +693,40 @@ pub async fn playlists(
         }
     }
     cards.sort_by_key(|c| (!c.mine, c.owner.to_lowercase(), c.name.to_lowercase()));
-    let ctx = minijinja::context! { section => "playlists", user => Serde(&user), playlists => Serde(&cards), q };
+    let ctx = minijinja::context! { section => "playlists", user => Serde(&user), playlists => Serde(&cards), q, msg => lq.msg, err => lq.err };
     Ok(app.render("playlists.html", ctx)?.into_response())
+}
+
+#[derive(Deserialize)]
+pub struct NewPlaylist {
+    name: String,
+}
+
+/// A new, empty playlist of yours.
+pub async fn create_playlist(
+    State(app): State<Shared>,
+    user: User,
+    Form(f): Form<NewPlaylist>,
+) -> Result<Response, AppError> {
+    let result = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
+        let _guard = app.writer.lock().unwrap_or_else(|p| p.into_inner());
+        let lib = &app.cfg.library;
+        let name = playlist::check_name(&f.name)?;
+        if playlist::path(lib, &user.name, &name)?.exists() {
+            anyhow::bail!("You already have a playlist called {name}.");
+        }
+        playlist::write(lib, &user.name, &name, &[])?;
+        Ok(format!(
+            "/playlist/{}/{}",
+            encode(&user.name),
+            encode(&name)
+        ))
+    })
+    .await?;
+    Ok(match result {
+        Ok(to) => Redirect::to(&to).into_response(),
+        Err(e) => back(Some("/playlists"), Err(format!("{e:#}"))),
+    })
 }
 
 /// An entry as the index knows it now: by our ID, else by file (and start, for segments).

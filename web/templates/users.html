@@ -1,10 +1,4 @@
-{% extends "base.html" %}
-{% block title %}Users · 441khz{% endblock %}
-{% block main %}
-<p class="crumb"><a href="/maintenance">Maintenance</a></p>
-<div class="bar"><h1>Users <span class="count">{{ accounts|length }}</span></h1></div>
-{% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
-{% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
+{#- Accounts, on Maintenance (admins). Needs `accounts`. -#}
 <table class="cmp users">
   <thead><tr><th>Name</th><th>Role</th><th>Last active</th><th>New password</th><th></th></tr></thead>
   <tbody>
@@ -29,14 +23,12 @@
   {% endfor %}
   </tbody>
 </table>
-<h2>Add someone</h2>
+<h3>Add someone</h3>
 <form method="post" action="/users" class="newuser">
   <input name="name" required placeholder="Name" aria-label="Name" autocomplete="off">
   <input type="password" name="password" required minlength="8" placeholder="Password (at least 8 characters)" aria-label="Password" autocomplete="new-password">
   <label><input type="checkbox" name="admin" value="1"> Admin</label>
   <button type="submit" class="primary">Add</button>
 </form>
-<p class="hint"><a href="/sonos">Linked Sonos systems</a></p>
 <p class="hint">Everyone can browse, play, rate, and keep their own collections and playlists. Admins also review imports,
   edit tags and covers, split tracks and manage users.</p>
-{% endblock %}

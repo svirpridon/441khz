@@ -37,6 +37,7 @@
     </li>
     {% endfor %}
   </ol>
+  {% if not rows %}<p class="empty">No songs yet.{% if editable %} Use “Add to playlist” on an album, or play something and save the player's Queue under this name.{% endif %}</p>{% endif %}
   {% if editable %}
   <details class="manage"><summary>Manage</summary>
     <form method="post"><input type="hidden" name="action" value="rename">

@@ -2,18 +2,20 @@
 //! collection's guide (a progress bar; Approve, Reject or Later, with keys). That's
 //! covers found for albums without one (`khz covers`, the button here, or offered through
 //! the MCP endpoint) and fixes proposed through MCP: match the disc to a MusicBrainz
-//! release, keep the rip's own tags, or a note. Every card also takes a cover by paste,
-//! drop, link or file, for albums no search can find.
+//! release, keep the rip's own tags, or a note. What the import flagged is on the cards
+//! too: questions (which release is this?) with the releases that might fit, and notes to
+//! close. Every card also takes a cover by paste, drop, link or file, for albums no search
+//! can find. `?kind=` keeps to one kind of card.
 
 use super::auth::User;
 use super::library::encode;
-use super::review::apply;
+use super::review::{about, apply};
 use super::{AppError, Shared};
-use crate::{covers, manual, mb};
+use crate::{covers, identify, manual, mb};
 use anyhow::{Context, bail};
 use axum::Form;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use minijinja::value::Serde;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -33,6 +35,8 @@ pub struct Flash {
     err: Option<String>,
     /// Stay on this card while it has something waiting.
     album: Option<String>,
+    /// Only cards of this kind: `proposed`, `covers` or a flag's code.
+    kind: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -69,6 +73,25 @@ struct Proposal {
 }
 
 #[derive(Serialize)]
+struct Flag {
+    code: String,
+    detail: String,
+    about: &'static str,
+}
+
+/// What the import flagged about one ripped disc.
+#[derive(Serialize)]
+struct Flagged {
+    disc: i64,
+    folder: String,
+    /// Waiting for an answer (blocking flags), and the releases that might be it.
+    questions: Vec<Flag>,
+    candidates: Vec<identify::Evidence>,
+    /// For information (advisory flags): closed together.
+    notes: Vec<Flag>,
+}
+
+#[derive(Serialize)]
 struct Card {
     key: String,
     title: String,
@@ -82,6 +105,7 @@ struct Card {
     thumb: Option<String>,
     proposals: Vec<Proposal>,
     choices: Vec<Choice>,
+    flagged: Vec<Flagged>,
 }
 
 fn forbidden() -> Response {
@@ -92,18 +116,40 @@ fn forbidden() -> Response {
         .into_response()
 }
 
-pub(super) fn back(msg: Result<String, String>) -> Response {
-    back_to(None, msg)
+/// The kind of card being worked through, from the address of the page that sent the form.
+pub(super) fn kind_of(headers: &HeaderMap) -> Option<String> {
+    let url = headers
+        .get("hx-current-url")
+        .or(headers.get("referer"))?
+        .to_str()
+        .ok()?;
+    let (path, query) = url.split_once('?')?;
+    let kind = query
+        .split('&')
+        .find_map(|p| p.strip_prefix("kind="))
+        .filter(|k| path.ends_with("/review") && valid_kind(k))?;
+    Some(kind.to_string())
 }
 
-/// Back to the cards, on `album`'s card if it still has something waiting.
-fn back_to(album: Option<&str>, msg: Result<String, String>) -> Response {
+fn valid_kind(k: &str) -> bool {
+    !k.is_empty() && k.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+}
+
+/// Back to the cards (of the same kind), on `album`'s card if it still has something waiting.
+pub(super) fn back(
+    headers: &HeaderMap,
+    album: Option<&str>,
+    msg: Result<String, String>,
+) -> Response {
     let mut q = match msg {
         Ok(m) => format!("msg={}", encode(&m)),
         Err(e) => format!("err={}", encode(&e)),
     };
     if let Some(a) = album {
         q.push_str(&format!("&album={}", encode(a)));
+    }
+    if let Some(k) = kind_of(headers) {
+        q.push_str(&format!("&kind={k}"));
     }
     Redirect::to(&format!("/review?{q}")).into_response()
 }
@@ -115,6 +161,25 @@ const ALBUMS: &str = "SELECT coalesce(release_id, folder) AS k, coalesce(max(alb
            max(release_id IS NOT NULL) AS matched, max(cover IS NULL) AS coverless,
            min(CASE WHEN cover IS NOT NULL THEN folder END) AS with_cover
     FROM disc GROUP BY k";
+
+/// Flags with the album they're about, by its key; a disc that isn't in the library is
+/// `disc:<id>`.
+const FLAGS: &str = "SELECT f.*, coalesce((SELECT coalesce(x.release_id, x.folder) FROM import i
+             JOIN disc x ON x.folder = i.folder WHERE i.disc_id = f.disc_id LIMIT 1), 'disc:' || f.disc_id) AS album
+    FROM flag f";
+
+/// The start of a query over cards: `a`, albums (and flagged discs that aren't in the
+/// library), and `f`, their open flags. "No cover" is over once the album has one.
+fn cards_sql() -> String {
+    format!(
+        "WITH open AS MATERIALIZED ({FLAGS} WHERE f.resolved_at IS NULL),
+         a AS MATERIALIZED ({ALBUMS}
+               UNION ALL
+               SELECT DISTINCT o.album, coalesce(s.album, s.folder), coalesce(s.artist, ''), '', 0, 0, NULL
+               FROM open o JOIN source_disc s ON s.id = o.disc_id WHERE o.album = 'disc:' || o.disc_id),
+         f AS MATERIALIZED (SELECT o.* FROM open o JOIN a ON a.k = o.album WHERE o.code != 'no_cover' OR a.coverless)"
+    )
+}
 
 /// "m:ss".
 fn clock(seconds: f64) -> String {
@@ -263,14 +328,66 @@ fn proposals(conn: &Connection, key: &str) -> anyhow::Result<Vec<Proposal>> {
         .collect()
 }
 
-/// An album with something waiting: a proposal, or covers to pick while it has none.
-const WAITING: &str = "(a.k IN (SELECT album FROM proposal WHERE status = 'new')
-    OR (a.coverless AND a.k IN (SELECT album FROM cover_candidate WHERE status = 'new')))";
+const PROPOSED: &str = "a.k IN (SELECT album FROM proposal WHERE status = 'new')";
+/// Covers to pick, while it has none.
+const PICKABLE: &str =
+    "(a.coverless AND a.k IN (SELECT album FROM cover_candidate WHERE status = 'new'))";
+
+/// SQL for the albums with something waiting of this kind (any, for none), with the kind
+/// bound as ?1.
+fn waiting_sql(kind: Option<&str>) -> String {
+    match kind {
+        None => {
+            format!("(?1 IS NULL AND ({PROPOSED} OR {PICKABLE} OR a.k IN (SELECT album FROM f)))")
+        }
+        Some("proposed") => format!("(?1 IS NOT NULL AND {PROPOSED})"),
+        Some("covers") => format!("(?1 IS NOT NULL AND {PICKABLE})"),
+        Some(_) => "a.k IN (SELECT album FROM f WHERE code = ?1)".into(),
+    }
+}
+
+/// A kind of card with some waiting, for the filters.
+#[derive(Serialize, Debug, PartialEq)]
+pub(super) struct Kind {
+    kind: String,
+    label: String,
+    about: &'static str,
+    cards: i64,
+    /// It waits for an answer, rather than being for information.
+    question: bool,
+}
+
+pub(super) fn kinds(conn: &Connection) -> rusqlite::Result<Vec<Kind>> {
+    let sql = format!(
+        "{} SELECT 'proposed', count(*), 1, 0 AS o FROM a WHERE {PROPOSED}
+         UNION ALL SELECT 'covers', count(*), 1, 1 FROM a WHERE {PICKABLE}
+         UNION ALL SELECT code, count(DISTINCT album), max(blocking), 3 - max(blocking) FROM f GROUP BY code
+         ORDER BY 4, 2 DESC",
+        cards_sql()
+    );
+    conn.prepare(&sql)?
+        .query_map([], |r| {
+            let kind: String = r.get(0)?;
+            Ok(Kind {
+                label: match kind.as_str() {
+                    "proposed" => "suggested fixes".into(),
+                    "covers" => "covers to pick".into(),
+                    k => k.replace('_', " ").replace("musicbrainz", "MusicBrainz"),
+                },
+                about: about(&kind),
+                kind,
+                cards: r.get(1)?,
+                question: r.get(2)?,
+            })
+        })?
+        .filter(|k| k.as_ref().map_or(true, |k| k.cards > 0))
+        .collect()
+}
 
 /// Every card there has been: decided (something on it approved or used, or not),
 /// put off, or still to do.
 #[derive(Serialize, Default, Debug, PartialEq)]
-struct Counts {
+pub(super) struct Counts {
     total: i64,
     approved: i64,
     rejected: i64,
@@ -278,17 +395,22 @@ struct Counts {
     left: i64,
 }
 
-/// Cards waiting on Review (put off ones included), for the gear menu's count.
-pub fn waiting(conn: &Connection) -> rusqlite::Result<i64> {
-    counts(conn).map(|c| c.left + c.later)
+/// Cards with something newly offered (a proposal, covers to pick), for the gear's dot.
+/// Flags don't count: there are hundreds, and they've been there since the import.
+pub fn offered(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.query_row(
+        &format!("SELECT count(*) FROM ({ALBUMS}) a WHERE {PROPOSED} OR {PICKABLE}"),
+        [],
+        |r| r.get(0),
+    )
 }
 
-fn counts(conn: &Connection) -> rusqlite::Result<Counts> {
+pub(super) fn counts(conn: &Connection) -> rusqlite::Result<Counts> {
     // An item still waiting on an album that's gone (its key changed) is moot; a cover
     // offered for an album that has one now is settled.
     conn.query_row(
         &format!(
-            "WITH a AS ({ALBUMS}),
+            "{},
              items AS (
                SELECT p.album, CASE WHEN p.status = 'new' AND a.k IS NOT NULL THEN 'new'
                                     WHEN p.status = 'accepted' THEN 'yes' ELSE 'no' END AS s
@@ -297,13 +419,19 @@ fn counts(conn: &Connection) -> rusqlite::Result<Counts> {
                SELECT c.album, CASE WHEN c.status = 'new' THEN CASE a.coverless
                                       WHEN 1 THEN 'new' WHEN 0 THEN 'yes' ELSE 'no' END
                                     WHEN c.status = 'used' THEN 'yes' ELSE 'no' END
-               FROM cover_candidate c LEFT JOIN a ON a.k = c.album),
+               FROM cover_candidate c LEFT JOIN a ON a.k = c.album
+               UNION ALL
+               SELECT album, 'new' FROM f
+               UNION ALL
+               SELECT album, CASE resolution WHEN 'ignored' THEN 'no' ELSE 'yes' END
+               FROM ({FLAGS} WHERE f.resolved_at IS NOT NULL AND f.resolution IS NOT NULL)),
              cards AS (SELECT album, max(s = 'new') AS w, max(s = 'yes') AS y
                        FROM items GROUP BY album)
              SELECT count(*), coalesce(sum(NOT w AND y), 0), coalesce(sum(NOT w AND NOT y), 0),
                     coalesce(sum(w AND album IN (SELECT album FROM review_later)), 0),
                     coalesce(sum(w), 0)
-             FROM cards"
+             FROM cards",
+            cards_sql()
         ),
         [],
         |r| {
@@ -331,18 +459,25 @@ type Head = (
 );
 
 /// The card to show: `album`'s if it has something waiting, else the first in line.
-/// New proposals first, then covers to pick, then cards put off (longest ago first).
-fn head(conn: &Connection, album: Option<&str>) -> rusqlite::Result<Option<Head>> {
+/// New proposals first, then covers to pick, questions and notes, then cards put off
+/// (longest ago first).
+fn head(
+    conn: &Connection,
+    kind: Option<&str>,
+    album: Option<&str>,
+) -> rusqlite::Result<Option<Head>> {
     let sql = |only: &str| {
         format!(
-            "SELECT a.k, a.title, a.artist, a.date, a.matched, a.coverless, a.with_cover,
+            "{} SELECT a.k, a.title, a.artist, a.date, a.matched, a.coverless, a.with_cover,
                     l.album IS NOT NULL
-             FROM ({ALBUMS}) a LEFT JOIN review_later l ON l.album = a.k
-             WHERE {WAITING} {only}
-             ORDER BY l.album IS NOT NULL, l.at,
-                      a.k IN (SELECT album FROM proposal WHERE status = 'new') DESC,
+             FROM a LEFT JOIN review_later l ON l.album = a.k
+             WHERE {} {only}
+             ORDER BY l.album IS NOT NULL, l.at, {PROPOSED} DESC, {PICKABLE} DESC,
+                      a.k IN (SELECT album FROM f WHERE blocking) DESC,
                       a.artist COLLATE NOCASE, a.title COLLATE NOCASE, a.k
-             LIMIT 1"
+             LIMIT 1",
+            cards_sql(),
+            waiting_sql(kind)
         )
     };
     let row = |r: &rusqlite::Row| -> rusqlite::Result<Head> {
@@ -358,11 +493,56 @@ fn head(conn: &Connection, album: Option<&str>) -> rusqlite::Result<Option<Head>
         ))
     };
     if let Some(a) = album
-        && let Some(h) = conn.query_row(&sql("AND a.k = ?"), [a], row).optional()?
+        && let Some(h) = conn
+            .query_row(&sql("AND a.k = ?2"), params![kind, a], row)
+            .optional()?
     {
         return Ok(Some(h));
     }
-    conn.query_row(&sql(""), [], row).optional()
+    conn.query_row(&sql(""), params![kind], row).optional()
+}
+
+/// What the import flagged about an album's discs (or the one disc `disc:<id>`).
+fn flagged(conn: &Connection, key: &str) -> anyhow::Result<Vec<Flagged>> {
+    let rows: Vec<(i64, String, String, bool, String)> = conn
+        .prepare(&format!(
+            "{} SELECT f.disc_id, s.folder, f.code, f.blocking, f.detail FROM f
+             JOIN source_disc s ON s.id = f.disc_id WHERE f.album = ?
+             ORDER BY s.folder, s.disc_in_folder, f.id",
+            cards_sql()
+        ))?
+        .query_map([key], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut out: Vec<Flagged> = Vec::new();
+    for (disc, folder, code, blocking, detail) in rows {
+        if out.last().is_none_or(|d| d.disc != disc) {
+            out.push(Flagged {
+                disc,
+                folder,
+                questions: Vec::new(),
+                candidates: Vec::new(),
+                notes: Vec::new(),
+            });
+        }
+        let d = out.last_mut().expect("just pushed");
+        let flag = Flag {
+            about: about(&code),
+            code: code.replace('_', " ").replace("musicbrainz", "MusicBrainz"),
+            detail,
+        };
+        if blocking {
+            d.questions.push(flag);
+        } else {
+            d.notes.push(flag);
+        }
+    }
+    for d in out.iter_mut().filter(|d| !d.questions.is_empty()) {
+        d.candidates = identify::evidence(conn, d.disc)?.1;
+        d.candidates.truncate(3);
+    }
+    Ok(out)
 }
 
 pub async fn page(
@@ -376,7 +556,8 @@ pub async fn page(
     let conn = app.db()?;
     super::previews::warm(app.clone());
     let local = super::previews::local(&conn)?;
-    let card = match head(&conn, flash.album.as_deref())? {
+    let kind = flash.kind.filter(|k| valid_kind(k));
+    let card = match head(&conn, kind.as_deref(), flash.album.as_deref())? {
         None => None,
         Some((key, title, artist, date, matched, coverless, with_cover, later)) => {
             let choices = if coverless {
@@ -404,6 +585,7 @@ pub async fn page(
                 }
             }
             Some(Card {
+                flagged: flagged(&conn, &key)?,
                 proposals,
                 thumb: with_cover.map(|f| format!("/thumb/{f}")),
                 key,
@@ -420,46 +602,57 @@ pub async fn page(
     let counts = counts(&conn)?;
     let ctx = minijinja::context! {
         user => Serde(&user), card => card.as_ref().map(Serde), counts => Serde(&counts),
-        section => "review", msg => flash.msg, err => flash.err,
+        section => "review", msg => flash.msg, err => flash.err, kind, kinds => Serde(&kinds(&conn)?),
     };
     Ok(app.render("review_cards.html", ctx)?.into_response())
 }
 
-/// Maintenance: the cover search (start it, see how it's going) and the flag list.
-pub async fn maintenance(State(app): State<Shared>, user: User) -> Result<Response, AppError> {
-    if !user.admin {
-        return Ok(forbidden());
-    }
-    let conn = app.db()?;
-    let (total, unsearched, nothing): (i64, i64, i64) = conn.query_row(
+/// The cover search, for its task on Maintenance.
+#[derive(Serialize)]
+pub(super) struct SearchState {
+    /// Albums without a cover, and how many of those were never searched for.
+    coverless: i64,
+    unsearched: i64,
+    running: bool,
+    progress: Option<covers::Progress>,
+}
+
+pub(super) fn search_state(conn: &Connection) -> rusqlite::Result<SearchState> {
+    let (coverless, unsearched) = conn.query_row(
         &format!(
-            "SELECT count(*),
-                    sum(a.k NOT IN (SELECT album FROM cover_search)),
-                    sum(a.k IN (SELECT album FROM cover_search)
-                        AND a.k NOT IN (SELECT album FROM cover_candidate WHERE status = 'new'))
+            "SELECT count(*), coalesce(sum(a.k NOT IN (SELECT album FROM cover_search)), 0)
              FROM ({ALBUMS}) a WHERE a.coverless"
         ),
         [],
-        |r| {
-            Ok((
-                r.get(0)?,
-                r.get::<_, Option<i64>>(1)?.unwrap_or(0),
-                r.get::<_, Option<i64>>(2)?.unwrap_or(0),
-            ))
-        },
-    )?;
-    let flags: i64 = conn.query_row(
-        "SELECT count(DISTINCT disc_id) FROM flag WHERE resolved_at IS NULL",
-        [],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let search = SEARCH.lock().unwrap_or_else(|p| p.into_inner()).clone();
-    let ctx = minijinja::context! {
-        user => Serde(&user), section => "maintenance", total, unsearched, nothing, flags,
-        searching => search.as_ref().is_some_and(|s| s.1),
-        progress => search.map(|s| Serde(s.0)),
-    };
-    Ok(app.render("maintenance.html", ctx)?.into_response())
+    Ok(SearchState {
+        coverless,
+        unsearched,
+        running: search.as_ref().is_some_and(|s| s.1),
+        progress: search.map(|s| s.0),
+    })
+}
+
+/// Close an album's notes: nothing to do about them.
+pub async fn close_notes(
+    State(app): State<Shared>,
+    user: User,
+    headers: HeaderMap,
+    Form(f): Form<NoneForm>,
+) -> Result<Response, AppError> {
+    if !user.admin {
+        return Ok(forbidden());
+    }
+    app.db()?.execute(
+        &format!(
+            "UPDATE flag SET resolved_at = datetime('now'), resolution = 'ignored'
+             WHERE id IN (SELECT id FROM ({FLAGS} WHERE f.resolved_at IS NULL AND NOT f.blocking) WHERE album = ?)"
+        ),
+        [&f.album],
+    )?;
+    Ok(back(&headers, Some(&f.album), Ok("Closed.".into())))
 }
 
 #[derive(Deserialize)]
@@ -471,6 +664,7 @@ pub struct LaterForm {
 pub async fn later(
     State(app): State<Shared>,
     user: User,
+    headers: HeaderMap,
     Form(f): Form<LaterForm>,
 ) -> Result<Response, AppError> {
     if !user.admin {
@@ -481,7 +675,11 @@ pub async fn later(
          ON CONFLICT (album) DO UPDATE SET at = datetime('now')",
         [&f.album],
     )?;
-    Ok(Redirect::to("/review").into_response())
+    let to = match kind_of(&headers) {
+        Some(k) => format!("/review?kind={k}"),
+        None => "/review".into(),
+    };
+    Ok(Redirect::to(&to).into_response())
 }
 
 #[derive(Deserialize)]
@@ -534,6 +732,7 @@ pub async fn find(
 pub async fn use_one(
     State(app): State<Shared>,
     user: User,
+    headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Result<Response, AppError> {
     if !user.admin {
@@ -562,8 +761,8 @@ pub async fn use_one(
     })
     .await?;
     Ok(match result {
-        Ok((msg, album)) => back_to(Some(&album), Ok(msg)),
-        Err(e) => back(Err(format!("{e:#}"))),
+        Ok((msg, album)) => back(&headers, Some(&album), Ok(msg)),
+        Err(e) => back(&headers, None, Err(format!("{e:#}"))),
     })
 }
 
@@ -576,6 +775,7 @@ pub struct NoneForm {
 pub async fn none(
     State(app): State<Shared>,
     user: User,
+    headers: HeaderMap,
     Form(f): Form<NoneForm>,
 ) -> Result<Response, AppError> {
     if !user.admin {
@@ -585,7 +785,8 @@ pub async fn none(
         "UPDATE cover_candidate SET status = 'rejected' WHERE album = ? AND status = 'new'",
         [&f.album],
     )?;
-    Ok(back_to(
+    Ok(back(
+        &headers,
         Some(&f.album),
         Ok("Rejected those covers. The album still needs one: it comes back when another is offered.".into()),
     ))
@@ -601,6 +802,7 @@ pub struct DecideForm {
 pub async fn decide(
     State(app): State<Shared>,
     user: User,
+    headers: HeaderMap,
     Path(id): Path<i64>,
     Form(f): Form<DecideForm>,
 ) -> Result<Response, AppError> {
@@ -620,7 +822,7 @@ pub async fn decide(
         })
     })
     .await??;
-    Ok(back_to(result.0.as_deref(), result.1))
+    Ok(back(&headers, result.0.as_deref(), result.1))
 }
 
 /// Returns what happened, and the album's key now (a match changes it).
@@ -703,7 +905,7 @@ fn decide_now(app: &super::App, id: i64, accept: bool) -> anyhow::Result<(String
 /// After a disc's match or "keep tags": other answers to the same question are moot, and
 /// what's still waiting follows the album if its key changed (a match makes the release
 /// the key instead of the folder). Returns the album's key now.
-fn settled(conn: &Connection, disc: i64, old_key: &str) -> rusqlite::Result<String> {
+pub(super) fn settled(conn: &Connection, disc: i64, old_key: &str) -> rusqlite::Result<String> {
     conn.execute(
         "UPDATE proposal SET status = 'rejected', decided_at = datetime('now')
          WHERE disc_id = ? AND status = 'new' AND kind IN ('match', 'keep_tags')",
@@ -803,11 +1005,11 @@ mod tests {
             left: 2,
         };
         assert_eq!(counts(&conn).unwrap(), want, "a and d wait; c is put off");
-        let first = head(&conn, None).unwrap().unwrap();
+        let first = head(&conn, None, None).unwrap().unwrap();
         assert_eq!(first.0, "cd/a", "proposals before covers, put off last");
-        assert_eq!(head(&conn, Some("cd/c")).unwrap().unwrap().0, "cd/c");
+        assert_eq!(head(&conn, None, Some("cd/c")).unwrap().unwrap().0, "cd/c");
         assert_eq!(
-            head(&conn, Some("cd/b")).unwrap().unwrap().0,
+            head(&conn, None, Some("cd/b")).unwrap().unwrap().0,
             "cd/a",
             "nothing waiting on b"
         );
@@ -816,8 +1018,66 @@ mod tests {
             [],
         )
         .unwrap();
-        assert_eq!(head(&conn, None).unwrap().unwrap().0, "cd/d");
+        assert_eq!(head(&conn, None, None).unwrap().unwrap().0, "cd/d");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flags_are_cards() {
+        let dir = std::env::temp_dir().join(format!("khz-cards-flags-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let conn = crate::db::open(&dir.join("t.db")).unwrap();
+        conn.execute_batch(
+            "INSERT INTO source_folder (path, fingerprint) VALUES ('A', ''), ('B', ''), ('C', '');
+             INSERT INTO source_disc (id, folder, disc_in_folder, album) VALUES (1, 'A', 1, 'a'), (2, 'B', 1, 'b'), (3, 'C', 1, 'c');
+             INSERT INTO disc (folder, media, cover, fingerprint) VALUES ('cd/a', 'cd', NULL, ''), ('cd/c', 'cd', 'cover.jpg', '');
+             INSERT INTO import (folder, disc_id, source) VALUES ('cd/a', 1, 'A'), ('cd/c', 3, 'C');
+             INSERT INTO flag (disc_id, code, blocking, detail) VALUES
+               (1, 'no_cover', 0, ''), (1, 'no_genre', 0, ''), (2, 'bad_tracks', 1, ''), (3, 'no_cover', 0, '');",
+        )
+        .unwrap();
+        // b was never imported, so it's a card by its disc; c has a cover now.
+        let c = counts(&conn).unwrap();
+        assert_eq!((c.total, c.left), (2, 2));
+        let all: Vec<(String, i64)> = kinds(&conn)
+            .unwrap()
+            .into_iter()
+            .map(|k| (k.kind, k.cards))
+            .collect();
+        assert_eq!(all[0], ("bad_tracks".into(), 1), "questions first");
+        assert_eq!(all.len(), 3);
+        assert_eq!(head(&conn, None, None).unwrap().unwrap().0, "disc:2");
+        let only = |k| head(&conn, Some(k), None).unwrap().map(|h| h.0);
+        assert_eq!(only("no_genre").as_deref(), Some("cd/a"));
+        assert_eq!(only("covers"), None);
+        assert_eq!(only("weak_match"), None);
+        let f = flagged(&conn, "cd/a").unwrap();
+        assert_eq!((f.len(), f[0].notes.len(), f[0].questions.len()), (1, 2, 0));
+        assert_eq!(offered(&conn).unwrap(), 0, "flags don't light the dot");
+        conn.execute(
+            "UPDATE flag SET resolved_at = 'x', resolution = 'ignored' WHERE disc_id = 1",
+            [],
+        )
+        .unwrap();
+        let c = counts(&conn).unwrap();
+        assert_eq!((c.total, c.left, c.rejected), (2, 1, 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_kind_comes_from_the_page() {
+        let of = |u: &str| {
+            let mut h = HeaderMap::new();
+            h.insert("hx-current-url", u.parse().unwrap());
+            kind_of(&h)
+        };
+        assert_eq!(
+            of("http://x/review?msg=a&kind=no_cover").as_deref(),
+            Some("no_cover")
+        );
+        assert_eq!(of("http://x/review?kind=%27x"), None);
+        assert_eq!(of("http://x/album/a?kind=no_cover"), None);
+        assert_eq!(of("http://x/review"), None);
     }
 
     #[test]

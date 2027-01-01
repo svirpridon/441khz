@@ -1,4 +1,5 @@
-//! The Review page: open flags with their evidence, and the actions that settle them.
+//! One ripped disc as the import saw it (`/review/{id}`): its flags with their evidence, and
+//! the actions that settle them, which the cards use too.
 //! Actions run the same code as the CLI (`khz match`, keep tags, ignore), then import the
 //! disc and rescan what was written, one writer at a time.
 
@@ -8,19 +9,11 @@ use super::{AppError, Shared, not_found};
 use crate::{identify, import, manual, mb, scan};
 use axum::Form;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use minijinja::value::Serde;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-
-#[derive(Serialize)]
-struct CodeCount {
-    code: String,
-    blocking: bool,
-    discs: i64,
-    about: &'static str,
-}
 
 /// What each flag means and what to do about it, in a sentence.
 pub(super) fn about(code: &str) -> &'static str {
@@ -52,76 +45,6 @@ pub(super) fn about(code: &str) -> &'static str {
         "duplicate_file" => "Two files in the folder were the same track; one was kept.",
         _ => "",
     }
-}
-
-#[derive(Deserialize)]
-pub struct ListQuery {
-    code: Option<String>,
-}
-
-#[derive(Serialize)]
-struct Row {
-    flag_id: i64,
-    disc_id: i64,
-    folder: String,
-    album: String,
-    artist: String,
-    detail: String,
-    album_key: Option<String>,
-}
-
-pub async fn list(
-    State(app): State<Shared>,
-    user: User,
-    Query(q): Query<ListQuery>,
-) -> Result<Response, AppError> {
-    if !user.admin {
-        return Ok((
-            axum::http::StatusCode::FORBIDDEN,
-            "Only an admin can do that.",
-        )
-            .into_response());
-    }
-    let conn = app.db()?;
-    let counts: Vec<CodeCount> = conn
-        .prepare(
-            "SELECT code, max(blocking), count(DISTINCT disc_id) FROM flag WHERE resolved_at IS NULL
-             GROUP BY code ORDER BY max(blocking) DESC, count(DISTINCT disc_id) DESC",
-        )?
-        .query_map([], |r| {
-            let code: String = r.get(0)?;
-            Ok(CodeCount { about: about(&code), code, blocking: r.get(1)?, discs: r.get(2)? })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    let code = q
-        .code
-        .or_else(|| counts.first().map(|c| c.code.clone()))
-        .unwrap_or_default();
-    let rows: Vec<Row> = conn
-        .prepare(
-            "SELECT f.id, d.id, d.folder, coalesce(d.album, ''), coalesce(d.artist, ''), f.detail,
-                    (SELECT coalesce(x.release_id, x.folder) FROM import i JOIN disc x ON x.folder = i.folder
-                      WHERE i.disc_id = d.id LIMIT 1)
-             FROM flag f JOIN source_disc d ON d.id = f.disc_id
-             WHERE f.resolved_at IS NULL AND f.code = ? ORDER BY d.folder, d.disc_in_folder",
-        )?
-        .query_map([&code], |r| {
-            Ok(Row {
-                flag_id: r.get(0)?,
-                disc_id: r.get(1)?,
-                folder: r.get(2)?,
-                album: r.get(3)?,
-                artist: r.get(4)?,
-                detail: r.get(5)?,
-                album_key: r.get(6)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    let ctx = minijinja::context! {
-        user => Serde(&user), counts => Serde(&counts), code => &code, about => about(&code), rows => Serde(&rows),
-        section => "maintenance",
-    };
-    Ok(app.render("review.html", ctx)?.into_response())
 }
 
 #[derive(Serialize)]
@@ -273,7 +196,7 @@ pub async fn disc(
     let ctx = minijinja::context! {
         user => Serde(&user), id, folder, disc_in_folder, album, artist, discid, mb_album_id, toc_source, attach,
         flags => Serde(&flags), tracks => Serde(&tracks), candidates => Serde(&candidates),
-        imported, plan, fixes, open_blocking, msg => q.msg, err => q.err, section => "maintenance",
+        imported, plan, fixes, open_blocking, msg => q.msg, err => q.err, section => "review",
     };
     Ok(app.render("review_disc.html", ctx)?.into_response())
 }
@@ -317,12 +240,31 @@ fn admin_only(user: &User) -> Option<Response> {
 
 /// Run a library-changing job on a blocking thread, one at a time, then import what's
 /// now decided for that disc's source folder and rescan the library folders written.
-async fn act<F>(app: Shared, disc_id: i64, job: F) -> Result<Response, AppError>
+/// Goes back to the disc's page, or to the cards if it was `card`'s (an album key).
+async fn act<F>(
+    app: Shared,
+    disc_id: i64,
+    card: Option<String>,
+    headers: HeaderMap,
+    job: F,
+) -> Result<Response, AppError>
 where
     F: FnOnce(&crate::config::Config, &mut Connection) -> anyhow::Result<String> + Send + 'static,
 {
-    let result = tokio::task::spawn_blocking(move || apply(&app, disc_id, job)).await?;
-    Ok(back(disc_id, result.map_err(|e| format!("{e:#}"))))
+    let (result, card) = tokio::task::spawn_blocking(move || {
+        let result = apply(&app, disc_id, job).map_err(|e| format!("{e:#}"));
+        // A match changes the album's key; what else waits on it follows.
+        let card = match (card, &result) {
+            (Some(c), Ok(_)) => Some(super::covers::settled(&app.db()?, disc_id, &c)?),
+            (c, _) => c,
+        };
+        anyhow::Ok((result, card))
+    })
+    .await??;
+    Ok(match card {
+        Some(key) => super::covers::back(&headers, Some(&key), result),
+        None => back(disc_id, result),
+    })
 }
 
 /// The blocking part of `act`, for other pages' actions (Review → Cards).
@@ -357,12 +299,19 @@ where
 pub struct MatchForm {
     release: String,
     medium: Option<String>,
+    card: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct KeepForm {
+    card: Option<String>,
 }
 
 pub async fn do_match(
     State(app): State<Shared>,
     user: User,
     Path(id): Path<i64>,
+    headers: HeaderMap,
     Form(f): Form<MatchForm>,
 ) -> Result<Response, AppError> {
     if let Some(r) = admin_only(&user) {
@@ -376,9 +325,13 @@ pub async fn do_match(
         .map(str::parse::<u32>)
         .transpose();
     let Ok(medium) = medium else {
-        return Ok(back(id, Err("The medium must be a number.".into())));
+        let err = Err("The medium must be a number.".into());
+        return Ok(match &f.card {
+            Some(c) => super::covers::back(&headers, Some(c), err),
+            None => back(id, err),
+        });
     };
-    act(app, id, move |cfg, conn| {
+    act(app, id, f.card.clone(), headers, move |cfg, conn| {
         let mut online = mb::Mb::new();
         let m = manual::run(
             cfg,
@@ -401,11 +354,13 @@ pub async fn keep(
     State(app): State<Shared>,
     user: User,
     Path(id): Path<i64>,
+    headers: HeaderMap,
+    Form(f): Form<KeepForm>,
 ) -> Result<Response, AppError> {
     if let Some(r) = admin_only(&user) {
         return Ok(r);
     }
-    act(app, id, move |_, conn| {
+    act(app, id, f.card, headers, move |_, conn| {
         manual::keep_tags(conn, id)?;
         Ok("Keeping the rip's own tags.".to_string())
     })

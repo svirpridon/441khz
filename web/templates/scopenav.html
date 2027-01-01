@@ -1,9 +1,10 @@
 {#- One line over an album list: what to show (Albums / Artists / Genres), how to sort,
-    search inside it, Select, and the count on the right; on a collection, also Play,
+    Select, and the count on the right; on a collection, also Play,
     Shuffle, DJ and a ⋯ menu. Set before including: `page` (albums | artists | genres | songs),
     `root` (the scope's address: /catalog or /collection/3), `count_label`,
     `search_label`, and for albums `sort`, `filters` ({artist, genre}) and `here_path`. -#}
-{% from "card.html" import where %}
+{% from "card.html" import where, search_here %}
+{{ search_here(here_path if page == "songs" else root, search_label, q) }}
 {% set views = true %}
 <form method="get" action="{{ here_path or root }}" class="toolbar" data-toolbar{% if coll %} data-tracks-url="/api/collection/{{ coll.id }}/tracks" data-scope="{% if not coll.main %}collection:{{ coll.id }}{% endif %}"{% endif %}>
   {% if coll and page in ["albums", "songs"] %}
@@ -33,8 +34,6 @@
   <input type="hidden" name="{{ k }}" value="{{ v }}">
   <a class="filter-chip" href="{{ here_path or root }}{% if sort and sort != 'artist' %}?sort={{ sort }}{% endif %}" title="Show all">{{ "Artist" if k == "artist" else "Genre" }}: {{ v }} <span aria-hidden="true">&#215;</span></a>
   {% endif %}{% endfor %}{% endif %}
-  <input type="search" name="q" value="{{ q or '' }}" placeholder="Search {{ search_label }}" aria-label="Search {{ search_label }}" class="tb-search"{% if page == "songs" %} autocomplete="off"
-    hx-get="{{ here_path }}" hx-trigger="input delay:200ms, search" hx-target="#songs" hx-select="#songs" hx-select-oob="#tb-count" hx-swap="outerHTML" hx-replace-url="true" hx-sync="this:replace"{% endif %}>
   {% if page == "songs" or (page == "albums" and not q) %}<button type="button" class="small" data-select-toggle aria-pressed="false">Select</button>{% endif %}
   <span class="tb-count" id="tb-count">{{ count_label }}</span>
   {% if coll and coll.editable and page in ["albums", "songs"] %}
