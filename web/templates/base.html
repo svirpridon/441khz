@@ -23,17 +23,17 @@
     <a href="/playlists" data-section="playlists"{% if section == "playlists" %} aria-current="page"{% endif %}>Playlists</a>
     <a href="/catalog" data-section="catalog"{% if section == "catalog" %} aria-current="page"{% endif %}>Catalog</a>
   </nav>
-  {% block guidepill %}{% set gp = guide_pill(user.id) %}{% if gp %}
-  <span class="guide-pill"><a href="{{ gp.url }}" title="Albums waiting for an answer">&#9654; {{ gp.name }}: {% if gp.new %}{{ gp.new }} new · {% endif %}{{ gp.left }} to sort{% if gp.more %} · +{{ gp.more }} more{% endif %}</a>
-    <form method="post" action="/guide/{{ gp.id }}/settings"><input type="hidden" name="action" value="snooze"><button type="submit" aria-label="Hide until new albums arrive" title="Hide until new albums arrive">&#215;</button></form></span>
-  {% endif %}{% endblock %}
   {% set review_n = review_waiting() if user.admin else 0 %}
-  <details class="menu">
-    <summary data-sections="history review maintenance" title="History{% if user.admin %}, Review and Maintenance{% endif %}"{% if section in ("history", "review", "maintenance") %} aria-current="page"{% endif %}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5v.2a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1h.2a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>{% if review_n %}<span class="dot" aria-hidden="true"></span>{% endif %}<span class="visually-hidden">Menu</span></summary>
+  {% set to_sort = guides_waiting(user.id) %}
+  {#- player.js replaces what's in #gear from each page it loads, so the counts keep up. #}
+  <details class="menu" id="gear">
+    <summary data-sections="history review maintenance" title="History{% if user.admin %}, Review, Maintenance{% endif %}{% if to_sort %}, albums to sort{% endif %}"{% if section in ("history", "review", "maintenance") %} aria-current="page"{% endif %}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5v.2a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1h.2a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>{% if review_n or to_sort|rejectattr("quiet")|list %}<span class="dot" aria-hidden="true"></span>{% endif %}<span class="visually-hidden">Menu</span></summary>
     <div class="menu-list">
       <a href="/history" data-section="history"{% if section == "history" %} aria-current="page"{% endif %}>History</a>
       {% if user.admin %}<a href="/review" data-section="review"{% if section == "review" %} aria-current="page"{% endif %}>Review{% if review_n %} <span class="count">{{ review_n }}</span>{% endif %}</a>
       <a href="/maintenance" data-section="maintenance"{% if section == "maintenance" %} aria-current="page"{% endif %}>Maintenance</a>{% endif %}
+      {% if to_sort %}<div class="menu-part" role="group" aria-label="Collections to sort"><span class="menu-head">To sort</span>
+      {% for g in to_sort %}<a href="{{ g.url }}">{{ g.name }} <span class="count">{% if g.new %}{{ g.new }} new · {% endif %}{{ g.left }}</span></a>{% endfor %}</div>{% endif %}
     </div>
   </details>
   <details class="menu">

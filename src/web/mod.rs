@@ -87,10 +87,10 @@ impl App {
 pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
     db::open(&cfg.db_path())?; // apply migrations once, up front
     let mut env = templates()?;
-    // The header's "albums to sort" pill, looked up when a page renders.
+    // The gear menu's "To sort" list, looked up when a page renders.
     let db_path = cfg.db_path();
-    env.add_function("guide_pill", move |user: i64| -> minijinja::Value {
-        let pill = db::connect(&db_path).ok().and_then(|c| {
+    env.add_function("guides_waiting", move |user: i64| -> minijinja::Value {
+        let list = db::connect(&db_path).ok().and_then(|c| {
             let u = c
                 .query_row(
                     "SELECT id, name, admin FROM user WHERE id = ?",
@@ -104,10 +104,9 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
                     },
                 )
                 .ok()?;
-            guide::pill(&c, &u).ok().flatten()
+            guide::waiting(&c, &u).ok()
         });
-        pill.map(|h| minijinja::Value::from(minijinja::value::Serde(h)))
-            .unwrap_or(minijinja::Value::from(()))
+        minijinja::Value::from(minijinja::value::Serde(list.unwrap_or_default()))
     });
     // The gear menu's count of Review cards waiting (admins only ask).
     let db_path = cfg.db_path();

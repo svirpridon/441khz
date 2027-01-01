@@ -562,15 +562,15 @@ pub fn to_sort(conn: &Connection, user: &User, id: i64) -> anyhow::Result<Option
     }
 }
 
-/// For the header: your guides with something to sort, the best one first (new albums,
-/// then the most left). A snoozed guide shows again only when something arrives after the
-/// snooze.
-pub fn pill(conn: &Connection, user: &User) -> anyhow::Result<Option<serde_json::Value>> {
+/// For the gear menu: your guides with something to sort, the best one first (new albums,
+/// then the most left). `quiet`: snoozed, and nothing has arrived since; it's still listed
+/// but doesn't light the gear's dot.
+pub fn waiting(conn: &Connection, user: &User) -> anyhow::Result<Vec<serde_json::Value>> {
     let ids: Vec<i64> = conn
         .prepare("SELECT id FROM collection WHERE guided = 1 AND owner = ? ORDER BY main DESC, lower(name)")?
         .query_map([user.id], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    let mut active: Vec<(Guide, Counts)> = Vec::new();
+    let mut active: Vec<(Guide, Counts, bool)> = Vec::new();
     for id in ids {
         let Some(g) = load(conn, user, id)? else {
             continue;
@@ -579,19 +579,20 @@ pub fn pill(conn: &Connection, user: &User) -> anyhow::Result<Option<serde_json:
         if c.left + c.later == 0 {
             continue;
         }
-        if let Some(snooze) = &g.snooze
-            && counts(conn, g.id, g.source_id, snooze)?.new == 0
-        {
-            continue;
-        }
-        active.push((g, c));
+        let quiet = match &g.snooze {
+            Some(snooze) => counts(conn, g.id, g.source_id, snooze)?.new == 0,
+            None => false,
+        };
+        active.push((g, c, quiet));
     }
-    active.sort_by_key(|(_, c)| (std::cmp::Reverse(c.new > 0), std::cmp::Reverse(c.left)));
-    let Some((g, c)) = active.first() else {
-        return Ok(None);
-    };
-    Ok(Some(serde_json::json!({
-        "id": g.id, "name": g.name, "url": format!("/guide/{}", g.id), "left": c.left + c.later, "new": c.new,
-        "more": active.len() - 1,
-    })))
+    active.sort_by_key(|(_, c, _)| (std::cmp::Reverse(c.new > 0), std::cmp::Reverse(c.left)));
+    Ok(active
+        .iter()
+        .map(|(g, c, quiet)| {
+            serde_json::json!({
+                "name": g.name, "url": format!("/guide/{}", g.id),
+                "left": c.left + c.later, "new": c.new, "quiet": quiet,
+            })
+        })
+        .collect())
 }

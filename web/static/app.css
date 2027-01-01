@@ -35,6 +35,7 @@ code { font-size: .9em; background: var(--hover); padding: .1em .35em; border-ra
 .menu-list a:hover, .menu-list button.link:hover { background: var(--hover); }
 .menu-list a[aria-current] { font-weight: 600; }
 .menu-list form { margin: 0; }
+.menu-part { border-top: 1px solid var(--line); margin-top: .35rem; padding-top: .35rem; } .menu-head { display: block; padding: .3rem .7rem .1rem; color: var(--muted); font-size: .82rem; }
 .menu-who { color: var(--muted); font-size: .85rem; border-bottom: 1px solid var(--line); border-radius: 0; margin-bottom: .25rem; }
 main { padding: 1.2rem 1.5rem; max-width: 1400px; margin: 0 auto; }
 
@@ -127,11 +128,11 @@ body.no-player { --player-h: 0px; } .no-player .player { display: none; }
    sideways when they don't fit. */
 @media (max-width: 760px) {
   .top { flex-wrap: wrap; gap: .5rem .9rem; padding: .5rem .9rem; }
+  .top .brand { margin-right: auto; } /* the menus open leftwards: keep them at the right edge */
   .top nav { order: 10; flex-basis: 100%; overflow-x: auto; scrollbar-width: none; gap: 1.1rem; padding-bottom: .1rem; }
   .top nav::-webkit-scrollbar { display: none; }
   .top .search { flex: 1; min-width: 0; }
   .top .search input { width: 100%; }
-  .guide-pill { order: 11; }
 }
 .letters { display: flex; flex-wrap: wrap; gap: .15rem .5rem; }
 .letters a { color: var(--muted); text-decoration: none; font-weight: 600; }
@@ -351,11 +352,6 @@ kbd { font: inherit; font-size: .75em; border: 1px solid currentColor; border-ra
 .g-rel-act { display: flex; gap: .25rem; }
 .g-rel-act button.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
 .guide-link { font-size: .85rem; color: var(--muted); }
-.guide-pill { display: inline-flex; align-items: center; gap: .2rem; border: 1px solid var(--accent); border-radius: 999px; padding: .15rem .2rem .15rem .8rem; font-size: .88rem; white-space: nowrap; }
-.guide-pill a { text-decoration: none; color: var(--accent); }
-.guide-pill a:hover { text-decoration: underline; }
-.guide-pill form { display: inline; } .guide-pill button { background: none; border: 0; color: var(--muted); padding: 0 .4rem; }
-@media (max-width: 900px) { .guide-pill a { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; } }
 .users td form { display: inline-flex; gap: .3rem; align-items: center; }
 .users .pw input, .newuser input:not([type=checkbox]) { font: inherit; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: 5px; background: var(--card); color: var(--fg); }
 .newuser { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; margin-bottom: .6rem; }

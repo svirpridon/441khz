@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 {% from "card.html" import where %}
 {% block title %}Building {{ guide.name }} · 441khz{% endblock %}
-{% block guidepill %}{% endblock %}
 {% block main %}
 <div class="guide" id="guide">
   <div class="bar">
@@ -19,7 +18,7 @@
     </form>
     <details class="manage g-manage"><summary>Guide</summary>
       <form method="post" action="/guide/{{ guide.id }}/settings"><input type="hidden" name="action" value="snooze">
-        <button type="submit" class="small">Hide until new albums arrive</button></form>
+        <button type="submit" class="small" title="It stays listed under the gear, without the dot">No reminder until new albums arrive</button></form>
       <form method="post" action="/guide/{{ guide.id }}/settings" hx-confirm="Switch off the guide for {{ guide.name }}? Answers are kept."><input type="hidden" name="action" value="off">
         <button type="submit" class="small">Switch the guide off</button></form>
     </details>

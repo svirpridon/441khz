@@ -674,6 +674,23 @@
       else m.removeAttribute("aria-current");
     });
   }
+  // The gear's counts and dot: taken from each page as it loads, but put in place only once
+  // the page is in: the link that was clicked may be in the gear, and htmx still needs it.
+  let newGear = null;
+  document.body.addEventListener("htmx:beforeSwap", (e) => {
+    const html = e.detail.target.id === "main" && e.detail.serverResponse;
+    const at = html ? html.indexOf('<details class="menu" id="gear">') : -1;
+    if (at >= 0) newGear = html.slice(at, html.indexOf("</details>", at) + 10);
+  });
+  document.body.addEventListener("htmx:afterSettle", () => {
+    const gear = $("gear");
+    if (!newGear || !gear) return;
+    const t = document.createElement("template");
+    t.innerHTML = newGear;
+    newGear = null;
+    gear.replaceChildren(...t.content.firstElementChild.childNodes);
+    htmx.process(gear);
+  });
   document.body.addEventListener("htmx:afterSettle", markSection);
   // Re-mark the playing track after htmx swaps in a new page.
   document.body.addEventListener("htmx:afterSettle", () => { show(); localTimes(); });
