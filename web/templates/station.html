@@ -54,7 +54,6 @@
       {% for c in playing %}{{ row(c, true) }}{% else %}
       <li class="st-empty">{% if station.editable %}Nothing yet. Drag a collection here, or press its +.{% else %}Nothing yet.{% endif %}</li>{% endfor %}
     </ul>
-    <p class="hint">All their songs are in one mix. 👍 songs come up three times as often; 👎 songs never do.</p>
   </section>
   {% if station.editable and others %}
   <section class="st-out" data-drop="remove">
