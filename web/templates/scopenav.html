@@ -3,13 +3,15 @@
     Shuffle, DJ and a ⋯ menu. Set before including: `page` (albums | artists | genres),
     `root` (the scope's address: /catalog or /collection/3), `count_label`,
     `search_label`, and for albums `sort`, `filters` ({artist, genre}) and `here_path`. -#}
+{% from "card.html" import where %}
 {% set views = true %}
 <form method="get" action="{{ here_path or root }}" class="toolbar" data-toolbar{% if coll %} data-tracks-url="/api/collection/{{ coll.id }}/tracks" data-scope="{% if not coll.main %}collection:{{ coll.id }}{% endif %}"{% endif %}>
   {% if coll and page == "albums" %}
-  <span class="tb-play">
-    <button type="button" class="primary" data-act="play-url" title="Play {{ coll.name }} in order"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M7 4v16l13-8z"/></svg> Play</button>
-    <button type="button" class="tb-icon" data-act="play-url" data-shuffle="1" aria-label="Shuffle" title="Shuffle"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
-    <button type="button" class="tb-icon tb-dj" data-act="dj" data-collection="{{ coll.id }}" title="A DJ playing from this collection: no artist, album or song too soon again">DJ</button>
+  <span class="tb-play split">
+    <button type="button" class="primary" data-act="play-url" data-mode="In order" title="Play {{ coll.name }} in order"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M7 4v16l13-8z"/></svg> Play</button>
+    <button type="button" class="tb-icon" data-act="play-url" data-mode="Shuffle" data-shuffle="1" aria-label="Shuffle" title="Shuffle"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
+    <button type="button" class="tb-icon tb-dj" data-act="dj" data-mode="DJ" data-collection="{{ coll.id }}" title="A DJ playing from this collection: no artist, album or song too soon again">DJ</button>
+    {{ where(coll.name) }}
   </span>
   {% endif %}
   {% if views %}

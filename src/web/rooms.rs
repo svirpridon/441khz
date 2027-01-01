@@ -180,7 +180,7 @@ fn program_of(uri: &str) -> Option<Program> {
     Program::parse(&id).filter(|_| id.starts_with("smapicontainer:"))
 }
 
-fn program_name(conn: &Connection, p: Program) -> rusqlite::Result<Option<String>> {
+fn program_name(conn: &Connection, p: Program) -> anyhow::Result<Option<String>> {
     Ok(match p {
         Program::Station(n) => conn
             .query_row("SELECT name FROM station WHERE id = ?", [n], |r| r.get(0))
@@ -191,7 +191,107 @@ fn program_name(conn: &Connection, p: Program) -> rusqlite::Result<Option<String
             })
             .optional()?
             .map(|n| format!("DJ: {n}")),
+        Program::List(n) => super::sonos_queue::sent_list(conn, n)?.map(|l| l.title),
     })
+}
+
+/// Start a program in a room on this user's Sonos account; its name.
+fn start(conn: &Connection, user: i64, ip: &str, p: Program) -> anyhow::Result<String> {
+    let Some(acct) = account(conn, user)? else {
+        anyhow::bail!("{NOT_LINKED}");
+    };
+    let name = program_name(conn, p)?.unwrap_or_else(|| "441khz".into());
+    upnp::start_program(ip, &acct, &p.id(), &name)?;
+    Ok(name)
+}
+
+const NOT_LINKED: &str = "441khz hasn't seen your Sonos account play yet. Play anything from 441khz in the Sonos app once, open the Sonos page while it plays, then try again.";
+
+/// `GET /api/speakers`: the groups a Play button can send to, for its menu.
+pub async fn targets(State(app): State<Shared>, user: User) -> Result<Response, AppError> {
+    tokio::task::spawn_blocking(move || {
+        let linked = account(&app.db()?, user.id)?.is_some();
+        let list: Vec<serde_json::Value> = groups(false)
+            .iter()
+            .map(|g| {
+                let now = super::sonos_live::now(&g.coordinator.uuid);
+                let playing = now
+                    .filter(|n| n.state == "PLAYING" || n.state == "TRANSITIONING")
+                    .map(|n| n.title);
+                serde_json::json!({ "id": g.coordinator.uuid, "name": g.name(), "playing": playing })
+            })
+            .collect();
+        Ok(axum::Json(serde_json::json!({
+            "groups": list,
+            "problem": (!linked).then_some(NOT_LINKED),
+        }))
+        .into_response())
+    })
+    .await?
+}
+
+/// What a Play button sends to a group: a station, a collection's DJ, or these tracks.
+#[derive(Deserialize)]
+pub struct PlayHere {
+    station: Option<i64>,
+    collection: Option<i64>,
+    #[serde(default)]
+    ids: Vec<String>,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    context: String,
+}
+
+/// `POST /api/speakers/<group>/play`: play it there. `{message}`, with 409 when it didn't.
+pub async fn send(
+    State(app): State<Shared>,
+    user: User,
+    Path(room): Path<String>,
+    axum::Json(s): axum::Json<PlayHere>,
+) -> Result<Response, AppError> {
+    tokio::task::spawn_blocking(move || {
+        let conn = app.db()?;
+        let done: anyhow::Result<String> = (|| {
+            // The group may have changed since the menu opened: any of its speakers will do.
+            let Some(g) = groups(false)
+                .into_iter()
+                .find(|g| g.members.iter().any(|m| m.uuid == room))
+            else {
+                anyhow::bail!("That speaker isn't there any more.");
+            };
+            let p = match (s.station, s.collection) {
+                (Some(n), _) => Program::Station(n),
+                (_, Some(n)) => Program::Collection(n),
+                _ if s.ids.is_empty() => anyhow::bail!("Nothing to play."),
+                _ => super::sonos_queue::send_list(
+                    &conn,
+                    user.id,
+                    &super::sonos_queue::SentList {
+                        title: if s.title.trim().is_empty() {
+                            "441khz".into()
+                        } else {
+                            s.title.trim().to_string()
+                        },
+                        context: s.context.clone(),
+                        tracks: s.ids.clone(),
+                    },
+                )?,
+            };
+            let name = start(&conn, user.id, &g.coordinator.ip, p)
+                .map_err(|e| anyhow::anyhow!("{} didn't start: {e:#}", g.name()))?;
+            Ok(format!("Playing {name} in {}.", g.name()))
+        })();
+        Ok(match done {
+            Ok(m) => axum::Json(serde_json::json!({ "message": m })).into_response(),
+            Err(e) => (
+                axum::http::StatusCode::CONFLICT,
+                axum::Json(serde_json::json!({ "message": format!("{e:#}") })),
+            )
+                .into_response(),
+        })
+    })
+    .await?
 }
 
 /// Speakers playing from 441khz say which account they use; remember its serial number
@@ -720,13 +820,7 @@ pub async fn act(
                     let Some(p) = Program::parse(&id) else {
                         anyhow::bail!("Pick a station or DJ to start.");
                     };
-                    let Some(acct) = account(&conn, user.id)? else {
-                        anyhow::bail!(
-                            "441khz hasn't seen your Sonos account play yet. Play anything from 441khz in the Sonos app once, open this page while it plays, then try again."
-                        );
-                    };
-                    let name = program_name(&conn, p)?.unwrap_or_else(|| "441khz".into());
-                    upnp::start_program(&ip, &acct, &p.id(), &name)?;
+                    let name = start(&conn, user.id, &ip, p)?;
                     let uri = p.id().replace(':', "%3a");
                     expect = Some(Box::new(move |_, now| {
                         now(&lead).is_some_and(|n| n.source_uri.to_lowercase().contains(&uri))

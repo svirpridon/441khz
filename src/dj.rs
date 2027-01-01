@@ -1,18 +1,17 @@
 //! The DJ: picks what plays next on a station. Pure: the web layer loads the songs,
 //! ratings and recent plays; this decides.
 //!
-//! A station is an ordered list of collections, each with a share of the picks. A song
-//! counts in the highest collection it's in. Ratings (already resolved station →
-//! collection → general by the caller) tune it: 👎 mutes the song, 👍 moves it up one
-//! collection, or doubles its chance when there's nothing above. Within a collection
-//! every song that passes the repeat rules is equally likely.
+//! A station is a set of collections, all their songs in one pool, each song once.
+//! Ratings (already resolved station → collection → general by the caller) decide how
+//! often a song comes up: 👎 never, 👍 `LIKED` times as often as an unrated one. Which
+//! collection a song is from, and in what order they were added, doesn't matter.
 //!
 //! Repeat rules: not the same artist within 6 songs, album within 10, song within 100
 //! (covers count: same work, else same title). Each is capped at half the station's
 //! variety, so a small station still plays; if nothing passes, they halve until
 //! something does.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 /// Repeat rules: how many recent plays to keep clear of.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,6 +27,9 @@ pub const SPACING: Spacing = Spacing {
     song: 100,
 };
 
+/// How much likelier a 👍 song is than an unrated one.
+const LIKED: u64 = 3;
+
 /// A playable track as the DJ sees it.
 #[derive(Clone, Debug)]
 pub struct Candidate {
@@ -39,8 +41,6 @@ pub struct Candidate {
     /// Work ID, else the title: covers and versions share it.
     pub work: Option<String>,
     pub title: String,
-    /// Positions (0 = top) of the station's collections this track is in.
-    pub tiers: Vec<usize>,
     /// Resolved rating at this station: -1, 0, 1.
     pub rating: i64,
 }
@@ -57,23 +57,13 @@ pub struct Played {
 struct Song {
     track: String,
     played: Played,
-    weight: u32,
+    weight: u64,
 }
 
-/// A station's songs sorted into collections, ready to pick from.
+/// A station's songs, ready to pick from.
 pub struct Station {
-    shares: Vec<u32>,
-    tiers: Vec<Vec<Song>>,
+    songs: Vec<Song>,
     spacing: Spacing,
-}
-
-/// "Halve down the list": 2 → 67/33, 3 → 57/29/14.
-pub fn default_shares(n: usize) -> Vec<u32> {
-    let n = n.min(16);
-    let total: u32 = (0..n).map(|i| 1 << (n - 1 - i)).sum();
-    (0..n)
-        .map(|i| (((1u32 << (n - 1 - i)) * 100) as f64 / total as f64).round() as u32)
-        .collect()
 }
 
 /// Lower case, letters and digits only, words single-spaced; "The" and anything in
@@ -112,62 +102,35 @@ pub fn artist_key(artist: &str) -> String {
 }
 
 impl Station {
-    /// `shares[i]` is collection i's share; `candidates` may repeat a song across
-    /// collections and albums.
-    pub fn new(shares: &[u32], candidates: Vec<Candidate>) -> Station {
-        let n = shares.len();
-        // One entry per subject: the copy in the highest collection wins.
-        let mut best: HashMap<String, (usize, Candidate)> = HashMap::new();
-        for c in candidates {
-            let Some(&tier) = c.tiers.iter().filter(|&&t| t < n).min() else {
-                continue;
-            };
-            match best.get(&c.subject) {
-                Some((t, _)) if *t <= tier => {}
-                _ => {
-                    best.insert(c.subject.clone(), (tier, c));
-                }
-            }
-        }
-        let mut tiers: Vec<Vec<Song>> = vec![Vec::new(); n];
-        let mut entries: Vec<(usize, Candidate)> = best.into_values().collect();
-        entries.sort_by(|a, b| a.1.track.cmp(&b.1.track)); // deterministic for tests
-        for (tier, c) in entries {
-            if c.rating < 0 {
-                continue;
-            }
-            let (tier, weight) = match (c.rating > 0, tier) {
-                (true, 0) => (0, 2),
-                (true, t) => (t - 1, 1),
-                (false, t) => (t, 1),
-            };
-            tiers[tier].push(Song {
+    /// `candidates` may repeat a song (the same recording on several albums).
+    pub fn new(mut candidates: Vec<Candidate>) -> Station {
+        candidates.sort_by(|a, b| a.track.cmp(&b.track)); // deterministic for tests
+        let mut seen: HashSet<String> = HashSet::new();
+        let songs: Vec<Song> = candidates
+            .into_iter()
+            .filter(|c| c.rating >= 0 && seen.insert(c.subject.clone()))
+            .map(|c| Song {
+                weight: if c.rating > 0 { LIKED } else { 1 },
                 played: Played {
                     artist: artist_key(&c.artist),
                     album: c.album,
                     song: song_key(c.work.as_deref(), &c.title),
                 },
                 track: c.track,
-                weight,
-            });
-        }
-        let all = || tiers.iter().flatten();
-        let variety = |f: fn(&Song) -> &str| all().map(f).collect::<HashSet<_>>().len() / 2;
+            })
+            .collect();
+        let variety = |f: fn(&Song) -> &str| songs.iter().map(f).collect::<HashSet<_>>().len() / 2;
         let spacing = Spacing {
             artist: SPACING.artist.min(variety(|s| &s.played.artist)),
             album: SPACING.album.min(variety(|s| &s.played.album)),
             song: SPACING.song.min(variety(|s| &s.played.song)),
         };
-        Station {
-            shares: shares.to_vec(),
-            tiers,
-            spacing,
-        }
+        Station { songs, spacing }
     }
 
     /// How many songs it can play.
     pub fn songs(&self) -> usize {
-        self.tiers.iter().map(Vec::len).sum()
+        self.songs.len()
     }
 
     #[cfg(test)]
@@ -190,30 +153,17 @@ impl Station {
     }
 
     fn pick_one(&self, history: &[Played], rng: &mut Rng) -> Option<&Song> {
-        // Collections with songs, by share; the chosen one first, then the rest in order.
-        let live: Vec<usize> = (0..self.tiers.len())
-            .filter(|&i| !self.tiers[i].is_empty())
-            .collect();
-        if live.is_empty() {
-            return None;
-        }
-        let weights: Vec<u64> = live.iter().map(|&i| self.shares[i].max(1) as u64).collect();
-        let first = live[rng.weighted(&weights)];
-        let order: Vec<usize> = std::iter::once(first)
-            .chain(live.iter().copied().filter(|&i| i != first))
-            .collect();
         let mut spacing = self.spacing;
         loop {
             let clear = Clear::new(history, spacing);
-            for &tier in &order {
-                let ok: Vec<&Song> = self.tiers[tier]
-                    .iter()
-                    .filter(|s| clear.allows(&s.played))
-                    .collect();
-                if !ok.is_empty() {
-                    let w: Vec<u64> = ok.iter().map(|s| s.weight as u64).collect();
-                    return Some(ok[rng.weighted(&w)]);
-                }
+            let ok: Vec<&Song> = self
+                .songs
+                .iter()
+                .filter(|s| clear.allows(&s.played))
+                .collect();
+            if !ok.is_empty() {
+                let w: Vec<u64> = ok.iter().map(|s| s.weight).collect();
+                return Some(ok[rng.weighted(&w)]);
             }
             if spacing
                 == (Spacing {
@@ -270,85 +220,39 @@ pub struct SampleAlbum {
     pub cover: String,
     pub artist: String,
     pub year: Option<i32>,
-    /// Position (0 = top) of the station's collection it's in; 0 outside stations.
-    pub tier: usize,
     /// 1 as is, 2 when the listener likes songs on it, 0 to leave it out.
     pub weight: u64,
 }
 
-/// Up to `n` covers that show what a station or collection plays, picked the way the
-/// DJ picks songs: a collection by its share (an album counts in the highest one it's
-/// in), then an album from it by weight; no artist twice until every artist has had a
-/// turn, never an album twice, and a different decade from the last pick when there's
-/// one to choose.
-pub fn sample_albums(
-    shares: &[u32],
-    albums: Vec<SampleAlbum>,
-    n: usize,
-    rng: &mut Rng,
-) -> Vec<String> {
-    let mut best: HashMap<String, SampleAlbum> = HashMap::new();
-    for a in albums.into_iter().filter(|a| a.weight > 0) {
-        match best.get(&a.key) {
-            Some(b) if b.tier <= a.tier => {}
-            _ => {
-                best.insert(a.key.clone(), a);
-            }
-        }
-    }
-    let tiers = shares.len().max(1);
-    let mut pool: Vec<Vec<SampleAlbum>> = vec![Vec::new(); tiers];
-    let mut sorted: Vec<SampleAlbum> = best.into_values().collect();
-    sorted.sort_by(|a, b| a.key.cmp(&b.key)); // HashMap order isn't stable; picks must be
-    for a in sorted {
-        let t = a.tier.min(tiers - 1);
-        pool[t].push(a);
-    }
+/// Up to `n` covers that show what a station plays, picked the way the DJ picks songs: an
+/// album by weight; no artist twice until every artist has had a turn, never an album
+/// twice, and a different decade from the last pick when there's one to choose.
+pub fn sample_albums(albums: Vec<SampleAlbum>, n: usize, rng: &mut Rng) -> Vec<String> {
+    let mut pool: Vec<SampleAlbum> = albums.into_iter().filter(|a| a.weight > 0).collect();
+    pool.sort_by(|a, b| a.key.cmp(&b.key));
+    pool.dedup_by(|a, b| a.key == b.key); // in several of the collections
     let decade = |a: &SampleAlbum| a.year.map(|y| y / 10);
     let mut used: HashSet<String> = HashSet::new();
     let mut last: Option<i32> = None;
     let mut out = Vec::new();
-    while out.len() < n {
-        let live: Vec<usize> = (0..tiers).filter(|&i| !pool[i].is_empty()).collect();
-        if live.is_empty() {
-            break;
-        }
+    while out.len() < n && !pool.is_empty() {
+        let fresh =
+            |a: &SampleAlbum, used: &HashSet<String>| !used.contains(&artist_key(&a.artist));
         // Every artist left has had a turn: start a new round.
-        if pool
-            .iter()
-            .flatten()
-            .all(|a| used.contains(&artist_key(&a.artist)))
-        {
+        if !pool.iter().any(|a| fresh(a, &used)) {
             used.clear();
         }
-        let fresh = |t: usize| {
-            pool[t]
-                .iter()
-                .any(|a| !used.contains(&artist_key(&a.artist)))
-        };
-        let weights: Vec<u64> = live
-            .iter()
-            .map(|&i| shares.get(i).copied().unwrap_or(1).max(1) as u64)
-            .collect();
-        let chosen = live[rng.weighted(&weights)];
-        // The chosen collection has only artists already shown: the next one that has more.
-        let Some(t) = std::iter::once(chosen)
-            .chain(live.iter().copied())
-            .find(|&t| fresh(t))
-        else {
-            break;
-        };
-        let ok: Vec<usize> = (0..pool[t].len())
-            .filter(|&i| !used.contains(&artist_key(&pool[t][i].artist)))
+        let ok: Vec<usize> = (0..pool.len())
+            .filter(|&i| fresh(&pool[i], &used))
             .collect();
         let other_era: Vec<usize> = ok
             .iter()
             .copied()
-            .filter(|&i| last.is_none() || decade(&pool[t][i]) != last)
+            .filter(|&i| last.is_none() || decade(&pool[i]) != last)
             .collect();
         let from = if other_era.is_empty() { ok } else { other_era };
-        let w: Vec<u64> = from.iter().map(|&i| pool[t][i].weight).collect();
-        let a = pool[t].swap_remove(from[rng.weighted(&w)]);
+        let w: Vec<u64> = from.iter().map(|&i| pool[i].weight).collect();
+        let a = pool.swap_remove(from[rng.weighted(&w)]);
         used.insert(artist_key(&a.artist));
         last = decade(&a);
         out.push(a.cover);
@@ -475,7 +379,7 @@ impl Default for Rng {
 mod tests {
     use super::*;
 
-    fn song(track: &str, artist: &str, album: &str, title: &str, tiers: &[usize]) -> Candidate {
+    fn song(track: &str, artist: &str, album: &str, title: &str) -> Candidate {
         Candidate {
             track: track.into(),
             subject: format!("rec:{track}"),
@@ -483,19 +387,12 @@ mod tests {
             album: album.into(),
             work: None,
             title: title.into(),
-            tiers: tiers.to_vec(),
             rating: 0,
         }
     }
 
-    /// `artists` artists × `albums` albums each × `songs` songs each, all in `tier`.
-    fn pool(
-        prefix: &str,
-        artists: usize,
-        albums: usize,
-        songs: usize,
-        tier: usize,
-    ) -> Vec<Candidate> {
+    /// `artists` artists × `albums` albums each × `songs` songs each.
+    fn pool(prefix: &str, artists: usize, albums: usize, songs: usize) -> Vec<Candidate> {
         let mut v = Vec::new();
         for a in 0..artists {
             for b in 0..albums {
@@ -505,7 +402,6 @@ mod tests {
                         &format!("{prefix} artist {a}"),
                         &format!("{prefix}{a}-{b}"),
                         &format!("{prefix} song {a} {b} {s}"),
-                        &[tier],
                     ));
                 }
             }
@@ -513,13 +409,12 @@ mod tests {
         v
     }
 
-    fn album(key: &str, artist: &str, year: i32, tier: usize, weight: u64) -> SampleAlbum {
+    fn album(key: &str, artist: &str, year: i32, weight: u64) -> SampleAlbum {
         SampleAlbum {
             key: key.into(),
             cover: format!("c/{key}"),
             artist: artist.into(),
             year: Some(year),
-            tier,
             weight,
         }
     }
@@ -533,13 +428,12 @@ mod tests {
                     &format!("{a}-{b}"),
                     &format!("Artist {a}"),
                     1970 + b * 10,
-                    0,
                     1,
                 ));
             }
         }
-        v.push(album("muted", "Artist 9", 1990, 0, 0));
-        let picks = sample_albums(&[100], v, 12, &mut Rng::seeded(3));
+        v.push(album("muted", "Artist 9", 1990, 0));
+        let picks = sample_albums(v, 12, &mut Rng::seeded(3));
         assert_eq!(picks.len(), 12, "every album but the muted one");
         assert!(!picks.contains(&"c/muted".to_string()));
         // The first four are four different artists.
@@ -553,20 +447,6 @@ mod tests {
     }
 
     #[test]
-    fn samples_follow_shares_and_highest_collection() {
-        let mut v = Vec::new();
-        for i in 0..200 {
-            v.push(album(&format!("a{i}"), &format!("A{i}"), 1980, 0, 1));
-            v.push(album(&format!("b{i}"), &format!("B{i}"), 1980, 1, 1));
-        }
-        // In both: counts in the top one only, once.
-        v.push(album("a0", "A0", 1980, 1, 1));
-        let picks = sample_albums(&[75, 25], v, 100, &mut Rng::seeded(9));
-        let top = picks.iter().filter(|c| c.starts_with("c/a")).count();
-        assert!((60..90).contains(&top), "top collection got {top} of 100");
-    }
-
-    #[test]
     fn samples_alternate_decades_and_are_stable() {
         let v: Vec<SampleAlbum> = (0..10)
             .map(|i| {
@@ -574,13 +454,12 @@ mod tests {
                     &format!("{i}"),
                     &format!("Ar{i}"),
                     if i % 2 == 0 { 1975 } else { 1995 },
-                    0,
                     1,
                 )
             })
             .collect();
-        let a = sample_albums(&[1], v.clone(), 6, &mut Rng::seeded(5));
-        let b = sample_albums(&[1], v.clone(), 6, &mut Rng::seeded(5));
+        let a = sample_albums(v.clone(), 6, &mut Rng::seeded(5));
+        let b = sample_albums(v.clone(), 6, &mut Rng::seeded(5));
         assert_eq!(a, b);
         let decade = |c: &String| c[2..].parse::<usize>().unwrap() % 2;
         for w in a.windows(2) {
@@ -637,17 +516,6 @@ mod tests {
         assert_eq!(spaced_in_order(&v, 2), vec!["c/1", "c/3"]);
     }
 
-    fn tier_of(t: &str) -> char {
-        t.chars().next().unwrap()
-    }
-
-    #[test]
-    fn shares_halve_down_the_list() {
-        assert_eq!(default_shares(1), vec![100]);
-        assert_eq!(default_shares(2), vec![67, 33]);
-        assert_eq!(default_shares(3), vec![57, 29, 14]);
-    }
-
     #[test]
     fn names_compare_loosely() {
         assert_eq!(artist_key("The Beatles"), artist_key("beatles"));
@@ -665,63 +533,43 @@ mod tests {
     }
 
     #[test]
-    fn plays_follow_the_shares() {
-        let mut c = pool("a", 20, 3, 5, 0);
-        c.extend(pool("b", 20, 3, 5, 1));
-        let st = Station::new(&[75, 25], c);
-        let picks = st.pick(&[], 2000, &mut Rng::seeded(1));
-        let top = picks.iter().filter(|t| tier_of(t) == 'a').count();
-        assert!(
-            (1400..1600).contains(&top),
-            "top collection got {top} of 2000"
-        );
-    }
-
-    #[test]
-    fn a_song_counts_in_its_highest_collection_once() {
-        let mut c = pool("a", 10, 1, 3, 1);
-        // The same recording on another album, in the top collection too.
+    fn a_song_counts_once_however_many_albums_hold_it() {
+        let mut c = pool("a", 10, 1, 3);
         let mut dup = c[0].clone();
         dup.track = "b-dup".into();
-        dup.tiers = vec![0, 1];
         c.push(dup);
-        let st = Station::new(&[50, 50], c);
-        assert_eq!(st.songs(), 30);
-        assert_eq!(st.tiers[0].len(), 1);
-        assert_eq!(st.tiers[0][0].track, "b-dup");
+        assert_eq!(Station::new(c).songs(), 30);
     }
 
     #[test]
-    fn ratings_mute_promote_and_double() {
-        let mut c = pool("a", 10, 1, 2, 0);
-        c.extend(pool("b", 10, 1, 2, 1));
-        c[0].rating = -1; // muted
-        c[1].rating = 1; // top already: twice as likely
-        c[20].rating = 1; // moves up into the top collection
-        let st = Station::new(&[50, 50], c);
-        assert_eq!(st.songs(), 39);
-        assert_eq!(st.tiers[0].len(), 20);
-        assert!(st.tiers[0].iter().any(|s| s.track == "b0-0-0"));
-        assert_eq!(
-            st.tiers[0]
-                .iter()
-                .find(|s| s.track == "a0-0-1")
-                .unwrap()
-                .weight,
-            2
-        );
-        let picks = st.pick(&[], 500, &mut Rng::seeded(2));
-        assert!(!picks.iter().any(|t| t == "a0-0-0"));
+    fn ratings_decide_how_often() {
+        // One song per artist and album, so the repeat rules treat them all alike.
+        let mut c = pool("a", 100, 1, 1);
+        c[0].rating = -1;
+        for x in &mut c[1..34] {
+            x.rating = 1;
+        }
+        let liked: HashSet<String> = c[1..34].iter().map(|x| x.track.clone()).collect();
+        let st = Station::new(c);
+        assert_eq!(st.songs(), 99);
+        // 33 liked at 3 against 66 at 1: 60% of first picks.
+        let (mut up, mut rng) = (0, Rng::seeded(2));
+        for _ in 0..3000 {
+            let t = &st.pick(&[], 1, &mut rng)[0];
+            assert_ne!(t, "a0-0-0");
+            up += liked.contains(t) as usize;
+        }
+        assert!((1650..1950).contains(&up), "liked songs got {up} of 3000");
     }
 
     #[test]
     fn repeats_are_spaced() {
-        let st = Station::new(&[100], pool("a", 30, 4, 10, 0));
+        let st = Station::new(pool("a", 30, 4, 10));
         assert_eq!(st.spacing(), SPACING);
         let picks = st.pick(&[], 300, &mut Rng::seeded(3));
         let played: Vec<&Song> = picks
             .iter()
-            .map(|t| st.tiers[0].iter().find(|s| &s.track == t).unwrap())
+            .map(|t| st.songs.iter().find(|s| &s.track == t).unwrap())
             .collect();
         for (i, s) in played.iter().enumerate() {
             let before = &played[i.saturating_sub(SPACING.artist)..i];
@@ -744,20 +592,20 @@ mod tests {
 
     #[test]
     fn covers_are_the_same_song() {
-        let mut c = pool("a", 4, 2, 1, 0);
+        let mut c = pool("a", 4, 2, 1);
         for x in &mut c {
             x.title = "Hallelujah".into();
         }
-        c.extend(pool("b", 20, 2, 2, 0));
-        let st = Station::new(&[100], c);
+        c.extend(pool("b", 20, 2, 2));
+        let st = Station::new(c);
         let picks = st.pick(&[], 30, &mut Rng::seeded(4));
-        let halle = picks.iter().filter(|t| tier_of(t) == 'a').count();
+        let halle = picks.iter().filter(|t| t.starts_with('a')).count();
         assert!(halle <= 1, "{picks:?}");
     }
 
     #[test]
     fn recent_plays_elsewhere_count() {
-        let st = Station::new(&[100], pool("a", 10, 1, 3, 0));
+        let st = Station::new(pool("a", 10, 1, 3));
         let recent = vec![Played {
             artist: artist_key("a artist 0"),
             album: "x".into(),
@@ -771,25 +619,19 @@ mod tests {
 
     #[test]
     fn one_artist_still_plays_and_the_queue_never_runs_dry() {
-        let st = Station::new(&[100], pool("a", 1, 2, 3, 0));
+        let st = Station::new(pool("a", 1, 2, 3));
         assert_eq!(st.spacing().artist, 0);
         let picks = st.pick(&[], 10, &mut Rng::seeded(5));
         assert_eq!(picks.len(), 10);
         for w in picks.windows(2) {
             assert_ne!(w[0], w[1]);
         }
-        let tiny = Station::new(&[100], pool("a", 1, 1, 1, 0));
+        let tiny = Station::new(pool("a", 1, 1, 1));
         assert_eq!(tiny.pick(&[], 3, &mut Rng::seeded(6)).len(), 3);
         assert!(
-            Station::new(&[100], vec![])
+            Station::new(vec![])
                 .pick(&[], 3, &mut Rng::seeded(7))
                 .is_empty()
         );
-    }
-
-    #[test]
-    fn an_empty_collection_gives_its_share_away() {
-        let st = Station::new(&[90, 10], pool("b", 10, 2, 2, 1));
-        assert_eq!(st.pick(&[], 10, &mut Rng::seeded(8)).len(), 10);
     }
 }

@@ -350,6 +350,113 @@
       case "queue-one": { const at = add([tracks[i]]); if (cur < 0) load(at); else { show(); save(); } break; }
     }
   });
+  // ---- The ▾ beside a Play button: this browser, or one of the Sonos groups.
+  let whereMenu = null; // {el, btn}
+  function closeWhere(refocus) {
+    if (!whereMenu) return;
+    const { el, btn } = whereMenu;
+    whereMenu = null;
+    el.remove();
+    btn.setAttribute("aria-expanded", "false");
+    if (refocus) btn.focus();
+  }
+  // What a Play button plays, as /api/speakers/<group>/play takes it.
+  async function forSpeakers(act, title) {
+    const d = act.dataset;
+    if (d.act === "dj") return d.station ? { station: Number(d.station) } : { collection: Number(d.collection) };
+    let tracks;
+    if (d.act === "play-url") {
+      const r = await fetch(act.closest("[data-tracks-url]").dataset.tracksUrl + (d.shuffle ? "?shuffle=1" : ""));
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      tracks = await r.json();
+    } else tracks = JSON.parse(act.closest("[data-tracks]").dataset.tracks);
+    return { ids: tracks.map((t) => t.id), title, context: location.pathname + location.search };
+  }
+  async function playOn(group, act, title) {
+    toast(`Starting ${title} in ${group.name}…`);
+    try {
+      const body = await forSpeakers(act, title);
+      const r = await fetch(`/api/speakers/${encodeURIComponent(group.id)}/play`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({ message: `HTTP ${r.status}` }));
+      toast(j.message, !r.ok);
+      if (r.ok && !audio.paused) audio.pause(); // the music moved to the speakers
+    } catch (_) { toast(`Couldn't start it in ${group.name}; try again.`, true); }
+  }
+  async function openWhere(btn) {
+    const acts = [...btn.closest(".split").querySelectorAll("[data-act]")];
+    const title = btn.dataset.title;
+    let act = acts[0];
+    const el = document.createElement("div");
+    el.className = "where-menu"; el.setAttribute("role", "menu"); el.setAttribute("aria-label", `Play ${title} on`);
+    const entry = (role, text, sub, run) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.setAttribute("role", role); b.append(text);
+      if (sub) { const s = document.createElement("span"); s.className = "sub"; s.textContent = sub; b.append(s); }
+      b.onclick = run;
+      return b;
+    };
+    if (acts.length > 1) {
+      const row = document.createElement("div");
+      row.className = "where-modes"; row.setAttribute("role", "group"); row.setAttribute("aria-label", "How");
+      const modes = acts.map((a) => entry("menuitemradio", a.dataset.mode, "", () => {
+        act = a;
+        modes.forEach((m, i) => m.setAttribute("aria-checked", String(acts[i] === a)));
+      }));
+      modes.forEach((m, i) => m.setAttribute("aria-checked", String(i === 0)));
+      row.append(...modes);
+      el.append(row);
+    }
+    const here = entry("menuitem", "This browser", "", () => { closeWhere(true); act.click(); });
+    const note = document.createElement("p");
+    note.className = "hint"; note.textContent = "Looking for speakers…";
+    el.append(here, note);
+    document.body.append(el);
+    whereMenu = { el, btn };
+    btn.setAttribute("aria-expanded", "true");
+    const place = () => {
+      const r = btn.getBoundingClientRect(), m = el.getBoundingClientRect();
+      const floor = ($("player")?.getBoundingClientRect().top ?? innerHeight) - 8;
+      el.style.left = `${Math.max(8, Math.min(r.right - m.width, innerWidth - m.width - 8))}px`;
+      el.style.top = `${Math.max(8, r.bottom + 4 + m.height > floor ? Math.min(r.top - m.height - 4, floor - m.height) : r.bottom + 4)}px`;
+    };
+    place();
+    here.focus();
+    let j;
+    try {
+      const r = await fetch("/api/speakers");
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      j = await r.json();
+    } catch (_) { j = { groups: [], problem: "Couldn't ask for the speakers." }; }
+    if (whereMenu?.el !== el) return; // closed meanwhile
+    if (j.problem || !j.groups.length) note.textContent = j.problem || "No Sonos speakers found.";
+    else {
+      note.remove();
+      el.append(...j.groups.map((g) => entry("menuitem", g.name, g.playing === null ? "" : `playing${g.playing ? " " + g.playing : ""}`,
+        () => { closeWhere(true); playOn(g, act, title); })));
+    }
+    place();
+  }
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-where]");
+    const same = btn && whereMenu?.btn === btn;
+    if (!e.target.closest(".where-menu")) closeWhere(false);
+    if (btn && !same) openWhere(btn);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (!whereMenu) return;
+    if (e.key === "Escape") { e.stopPropagation(); return closeWhere(true); }
+    if (e.key === "Tab") return closeWhere(true);
+    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const all = [...whereMenu.el.querySelectorAll("button")];
+    all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus();
+  });
+  addEventListener("scroll", () => closeWhere(false), { passive: true });
+  addEventListener("resize", () => closeWhere(false));
+  document.body.addEventListener("htmx:beforeSwap", (e) => { if (e.detail.target.contains(whereMenu?.btn)) closeWhere(false); });
+
   // Select mode on album grids and track lists (the form #pick): tick items, then add
   // them to a collection. In: the Select button, or a long press on an item (as on a
   // phone). While selecting, a click anywhere on an item ticks it instead of opening or
@@ -378,7 +485,7 @@
   document.addEventListener("pointerdown", (e) => {
     const li = itemOf(e.target);
     if (!li || e.button > 0 || pickForm()?.classList.contains("selecting")) return;
-    if (e.target.closest("input, select, .rate, .cut, button.add")) return;
+    if (e.target.closest("input, select, .rate, .cut, button.add, .st-btn")) return;
     press = { li, x: e.clientX, y: e.clientY, timer: setTimeout(() => {
       setSelecting(true);
       tick(li, true);
@@ -390,6 +497,12 @@
   const cancelPress = () => { if (press) { clearTimeout(press.timer); press = null; } };
   document.addEventListener("pointermove", (e) => {
     if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) cancelPress();
+  });
+  // The press became a drag (station.js): undo what the hold started.
+  document.addEventListener("khz:drag", () => {
+    cancelPress();
+    swallowClick = false;
+    if (pickForm()?.classList.contains("selecting")) setSelecting(false);
   });
   document.addEventListener("pointerup", cancelPress);
   document.addEventListener("pointercancel", cancelPress);

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "card.html" import strip, add_button, search_box, hits_line %}
+{% from "card.html" import strip, add_button, search_box, hits_line, where %}
 {% block title %}Collections · 441khz{% endblock %}
 {% block main %}
 {% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
@@ -32,7 +32,7 @@
         {% if st %}· <a href="/guide/{{ c.id }}" class="guide-link">{% if st.left + st.later %}{% if st.new %}{{ st.new }} new · {% endif %}{{ st.left + st.later }} to sort{% else %}guide: caught up{% endif %}</a>
         {% elif c.editable %}· <a href="/guide/{{ c.id }}" class="guide-link">start a guide</a>{% endif %}</span>
       {% if hits[c.id|string] %}{{ hits_line(hits[c.id|string]) }}{% endif %}
-      <button type="button" class="small lcard-play" data-act="play-url" aria-label="Play {{ c.name }}">&#9654; Play</button>
+      <span class="split lcard-play"><button type="button" class="small" data-act="play-url" aria-label="Play {{ c.name }}">&#9654; Play</button>{{ where(c.name) }}</span>
     </div>
     {{ strip(strips[c.id|string]) }}
   </li>

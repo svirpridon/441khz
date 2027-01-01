@@ -1,4 +1,5 @@
-//! Sonos cloud queue for stations. The portal's "Radio endpoint" is
+//! Sonos cloud queue for stations, and for lists sent from a Play button (an album, a
+//! playlist, a collection: `sonos_list`, all queued at the start, then it ends). The portal's "Radio endpoint" is
 //! `<public base>/smapi/radio/v2.3`. A speaker uses it for a program whose ID has the
 //! `smapicontainer:` form (found by trying: `station:1` was played through SOAP
 //! getMetadata instead). It then asks `GET …/<container>/context`, `…/version` and
@@ -29,17 +30,65 @@ pub(super) enum Program {
     Station(i64),
     /// One collection's DJ.
     Collection(i64),
+    /// A fixed list (`sonos_list`).
+    List(i64),
+}
+
+/// A list sent to a speaker.
+pub(super) struct SentList {
+    pub title: String,
+    pub context: String,
+    pub tracks: Vec<String>,
+}
+
+/// Keep `tracks` as a list a speaker can play. Lists no speaker has used for a month go.
+pub(super) fn send_list(conn: &Connection, user: i64, list: &SentList) -> anyhow::Result<Program> {
+    conn.execute(
+        "DELETE FROM sonos_list WHERE created_at < datetime('now', '-30 days')
+           AND NOT EXISTS (SELECT 1 FROM sonos_queue q WHERE q.container = 'smapicontainer:l' || sonos_list.id)",
+        [],
+    )?;
+    conn.execute(
+        "INSERT INTO sonos_list (user_id, title, context, tracks) VALUES (?, ?, ?, ?)",
+        params![
+            user,
+            list.title,
+            list.context,
+            serde_json::to_string(&list.tracks)?
+        ],
+    )?;
+    Ok(Program::List(conn.last_insert_rowid()))
+}
+
+pub(super) fn sent_list(conn: &Connection, id: i64) -> anyhow::Result<Option<SentList>> {
+    let row: Option<(String, String, String)> = conn
+        .query_row(
+            "SELECT title, context, tracks FROM sonos_list WHERE id = ?",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    row.map(|(title, context, tracks)| {
+        Ok(SentList {
+            title,
+            context,
+            tracks: serde_json::from_str(&tracks)?,
+        })
+    })
+    .transpose()
 }
 
 impl Program {
-    /// `smapicontainer:3` (station), `smapicontainer:c5` (collection DJ); the older
+    /// `smapicontainer:3` (station), `smapicontainer:c5` (collection DJ),
+    /// `smapicontainer:l7` (a sent list); the older
     /// `station:3` / `cdj:5` IDs too (Sonos favorites made before the switch).
     pub(super) fn parse(id: &str) -> Option<Program> {
         let (kind, rest) = id.split_once(':')?;
         match kind {
-            "smapicontainer" => match rest.strip_prefix('c') {
-                Some(c) => c.parse().ok().map(Program::Collection),
-                None => rest.parse().ok().map(Program::Station),
+            "smapicontainer" => match (rest.strip_prefix('c'), rest.strip_prefix('l')) {
+                (Some(c), _) => c.parse().ok().map(Program::Collection),
+                (_, Some(l)) => l.parse().ok().map(Program::List),
+                _ => rest.parse().ok().map(Program::Station),
             },
             "station" => rest.parse().ok().map(Program::Station),
             "cdj" => rest.parse().ok().map(Program::Collection),
@@ -52,23 +101,29 @@ impl Program {
         match self {
             Program::Station(n) => format!("smapicontainer:{n}"),
             Program::Collection(n) => format!("smapicontainer:c{n}"),
+            Program::List(n) => format!("smapicontainer:l{n}"),
         }
     }
 
-    pub(super) fn dj(self, n: usize, upcoming: Vec<String>) -> DjRequest {
-        match self {
-            Program::Station(id) => DjRequest::station(id, n),
-            Program::Collection(id) => DjRequest::collection(id, n),
-        }
-        .with_upcoming(upcoming)
+    /// What to ask the DJ for its next songs (None for a fixed list: no DJ).
+    pub(super) fn dj(self, n: usize, upcoming: Vec<String>) -> Option<DjRequest> {
+        Some(
+            match self {
+                Program::Station(id) => DjRequest::station(id, n),
+                Program::Collection(id) => DjRequest::collection(id, n),
+                Program::List(_) => return None,
+            }
+            .with_upcoming(upcoming),
+        )
     }
 
     /// Where it's played from in the web UI, for the listening log.
-    pub(super) fn context(self) -> String {
-        match self {
-            Program::Station(n) => format!("/stations/{n}"),
-            Program::Collection(n) => format!("/collection/{n}"),
-        }
+    pub(super) fn context(self, conn: &Connection) -> anyhow::Result<Option<String>> {
+        Ok(match self {
+            Program::Station(n) => Some(format!("/stations/{n}")),
+            Program::Collection(n) => Some(format!("/collection/{n}")),
+            Program::List(n) => sent_list(conn, n)?.map(|l| l.context),
+        })
     }
 }
 
@@ -265,7 +320,14 @@ pub async fn handle(
             }
             ("GET", "context") => {
                 let cx = Ctx::new(&conn, &app, &speakers, &images, user);
-                let Some(label) = cx.dj_label(&program.dj(1, Vec::new()))? else {
+                let label = match program {
+                    Program::List(n) => sent_list(&conn, n)?.map(|l| l.title),
+                    _ => match program.dj(1, Vec::new()) {
+                        Some(req) => cx.dj_label(&req)?,
+                        None => None,
+                    },
+                };
+                let Some(label) = label else {
                     return Ok(error(StatusCode::NOT_FOUND, "notFound"));
                 };
                 let v = queue(&conn, &player)?
@@ -273,7 +335,7 @@ pub async fn handle(
                     .map_or(0, |q| q.version);
                 Ok(json_reply(
                     StatusCode::OK,
-                    context(&container, &label, v),
+                    context(&container, &label, v, matches!(program, Program::List(_))),
                 ))
             }
             ("GET", "itemWindow") => {
@@ -340,7 +402,7 @@ pub async fn handle(
     Ok(res)
 }
 
-fn context(container: &str, label: &str, version: i64) -> Value {
+fn context(container: &str, label: &str, version: i64, fixed: bool) -> Value {
     json!({
         "contextVersion": CONTEXT_VERSION,
         "queueVersion": format!("QV:{version}"),
@@ -353,7 +415,8 @@ fn context(container: &str, label: &str, version: i64) -> Value {
         "reports": reports(),
         "playbackPolicies": {
             "canSkip": true,
-            "canSkipBack": false,
+            // The DJ only goes forward; an album or playlist goes back too.
+            "canSkipBack": fixed,
             "canSkipToItem": true,
             "canSeek": true,
             "canRepeat": false,
@@ -400,15 +463,26 @@ fn window(
         })
         .unwrap_or(0);
 
+    let fixed = matches!(program, Program::List(_));
+    if let Program::List(n) = program
+        && list.is_empty()
+    {
+        if let Some(l) = sent_list(conn, n)? {
+            append(conn, q.id, &l.tracks)?;
+        }
+        list = items(conn, q.id)?;
+    }
     // Top up so `ahead` songs follow the one playing.
     let have = list.len().saturating_sub(at + 1);
-    if list.is_empty() || have < ahead {
+    if !fixed && (list.is_empty() || have < ahead) {
         let upcoming: Vec<String> = list[at.min(list.len())..]
             .iter()
             .map(|(_, t)| t.clone())
             .collect();
         let n = (ahead + 1 - have.min(ahead)).max(10);
-        if let Some(tracks) = cx.dj_track_ids(&program.dj(n, upcoming))? {
+        if let Some(req) = program.dj(n, upcoming)
+            && let Some(tracks) = cx.dj_track_ids(&req)?
+        {
             append(conn, q.id, &tracks)?;
         }
         list = items(conn, q.id)?;
@@ -455,7 +529,7 @@ fn window(
     }
     let mut out = json!({
         "includesBeginningOfQueue": q.dropped == 0 && from == 0,
-        "includesEndOfQueue": false,
+        "includesEndOfQueue": fixed && to == list.len(),
         "contextVersion": CONTEXT_VERSION,
         "queueVersion": format!("QV:{}", q.version),
         "items": out_items,
@@ -510,7 +584,11 @@ mod tests {
 
     #[test]
     fn program_ids_round_trip() {
-        for p in [Program::Station(3), Program::Collection(5)] {
+        for p in [
+            Program::Station(3),
+            Program::Collection(5),
+            Program::List(7),
+        ] {
             assert_eq!(Program::parse(&p.id()), Some(p));
         }
         assert_eq!(Program::parse("station:2"), Some(Program::Station(2)));

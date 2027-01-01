@@ -487,6 +487,25 @@ const MIGRATIONS: &[&str] = &[
             WHERE p.collection_id = ca.collection_id AND p.album_key = ca.album_key
               AND (t.id = p.track_id OR (t.id > p.track_id || '.' AND t.id < p.track_id || '/')));
     "#,
+    // 31: a station is a set of collections, all in one pool; ratings decide what plays, not
+    // their order or a share each.
+    r#"
+    ALTER TABLE station_source DROP COLUMN position;
+    ALTER TABLE station_source DROP COLUMN share;
+    "#,
+    // 32: a fixed list (an album, a playlist, a collection, shuffled or not) sent to a Sonos
+    // group from a Play button's menu. The speaker plays it from our cloud queue, like a
+    // station, as smapicontainer:l<id>.
+    r#"
+    CREATE TABLE sonos_list (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id    INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+        title      TEXT NOT NULL,
+        context    TEXT NOT NULL,            -- where it was played from, for the listening log
+        tracks     TEXT NOT NULL,            -- JSON array of track IDs, in order
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

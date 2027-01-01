@@ -1,46 +1,67 @@
 {% extends "base.html" %}
+{% from "card.html" import strip, where %}
 {% block title %}{{ station.name }} · Stations · 441khz{% endblock %}
+
+{#- One collection: in the station or not. Drag it to the other list, hold it to start
+    selecting, or use its button. -#}
+{% macro row(c, inside) -%}
+<li class="st-row" data-glide-id="{{ c.id }}">
+  {% if station.editable %}<input type="checkbox" name="pick" value="{{ c.id }}" class="pick" aria-label="Select {{ c.name }}">{% endif %}
+  <span class="st-what"><a href="/collection/{{ c.id }}" draggable="false">{{ c.name }}</a>
+    <span class="hint">{{ c.albums }} album{% if c.albums != 1 %}s{% endif %}{% if not c.owner %} · public{% elif not c.mine %} · {{ c.owner }}'s{% endif %}</span></span>
+  {{ strip(strips[c.id|string]) }}
+  {% if station.editable %}{% if inside %}
+  <button type="submit" name="action" value="remove:{{ c.id }}" class="st-btn out" aria-label="Take {{ c.name }} out of the station" title="Take it out of the station"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
+  {% else %}
+  <button type="submit" name="action" value="add:{{ c.id }}" class="st-btn" aria-label="Add {{ c.name }} to the station" title="Add it to the station"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+  {% endif %}{% endif %}
+</li>
+{%- endmacro %}
+
 {% block main %}
-<div class="bar"><h1>{{ station.name }}</h1>
-  <button type="button" class="primary" data-act="dj" data-station="{{ station.id }}">&#9654; Play</button></div>
+<div id="station" data-glide>
 {% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
 {% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
-<form method="post" action="/stations/{{ station.id }}" class="station-ed">
-  <label>Name <input name="name" value="{{ station.name }}"></label>
-  <p class="hint">The DJ picks a collection by its share, then a song from it. A song counts in the highest
-    collection it's in. 👍 moves a song up one collection (at the top: twice as likely); 👎 mutes it here.</p>
-  <table class="sources">
-    <thead><tr><th>Collection</th><th>Share</th><th></th><th></th></tr></thead>
-    <tbody>
-    {% for src in station.sources %}
-    <tr>
-      <td><a href="/collection/{{ src.collection }}">{{ src.name }}</a> <span class="hint">{{ src.albums }} album{% if src.albums != 1 %}s{% endif %}</span></td>
-      <td><input type="number" name="share:{{ src.collection }}" value="{{ src.share }}" min="1" max="1000" aria-label="Share for {{ src.name }}"></td>
-      <td class="pct">{{ src.percent }}%</td>
-      <td class="moves">
-        <button type="submit" class="small" name="action" value="up:{{ src.collection }}" aria-label="Move {{ src.name }} up"{% if loop.first %} disabled{% endif %}>&#8593;</button>
-        <button type="submit" class="small" name="action" value="down:{{ src.collection }}" aria-label="Move {{ src.name }} down"{% if loop.last %} disabled{% endif %}>&#8595;</button>
-        <button type="submit" class="small" name="action" value="remove:{{ src.collection }}" aria-label="Remove {{ src.name }}">Remove</button>
-      </td>
-    </tr>
-    {% else %}
-    <tr><td colspan="4" class="hint">No collections yet: add one below.</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  <p class="station-actions">
-    <button type="submit" class="primary" name="action" value="save">Save</button>
-    {% if station.sources|length > 1 %}<button type="submit" name="action" value="reset">Halve down the list</button>{% endif %}
-    {% if addable %}<span class="add">
-      <select name="add" aria-label="Collection to add">
-        {% for c in addable %}<option value="{{ c.id }}">{{ c.name }}{% if not c.owner %} (public){% elif not c.mine %} ({{ c.owner }}){% endif %}</option>{% endfor %}
-      </select>
-      <button type="submit" name="action" value="add">Add collection</button></span>{% endif %}
-  </p>
+<header class="st-banner">
+  {{ strip(banner) }}
+  <div class="st-bar">
+    <h1>{{ station.name }}</h1>
+    {% if not station.mine %}<span class="hint">{{ station.owner }}'s</span>{% endif %}
+    <span class="split"><button type="button" class="primary" data-act="dj" data-station="{{ station.id }}">&#9654; Play</button>{{ where(station.name) }}</span>
+    {% if station.editable %}
+    <button type="button" class="small st-select" data-select-toggle aria-pressed="false">Select</button>
+    <details class="menu">
+      <summary aria-label="More for {{ station.name }}" title="More"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg></summary>
+      <div class="menu-list">
+        <form method="post" action="/stations/{{ station.id }}" class="menu-rename"><input type="hidden" name="action" value="rename">
+          <input name="name" value="{{ station.name }}" aria-label="Station name"><button type="submit" class="small">Rename</button></form>
+        <form method="post" action="/stations/{{ station.id }}" hx-confirm="Delete the station {{ station.name }}? Its 👍/👎 go with it; the collections stay.">
+          <button type="submit" name="action" value="delete" class="link danger">Delete station</button></form>
+      </div>
+    </details>
+    {% endif %}
+  </div>
+</header>
+<form method="post" action="/stations/{{ station.id }}" class="pickform" id="pick" hx-post="/stations/{{ station.id }}" hx-target="#station" hx-select="#station" hx-swap="outerHTML">
+  <div class="picker">
+    <span><strong data-picked>0</strong> selected</span>
+    <button type="submit" name="action" value="add" class="primary st-add">Add to station</button>
+    <button type="submit" name="action" value="remove" class="st-remove">Take out of station</button>
+  </div>
+  <section class="st-in" data-drop="add">
+    <h2>Playing from</h2>
+    <ul class="st-list">
+      {% for c in playing %}{{ row(c, true) }}{% else %}
+      <li class="st-empty">{% if station.editable %}Nothing yet. Drag a collection here, or press its +.{% else %}Nothing yet.{% endif %}</li>{% endfor %}
+    </ul>
+    <p class="hint">All their songs are in one mix. 👍 songs come up three times as often; 👎 songs never do.</p>
+  </section>
+  {% if station.editable and others %}
+  <section class="st-out" data-drop="remove">
+    <h2>Other collections</h2>
+    <ul class="st-list">{% for c in others %}{{ row(c, false) }}{% endfor %}</ul>
+  </section>
+  {% endif %}
 </form>
-<details class="manage"><summary>Delete</summary>
-  <form method="post" action="/stations/{{ station.id }}" hx-confirm="Delete the station {{ station.name }}? Its 👍/👎 go with it; the collections stay.">
-    <button type="submit" class="small" name="action" value="delete">Delete station</button></form>
-</details>
-<p><a href="/stations">&larr; All stations</a></p>
+</div>
 {% endblock %}

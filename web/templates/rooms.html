@@ -4,17 +4,17 @@
 {#- Refreshes itself every 3 s (from what the speakers last told us, so it's cheap) (not while a control has focus or a speaker is being
     dragged); actions answer with the same block. -#}
 {% set here = "/speakers?g=" ~ sel.id if sel else "/speakers" %}
-<div id="speakers" hx-get="{{ here }}" hx-trigger="every 3s [!this.contains(document.activeElement) && !document.body.classList.contains('spk-dragging')]" hx-select="#speakers" hx-target="this" hx-swap="outerHTML" data-selected="{{ sel.id if sel else '' }}">
+<div id="speakers" data-glide hx-get="{{ here }}" hx-trigger="every 3s [!this.contains(document.activeElement) && !document.body.classList.contains('spk-dragging')]" hx-select="#speakers" hx-target="this" hx-swap="outerHTML" data-selected="{{ sel.id if sel else '' }}">
 {% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
 {% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
 {% if not rooms %}<p class="empty">No Sonos speakers found on the network.</p>{% else %}
 <div class="spk-layout">
 <ul class="spk-groups" aria-label="Speakers">
   {% for r in rooms %}
-  <li class="spk-group{% if sel and r.id == sel.id %} on{% endif %}{% if r.playing %} playing{% endif %}" data-group="{{ r.id }}">
+  <li class="spk-group{% if sel and r.id == sel.id %} on{% endif %}{% if r.playing %} playing{% endif %}" data-group="{{ r.id }}" data-glide-box="{{ r.id }}">
     <a class="spk-open" href="/speakers?g={{ r.id }}"{% if sel and r.id == sel.id %} aria-current="true"{% endif %}><span class="visually-hidden">{{ r.name }}</span></a>
     {% for m in r.members %}
-    <div class="spk" data-speaker="{{ m.uuid }}">
+    <div class="spk" data-speaker="{{ m.uuid }}" data-glide-id="{{ m.uuid }}">
       {% if m.icon %}<img src="/speakers/icon/{{ m.uuid }}" alt="" width="32" height="32" title="{{ m.model }}">{% else %}<svg class="spk-generic" viewBox="0 0 24 24" width="32" height="32" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="14" r="3.2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="7" r="1" fill="currentColor"/></svg>{% endif %}
       <span class="spk-name">{{ m.name }}{% if m.model %}<span class="visually-hidden"> ({{ m.model }})</span>{% endif %}</span>
       {% if loop.first and r.playing %}<span class="spk-playing" title="Playing"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M2 14V8M6 14V3M10 14V6M14 14V10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span class="visually-hidden">Playing</span></span>{% endif %}

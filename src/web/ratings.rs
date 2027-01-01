@@ -91,20 +91,26 @@ pub fn value(conn: &Connection, user: i64, level: Level, subject: &str) -> rusql
         .unwrap_or(0))
 }
 
-/// The station collection a song counts in: the highest one holding it (on any album).
-pub fn counts_in(conn: &Connection, station: i64, subject: &str) -> rusqlite::Result<Option<i64>> {
+/// What a station's collections say of a song, when it has no rating at the station: 👎 in
+/// any of those holding it wins (muted is muted), else 👍 in any. The main collection
+/// rates generally, so it isn't one of these.
+fn from_collections(
+    conn: &Connection,
+    user: i64,
+    station: i64,
+    subject: &str,
+) -> rusqlite::Result<i64> {
     conn.query_row(
         &format!(
-            "SELECT ss.collection_id FROM station_source ss
-               JOIN collection_track ct ON ct.collection_id = ss.collection_id
-             WHERE ss.station_id = ?1 AND ct.track_id IN (
-               SELECT t.id FROM track t WHERE {SUBJECT} = ?2)
-             ORDER BY ss.position LIMIT 1"
+            "SELECT min(r.value) FROM station_source ss
+               JOIN rating r ON r.scope = 'collection:' || ss.collection_id AND r.user_id = ?3 AND r.subject = ?2
+             WHERE ss.station_id = ?1 AND EXISTS (
+               SELECT 1 FROM collection_track ct JOIN track t ON t.id = ct.track_id
+               WHERE ct.collection_id = ss.collection_id AND {SUBJECT} = ?2)"
         ),
-        params![station, subject],
-        |r| r.get(0),
+        params![station, subject, user],
+        |r| Ok(r.get::<_, Option<i64>>(0)?.unwrap_or(0)),
     )
-    .optional()
 }
 
 /// What a song inherits at `level` when it has no rating of its own there.
@@ -119,16 +125,9 @@ pub fn inherited(
         Level::General => Ok(0),
         Level::Collection(_) => general(),
         Level::Station(id) => {
-            if let Some(c) = counts_in(conn, id, subject)? {
-                let v = value(
-                    conn,
-                    user,
-                    Level::Collection(c).for_user(conn, user)?,
-                    subject,
-                )?;
-                if v != 0 {
-                    return Ok(v);
-                }
+            let v = from_collections(conn, user, id, subject)?;
+            if v != 0 {
+                return Ok(v);
             }
             general()
         }
@@ -252,7 +251,7 @@ mod tests {
              INSERT INTO collection (id, name, owner) VALUES (1, 'Rock', 1), (2, 'Quiet', 1);
              INSERT INTO collection_album (collection_id, album_key) VALUES (1, 'cd/1'), (2, 'cd/2');
              INSERT INTO station (id, name, owner) VALUES (1, 'Evening', 1);
-             INSERT INTO station_source VALUES (1, 2, 0, 60), (1, 1, 1, 40);",
+             INSERT INTO station_source VALUES (1, 2), (1, 1);",
         )
         .unwrap();
         let g = Level::General;
@@ -269,14 +268,18 @@ mod tests {
         );
         assert!(subject_of(&conn, "nope").unwrap().is_none());
 
-        // The song counts in Quiet (position 0) at Evening, though it's in Rock too.
-        assert_eq!(counts_in(&conn, 1, &s).unwrap(), Some(2));
+        // Evening plays Quiet and Rock, and the song is in both: 👍 in one shows through,
+        // and 👎 in either wins.
         let ev = Level::Station(1);
         assert_eq!(inherited(&conn, 1, ev, &s).unwrap(), 1);
-        set(&conn, 1, Level::Collection(1), &s, -1).unwrap(); // Rock: not where it counts
-        assert_eq!(inherited(&conn, 1, ev, &s).unwrap(), 1);
-        set(&conn, 1, Level::Collection(2), &s, -1).unwrap();
+        set(&conn, 1, Level::Collection(1), &s, -1).unwrap();
         assert_eq!(inherited(&conn, 1, ev, &s).unwrap(), -1);
+        set(&conn, 1, Level::Collection(2), &s, 1).unwrap();
+        assert_eq!(inherited(&conn, 1, ev, &s).unwrap(), -1);
+        set(&conn, 1, Level::Collection(1), &s, 1).unwrap();
+        set(&conn, 1, g, &s, -1).unwrap();
+        assert_eq!(inherited(&conn, 1, ev, &s).unwrap(), 1);
+        set(&conn, 1, g, &s, 1).unwrap();
         assert_eq!(inherited(&conn, 1, Level::Collection(2), &s).unwrap(), 1);
         set(&conn, 1, ev, &s, 1).unwrap();
         assert_eq!(value(&conn, 1, ev, &s).unwrap(), 1);

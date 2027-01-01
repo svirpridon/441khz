@@ -312,8 +312,8 @@ pub fn export(conn: &Connection, library: &std::path::Path, user: &User) -> anyh
         let id = st["id"].as_i64().unwrap_or(-1);
         let sources = rows(
             conn,
-            "SELECT c.name AS collection, ss.share FROM station_source ss JOIN collection c ON c.id = ss.collection_id
-             WHERE ss.station_id = ? ORDER BY ss.position",
+            "SELECT c.name AS collection FROM station_source ss JOIN collection c ON c.id = ss.collection_id
+             WHERE ss.station_id = ? ORDER BY lower(c.name)",
             [id],
         )?;
         let o = st.as_object_mut().expect("rows are objects");

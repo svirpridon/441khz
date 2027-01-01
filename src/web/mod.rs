@@ -149,6 +149,8 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         .route("/speakers", get(rooms::page))
         .route("/speakers/{id}", post(rooms::act))
         .route("/speakers/icon/{uuid}", get(rooms::icon))
+        .route("/api/speakers", get(rooms::targets))
+        .route("/api/speakers/{id}/play", post(rooms::send))
         .route(
             "/upnp/notify/{uuid}/{service}",
             axum::routing::any(sonos_live::post),
@@ -350,6 +352,11 @@ async fn static_file(Path(name): Path<String>) -> Response {
             include_str!("../../web/static/speakers.js"),
             "text/javascript",
         ),
+        "station.js" => (
+            include_str!("../../web/static/station.js"),
+            "text/javascript",
+        ),
+        "glide.js" => (include_str!("../../web/static/glide.js"), "text/javascript"),
         "app.css" => (include_str!("../../web/static/app.css"), "text/css"),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };

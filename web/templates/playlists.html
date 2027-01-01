@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "card.html" import strip, search_box, hits_line %}
+{% from "card.html" import strip, search_box, hits_line, where %}
 {% block title %}Playlists · 441khz{% endblock %}
 {% block main %}
 <div class="listbar">
@@ -13,7 +13,7 @@
       <a class="lcard-name" href="/playlist/{{ p.owner|q }}/{{ p.name|q }}">{{ p.name }}</a>
       <span class="lcard-facts">{% if p.mine %}yours{% else %}{{ p.owner }}'s{% endif %} · {{ p.tracks }} track{% if p.tracks != 1 %}s{% endif %}</span>
       {% if p.hits %}{{ hits_line(p.hits) }}{% endif %}
-      <button type="button" class="small lcard-play" data-act="play-url" aria-label="Play {{ p.name }}">&#9654; Play</button>
+      <span class="split lcard-play"><button type="button" class="small" data-act="play-url" aria-label="Play {{ p.name }}">&#9654; Play</button>{{ where(p.name) }}</span>
     </div>
     {{ strip(p.strip) }}
   </li>

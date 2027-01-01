@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "rate.html" import rate %}
 {% from "pick.html" import picker %}
+{% from "card.html" import where %}
 {% block title %}{{ title }} · 441khz{% endblock %}
 {% block main %}
 <article class="album" data-tracks='{{ queue|tojson }}'>
@@ -28,7 +29,7 @@
       </div>
       {% if genres %}<p class="chips">{% for g in genres %}<a href="{{ path }}?genre={{ g|q }}">{{ g }}</a>{% endfor %}</p>{% endif %}
       <p class="actions">
-        <button type="button" data-act="play-all" class="primary">&#9654; Play</button>
+        <span class="split"><button type="button" data-act="play-all" class="primary">&#9654; Play</button>{{ where(title) }}</span>
         <button type="button" data-act="queue-all">Add to queue</button>
         <button type="button" data-act="save-playlist">Add to playlist</button>
         {% if editable %}<button type="button" data-select-toggle aria-pressed="false" title="Pick tracks for a collection (or hold a track)">Select</button>{% endif %}

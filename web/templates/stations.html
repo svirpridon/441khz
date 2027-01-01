@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% from "card.html" import strip, add_button %}
+{% from "card.html" import strip, add_button, where %}
 {% block title %}Stations · 441khz{% endblock %}
 {% block main %}
 {% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
 {% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
 <div class="listbar">
   {{ add_button("new-station", "New station") }}
-  <span class="hint">A DJ playing from several collections, more often from the top ones.</span>
+  <span class="hint">A DJ playing from your collections: 👍 songs more often, 👎 never.</span>
 </div>
 <dialog id="new-station" class="dlg">
   <form method="post" action="/stations">
@@ -16,7 +16,7 @@
       <select name="collection">
         {% for c in collections %}<option value="{{ c.id }}">{{ c.name }}{% if not c.owner %} (public){% elif not c.mine %} ({{ c.owner }}){% endif %}</option>{% endfor %}
       </select></label>
-    <p class="hint">Add more collections and set their shares on the station's page.</p>
+    <p class="hint">Add more collections on the station's page.</p>
     <div class="dlg-actions"><button type="button" data-close>Cancel</button><button type="submit" class="primary">Create</button></div>
   </form>
 </dialog>
@@ -24,9 +24,9 @@
   {% for s in stations %}
   <li class="lcard">
     <div class="lcard-head">
-      {% if s.editable %}<a class="lcard-name" href="/stations/{{ s.id }}">{{ s.name }}</a>{% else %}<span class="lcard-name">{{ s.name }}</span>{% endif %}
-      <span class="lcard-facts">{% if s.mine %}yours{% else %}{{ s.owner }}'s{% endif %} · {% for src in s.sources %}{{ src.name }} {{ src.percent }}%{% if not loop.last %}, {% endif %}{% else %}no collections yet{% endfor %}</span>
-      <button type="button" class="small lcard-play" data-act="dj" data-station="{{ s.id }}" aria-label="Play {{ s.name }}">&#9654; Play</button>
+      <a class="lcard-name" href="/stations/{{ s.id }}">{{ s.name }}</a>
+      <span class="lcard-facts">{% if s.mine %}yours{% else %}{{ s.owner }}'s{% endif %} · {% for src in s.sources %}{{ src.name }}{% if not loop.last %}, {% endif %}{% else %}no collections yet{% endfor %}</span>
+      <span class="split lcard-play"><button type="button" class="small" data-act="dj" data-station="{{ s.id }}" aria-label="Play {{ s.name }}">&#9654; Play</button>{{ where(s.name) }}</span>
     </div>
     {{ strip(strips[s.id|string]) }}
   </li>

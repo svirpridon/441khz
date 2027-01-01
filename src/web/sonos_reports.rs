@@ -60,19 +60,19 @@ impl Report {
 }
 
 /// `album:<key>` → `/album/<key>`, `station:3` → `/stations/3`; other menus as `sonos:<id>`.
-fn context(container: &str) -> Option<String> {
+fn context(conn: &Connection, container: &str) -> anyhow::Result<Option<String>> {
     if container.is_empty() {
-        return None;
+        return Ok(None);
     }
     if let Some(p) = super::sonos_queue::Program::parse(container) {
-        return Some(p.context());
+        return p.context(conn);
     }
-    Some(match container.split_once(':') {
+    Ok(Some(match container.split_once(':') {
         Some(("album", k)) => format!("/album/{k}"),
         // Some tracks of an album, opened from a collection: played from that collection.
         Some(("palbum", rest)) => format!("/collection/{}", rest.split(':').next().unwrap_or("")),
         _ => format!("sonos:{container}"),
-    })
+    }))
 }
 
 /// What a final report means, given the track's length (ms) if known.
@@ -149,7 +149,7 @@ fn convert(
                     position: position_ms.map(|p| p as f64 / 1000.0),
                     duration: length.map(|l| l as f64 / 1000.0),
                     at: iso(conn, at_ms)?,
-                    context: context(&r.container_id),
+                    context: context(conn, &r.container_id)?,
                     device: Some("sonos".into()),
                     source: Some("sonos".into()),
                 })
@@ -337,13 +337,35 @@ mod tests {
             r#"{"type":"final","actions":[{"skip":[{"positionMillis":2341}]}],"positionMillis":2341}"#,
         );
         assert_eq!(outcome(&v23, Some(200_000)), Some("skip"));
-        assert_eq!(context("cdj:4").as_deref(), Some("/collection/4"));
-        assert_eq!(context("palbum:7:R").as_deref(), Some("/collection/7"));
-        assert_eq!(context("smapicontainer:2").as_deref(), Some("/stations/2"));
-        assert_eq!(
-            context("artist:lib:X").as_deref(),
-            Some("sonos:artist:lib:X")
-        );
-        assert_eq!(context(""), None);
+        let dir = std::env::temp_dir().join(format!("khz-context-test-{}", std::process::id()));
+        let conn = crate::db::open(&dir.join("t.db")).unwrap();
+        conn.execute(
+            "INSERT INTO user (id, name, password_hash) VALUES (1, 'a', 'x')",
+            [],
+        )
+        .unwrap();
+        // A list sent from a Play button counts as played from the page it was sent from.
+        let list = super::super::sonos_queue::SentList {
+            title: "Road mix".into(),
+            context: "/playlist/a/Road mix".into(),
+            tracks: vec!["cd/1/01".into()],
+        };
+        let p = super::super::sonos_queue::send_list(&conn, 1, &list).unwrap();
+        for (container, want) in [
+            ("cdj:4", Some("/collection/4")),
+            ("palbum:7:R", Some("/collection/7")),
+            ("smapicontainer:2", Some("/stations/2")),
+            (p.id().as_str(), Some("/playlist/a/Road mix")),
+            ("smapicontainer:l99", None),
+            ("artist:lib:X", Some("sonos:artist:lib:X")),
+            ("", None),
+        ] {
+            assert_eq!(
+                context(&conn, container).unwrap().as_deref(),
+                want,
+                "{container}"
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

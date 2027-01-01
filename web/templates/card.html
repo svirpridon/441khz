@@ -12,6 +12,13 @@
 <button type="button" class="add-btn" data-dialog="{{ id }}" aria-label="{{ label }}" title="{{ label }}"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
 {%- endmacro %}
 
+{#- The ▾ beside a Play button: play it in this browser or on a Sonos group (player.js).
+    Goes right after the button, both inside <span class="split">; with several buttons in
+    there (data-mode names each), the menu offers them as ways to play. -#}
+{% macro where(title) -%}
+<button type="button" class="where" data-where data-title="{{ title }}" aria-haspopup="menu" aria-expanded="false" aria-label="Choose where to play {{ title }}" title="Play on…"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+{%- endmacro %}
+
 {#- A search box for a listing: the cards (#cards) filter as you type, to the lists
     whose name matches or that hold a match; the page stays put. -#}
 {% macro search_box(action, q, label) -%}

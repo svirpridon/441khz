@@ -87,35 +87,6 @@ impl Likes {
     }
 }
 
-fn sample(
-    conn: &Connection,
-    likes: &Likes,
-    sources: &[(i64, u32)],
-    scope: &str,
-    seed: &str,
-) -> rusqlite::Result<Vec<String>> {
-    let mut albums = Vec::new();
-    for (tier, &(coll, _)) in sources.iter().enumerate() {
-        for (key, artist, year, cover) in albums_in(conn, coll)? {
-            albums.push(SampleAlbum {
-                weight: likes.weight(scope, &key),
-                key,
-                cover,
-                artist,
-                year,
-                tier,
-            });
-        }
-    }
-    let shares: Vec<u32> = sources.iter().map(|s| s.1).collect();
-    Ok(dj::sample_albums(
-        &shares,
-        albums,
-        STRIP,
-        &mut Rng::seeded(dj::daily_seed(seed)),
-    ))
-}
-
 /// A collection's strip: its albums from A to Z, spread evenly (dj::spread_albums).
 pub fn collection(conn: &Connection, id: i64) -> rusqlite::Result<Vec<String>> {
     let albums: Vec<(String, String, String, String)> = conn
@@ -136,20 +107,31 @@ pub fn collection(conn: &Connection, id: i64) -> rusqlite::Result<Vec<String>> {
     Ok(dj::spread_albums(&albums, STRIP))
 }
 
-/// A station's strip: its collections by share.
+/// A station's strip: from all its collections, picked as its DJ would.
 pub fn station(
     conn: &Connection,
     likes: &Likes,
     id: i64,
-    sources: &[(i64, u32)],
+    collections: &[i64],
 ) -> rusqlite::Result<Vec<String>> {
-    sample(
-        conn,
-        likes,
-        sources,
-        &format!("station:{id}"),
-        &format!("station:{id}"),
-    )
+    let scope = format!("station:{id}");
+    let mut albums = Vec::new();
+    for &coll in collections {
+        for (key, artist, year, cover) in albums_in(conn, coll)? {
+            albums.push(SampleAlbum {
+                weight: likes.weight(&scope, &key),
+                key,
+                cover,
+                artist,
+                year,
+            });
+        }
+    }
+    Ok(dj::sample_albums(
+        albums,
+        STRIP,
+        &mut Rng::seeded(dj::daily_seed(&scope)),
+    ))
 }
 
 /// A playlist's strip: its albums in order, artists spaced.

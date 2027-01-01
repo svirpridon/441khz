@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "card.html" import where %}
 {% block title %}Building {{ guide.name }} · 441khz{% endblock %}
 {% block guidepill %}{% endblock %}
 {% block main %}
@@ -53,7 +54,7 @@
           <button name="decision" value="no" data-key="x">Not mine <kbd>X</kbd></button>
           <button name="decision" value="later" data-key="l">Later <kbd>L</kbd></button>
         </form>
-        <button type="button" data-act="play-all" id="g-play">&#9654; Play <kbd>Space</kbd></button>
+        <span class="split"><button type="button" data-act="play-all" id="g-play">&#9654; Play <kbd>Space</kbd></button>{{ where(album.title) }}</span>
         <span class="hint g-keys">N / P: next / previous track</span>
         {% if prev %}<a href="/guide/{{ guide.id }}?album={{ prev|q }}" class="button" data-key="u">Back <kbd>U</kbd></a>{% endif %}
       </div>

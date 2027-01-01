@@ -644,7 +644,21 @@ impl<'a> Ctx<'a> {
                 let Some(p) = Program::parse(id) else {
                     return Ok(None);
                 };
-                return dj(p.dj(DJ_BATCH, Vec::new()));
+                if let Program::List(n) = p {
+                    let Some(l) = super::sonos_queue::sent_list(self.conn, n)? else {
+                        return Ok(None);
+                    };
+                    let (from, count) = (index.max(0) as usize, count.max(0) as usize);
+                    let mut out = Vec::new();
+                    for t in l.tracks.iter().skip(from).take(count) {
+                        out.extend(self.track(t)?.map(|t| t.xml()));
+                    }
+                    return Ok(Some(list(index, l.tracks.len() as i64, &out)));
+                }
+                return match p.dj(DJ_BATCH, Vec::new()) {
+                    Some(req) => dj(req),
+                    None => Ok(None),
+                };
             }
             _ => return Ok(None),
         }))
@@ -681,6 +695,8 @@ impl<'a> Ctx<'a> {
                     .map(|t| Coll { id: id.into(), kind: "program", title: t, artist: None, art: None }),
                 Some(Program::Collection(n)) => named("SELECT name FROM collection WHERE id = ?", &n.to_string())?
                     .map(|t| Coll { id: id.into(), kind: "program", title: format!("DJ: {t}"), artist: None, art: None }),
+                Some(Program::List(n)) => super::sonos_queue::sent_list(self.conn, n)?
+                    .map(|l| Coll { id: id.into(), kind: "program", title: l.title, artist: None, art: None }),
                 None => None,
             },
             "pl" => rest.split_once('/').map(|(o, n)| Coll {

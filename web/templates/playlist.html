@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "card.html" import where %}
 {% block title %}{{ name }} · 441khz{% endblock %}
 {% block main %}
 <article data-tracks='{{ queue|tojson }}'>
@@ -6,7 +7,7 @@
   <h1 class="s-title">{{ name }}</h1>
   <p class="meta hint">{{ owner }}'s playlist · {{ queue|length }} tracks · {{ total|dur }}</p>
   <p class="actions">
-    <button type="button" data-act="play-all" class="primary">&#9654; Play</button>
+    <span class="split"><button type="button" data-act="play-all" class="primary">&#9654; Play</button>{{ where(name) }}</span>
     <button type="button" data-act="queue-all">Add to queue</button>
   </p>
   {% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
