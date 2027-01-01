@@ -13,8 +13,10 @@
     const fd = new FormData();
     fd.append("cover", file, file.name || "pasted");
     if (zone.dataset.return) fd.append("return", zone.dataset.return);
-    const r = await fetch(zone.dataset.action, { method: "POST", body: fd });
-    window.location.href = r.url;
+    try {
+      const r = await fetch(zone.dataset.action, { method: "POST", body: fd });
+      window.location.href = r.url;
+    } catch (_) { window.khzToast?.("The server didn't respond; the image wasn't sent.", true); }
   }
   const fromItems = (items) => [...(items || [])].map((i) => (i.kind === "file" ? i.getAsFile() : null)).find((f) => f && f.type.startsWith("image/"));
   for (const zone of document.querySelectorAll(".cover-drop")) {

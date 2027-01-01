@@ -149,7 +149,7 @@
     const value = Number(box.dataset.value) === want ? 0 : want;
     const scope = box.dataset.scope || "";
     try {
-      const r = await fetch("/api/rating/" + enc(box.dataset.track), {
+      const r = await ask("/api/rating/" + enc(box.dataset.track), {
         method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ value, scope }) });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const j = await r.json();
@@ -159,7 +159,7 @@
       if (box !== rateBox && rateBox.dataset.subject === j.subject && rateBox.dataset.scope !== j.scope) showRating(curTrack);
       // 👎 on the DJ: it won't play here again, so don't make you sit through it now.
       if (box === rateBox && dj && j.value === -1 && curTrack && curTrack.dj) next();
-    } catch (_) { toast("Couldn't save that rating; try again.", true); }
+    } catch (e) { why(e, "Couldn't save that rating; try again."); }
   });
 
   function load(i, at = 0, autoplay = true, how = "other") {
@@ -180,7 +180,7 @@
   let filling = null;
   async function djFetch(n) {
     const upcoming = queue.slice(Math.max(cur, 0)).map((q) => q.id);
-    const r = await fetch("/api/dj", { method: "POST", headers: { "content-type": "application/json" },
+    const r = await (queue.length ? fetch : ask)("/api/dj", { method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ ...dj.req, n, upcoming }) });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const j = await r.json();
@@ -212,7 +212,7 @@
       load(0);
     } catch (e) {
       dj = was; queue = prevQueue; cur = prevCur;
-      toast(e.message === "empty" ? "Nothing to play: the station's collections are empty." : "Couldn't start the DJ.", true);
+      why(e, e.message === "empty" ? "Nothing to play: the station's collections are empty." : "Couldn't start the DJ.");
     }
   }
   // Stop the DJ: what it had lined up goes; what's playing and anything you queued stays.
@@ -273,6 +273,33 @@
     t.textContent = text; t.className = bad ? "bad show" : "show";
     clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.className = ""; }, 4000);
   }
+  window.khzToast = toast;
+
+  // ---- When the server doesn't answer. Anything you press says so, at once if it's down,
+  // after a few seconds if it's just silent (that isn't cancelled: it may still finish).
+  // Background refreshes stay quiet.
+  const NO_ANSWER = "The server didn't respond. Try again in a moment.", SLOW = 5000;
+  const slowly = () => setTimeout(() => toast("Still waiting for the server…", true), SLOW);
+  async function ask(url, opts) {
+    const t = slowly();
+    try { return await fetch(url, opts); } catch (_) { throw new Error(NO_ANSWER); } finally { clearTimeout(t); }
+  }
+  const why = (e, text) => toast(e.message === NO_ANSWER ? NO_ANSWER : text, true);
+  const waiting = new WeakMap(); // request → its timer
+  const refresh = (c) => c?.verb === "get" && !!c.elt?.getAttribute?.("hx-trigger")?.startsWith("every");
+  document.addEventListener("htmx:beforeSend", (e) => {
+    if (!refresh(e.detail.requestConfig)) waiting.set(e.detail.xhr, slowly());
+  });
+  document.addEventListener("htmx:afterRequest", (e) => clearTimeout(waiting.get(e.detail.xhr)));
+  document.addEventListener("htmx:sendError", (e) => { if (!refresh(e.detail.requestConfig)) toast(NO_ANSWER, true); });
+  document.addEventListener("htmx:responseError", (e) => {
+    if (refresh(e.detail.requestConfig)) return;
+    const { status, responseText } = e.detail.xhr;
+    const text = (responseText || "").trim();
+    // Our own errors are a line of text; anything longer is a page from something between.
+    toast(text && text.length < 200 && !text.startsWith("<") ? text : `The server had a problem (HTTP ${status}).`, true);
+  });
+
   async function savePlaylist(ids) {
     if (!ids.length) return toast("Nothing to save.", true);
     let mine = [];
@@ -281,7 +308,10 @@
     const name = prompt(`Playlist name${hint}`, localStorage.getItem("khz.lastPlaylist") || "");
     if (!name) return;
     localStorage.setItem("khz.lastPlaylist", name);
-    const r = await fetch("/api/playlists", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, ids }) });
+    let r;
+    try {
+      r = await ask("/api/playlists", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, ids }) });
+    } catch (e) { return why(e); }
     const j = await r.json().catch(() => ({ message: `HTTP ${r.status}` }));
     toast(j.message, !r.ok);
   }
@@ -291,6 +321,11 @@
     load(cur + 1);
   });
   audio.addEventListener("play", show);
+  audio.addEventListener("error", () => {
+    if (!curTrack || !audio.hasAttribute("src")) return;
+    toast(`Couldn't load “${curTrack.title || "(untitled)"}” from the server.`, true);
+    show();
+  });
   audio.addEventListener("playing", () => {
     if (!started && curTrack) { started = true; report("start", curTrack, audio.currentTime); save(); }
   });
@@ -322,9 +357,13 @@
     }
     if (b.dataset.act === "play-url") {
       const src = b.closest("[data-tracks-url]");
-      const r = await fetch(src.dataset.tracksUrl + (b.dataset.shuffle ? "?shuffle=1" : ""));
       const ctx = location.pathname + location.search, scope = src.dataset.scope || "";
-      const tracks = (await r.json()).map((t) => ({ ...t, ctx, scope }));
+      let tracks;
+      try {
+        const r = await ask(src.dataset.tracksUrl + (b.dataset.shuffle ? "?shuffle=1" : ""));
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        tracks = (await r.json()).map((t) => ({ ...t, ctx, scope }));
+      } catch (e) { return why(e, "Couldn't get its songs; try again."); }
       if (!tracks.length) return toast("Nothing to play.", true);
       dj = null; queue = tracks; load(0);
       if (tracks.length >= 5000) toast("Queued the first 5,000 tracks.");
@@ -367,7 +406,7 @@
     if (d.act === "dj") return d.station ? { station: Number(d.station) } : { collection: Number(d.collection) };
     let tracks;
     if (d.act === "play-url") {
-      const r = await fetch(act.closest("[data-tracks-url]").dataset.tracksUrl + (d.shuffle ? "?shuffle=1" : ""));
+      const r = await ask(act.closest("[data-tracks-url]").dataset.tracksUrl + (d.shuffle ? "?shuffle=1" : ""));
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       tracks = await r.json();
     } else tracks = JSON.parse(act.closest("[data-tracks]").dataset.tracks);
@@ -377,12 +416,12 @@
     toast(`Starting ${title} in ${group.name}…`);
     try {
       const body = await forSpeakers(act, title);
-      const r = await fetch(`/api/speakers/${encodeURIComponent(group.id)}/play`, {
+      const r = await ask(`/api/speakers/${encodeURIComponent(group.id)}/play`, {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
       const j = await r.json().catch(() => ({ message: `HTTP ${r.status}` }));
       toast(j.message, !r.ok);
       if (r.ok && !audio.paused) audio.pause(); // the music moved to the speakers
-    } catch (_) { toast(`Couldn't start it in ${group.name}; try again.`, true); }
+    } catch (e) { why(e, `Couldn't start it in ${group.name}; try again.`); }
   }
   async function openWhere(btn) {
     const acts = [...btn.closest(".split").querySelectorAll("[data-act]")];
@@ -428,7 +467,7 @@
       const r = await fetch("/api/speakers");
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       j = await r.json();
-    } catch (_) { j = { groups: [], problem: "Couldn't ask for the speakers." }; }
+    } catch (_) { j = { groups: [], problem: "Couldn't get the list of speakers from the server." }; }
     if (whereMenu?.el !== el) return; // closed meanwhile
     if (j.problem || !j.groups.length) note.textContent = j.problem || "No Sonos speakers found.";
     else {
