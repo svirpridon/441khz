@@ -86,7 +86,8 @@
     $("p-sub").textContent = t ? [t.artist, t.album].filter(Boolean).join(" · ") : "";
     const img = $("p-cover");
     if (t && t.cover) { img.src = t.cover; img.hidden = false; } else { img.hidden = true; }
-    document.title = t ? `${t.title} · 441khz` : document.title;
+    const title = t && `${t.title} · 441khz`;
+    if (title && document.title !== title) document.title = title; // setting it flags a background tab
     $("p-dj").hidden = !dj;
     $("p-dj-name").textContent = dj ? dj.label : "";
     $("p-play").innerHTML = audio.paused ? ICON_PLAY : ICON_PAUSE;
