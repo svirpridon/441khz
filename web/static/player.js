@@ -566,14 +566,19 @@
   });
 
   // The toolbar over album lists: the view menu goes to that page, the sort menu
-  // re-sorts; both as boosted form submits, so the player keeps playing.
+  // re-sorts; both boosted, so the player keeps playing.
   document.addEventListener("change", (e) => {
     const form = e.target.closest("form[data-toolbar]");
     if (!form) return;
     if (e.target.matches("select[data-view]")) {
-      form.action = e.target.value;
-      form.querySelector("select[name=sort]")?.remove();
-      form.requestSubmit();
+      // As a boosted link: htmx fixed the form's own address when the page loaded, so
+      // submitting the form always went back to Albums.
+      const a = document.createElement("a");
+      a.href = e.target.value;
+      a.hidden = true;
+      form.append(a);
+      htmx.process(a);
+      a.click();
     } else if (e.target.matches("select[name=sort]")) {
       form.requestSubmit();
     }

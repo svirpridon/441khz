@@ -646,7 +646,8 @@ pub async fn thumb(
     let out = dir.join(format!("{key}.jpg"));
     if !out.exists() {
         tokio::fs::create_dir_all(&dir).await?;
-        let tmp = dir.join(format!("{key}.tmp.jpg"));
+        // Its own temporary file: two requests for a new cover may make it at once.
+        let tmp = dir.join(format!("{key}.{}.tmp.jpg", super::random_token()?));
         let status = tokio::process::Command::new("ffmpeg")
             .args(["-v", "error", "-y", "-i"])
             .arg(&path)
