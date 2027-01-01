@@ -431,16 +431,37 @@
       if (r.ok && !audio.paused) audio.pause(); // the music moved to the speakers
     } catch (e) { why(e, `Couldn't start it in ${group.name}; try again.`); }
   }
+  // Pictures for the menu: this device drawn (pages can't get at the browser's own icon),
+  // and each speaker's own, or a drawn one when it has none.
+  const drawn = (shapes) => {
+    const t = document.createElement("template");
+    t.innerHTML = `<svg class="pic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${shapes}</svg>`;
+    return t.content.firstChild;
+  };
+  const deviceIcon = () => drawn(matchMedia("(hover: none)").matches
+    ? '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2"/>'
+    : '<rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M12 17v3.5M8 20.5h8"/>');
+  function speakerIcon(uuid) {
+    const img = document.createElement("img");
+    img.className = "pic"; img.alt = "";
+    img.onerror = () => img.replaceWith(drawn('<rect x="6" y="2.5" width="12" height="19" rx="3"/><circle cx="12" cy="14" r="3.2"/><circle cx="12" cy="7" r=".6"/>'));
+    img.src = `/speakers/icon/${encodeURIComponent(uuid)}`;
+    return img;
+  }
   async function openWhere(btn) {
     const acts = [...btn.closest(".split").querySelectorAll("[data-act]")];
     const title = btn.dataset.title;
     let act = acts[0];
     const el = document.createElement("div");
     el.className = "where-menu"; el.setAttribute("role", "menu"); el.setAttribute("aria-label", `Play ${title} on`);
-    const entry = (role, text, sub, run) => {
+    const entry = (role, text, sub, run, pic) => {
       const b = document.createElement("button");
-      b.type = "button"; b.setAttribute("role", role); b.append(text);
-      if (sub) { const s = document.createElement("span"); s.className = "sub"; s.textContent = sub; b.append(s); }
+      b.type = "button"; b.setAttribute("role", role);
+      const words = document.createElement("span");
+      words.append(text);
+      if (sub) { const s = document.createElement("span"); s.className = "sub"; s.textContent = sub; words.append(s); }
+      if (pic) b.append(pic);
+      b.append(words);
       b.onclick = run;
       return b;
     };
@@ -455,7 +476,7 @@
       row.append(...modes);
       el.append(row);
     }
-    const here = entry("menuitem", "This browser", "", () => { closeWhere(true); act.click(); });
+    const here = entry("menuitem", "This browser", "", () => { closeWhere(true); act.click(); }, deviceIcon());
     const note = document.createElement("p");
     note.className = "hint"; note.textContent = "Looking for speakers…";
     el.append(here, note);
@@ -481,7 +502,7 @@
     else {
       note.remove();
       el.append(...j.groups.map((g) => entry("menuitem", g.name, g.playing === null ? "" : `playing${g.playing ? " " + g.playing : ""}`,
-        () => { closeWhere(true); playOn(g, act, title); })));
+        () => { closeWhere(true); playOn(g, act, title); }, speakerIcon(g.id))));
     }
     place();
   }

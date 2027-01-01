@@ -538,12 +538,11 @@ pub async fn icon(Path(uuid): Path<String>, _user: User) -> Result<Response, App
                     .into_iter()
                     .flat_map(|g| g.members)
                     .find(|m| m.uuid == uuid);
-                let path = DEVICES
-                    .lock()
-                    .unwrap()
+                // Asks the speaker what it is, if no page has yet.
+                let path = member
                     .as_ref()
-                    .and_then(|m| m.get(&uuid))
-                    .and_then(|d| d.icon.clone());
+                    .and_then(|m| devices(&[m]).remove(&uuid))
+                    .and_then(|d| d.icon);
                 match (member, path) {
                     (Some(m), Some(p)) => upnp::image(&m.ip, &p).ok().inspect(|b| {
                         ICONS

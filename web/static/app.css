@@ -558,6 +558,8 @@ a.lcard-name::after { content: ""; position: absolute; inset: 0; }
 .where-menu { position: fixed; z-index: 30; min-width: 13rem; max-width: min(22rem, calc(100vw - 16px)); max-height: 70vh; overflow-y: auto; background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / .2); padding: .35rem; display: flex; flex-direction: column; }
 .where-menu button { font: inherit; text-align: left; border: 0; background: none; color: inherit; padding: .5rem .7rem; border-radius: 5px; overflow-wrap: anywhere; }
 .where-menu button:hover, .where-menu button:focus-visible { background: var(--hover); }
+.where-menu button:has(> .pic) { display: flex; align-items: center; gap: .7rem; }
+.where-menu .pic { flex: none; width: 28px; height: 28px; object-fit: contain; color: var(--muted); }
 .where-menu .sub { display: block; color: var(--muted); font-size: .82rem; }
 .where-menu .hint { margin: 0; padding: .5rem .7rem; font-size: .88rem; }
 .where-modes { display: flex; gap: .25rem; padding-bottom: .35rem; margin-bottom: .35rem; border-bottom: 1px solid var(--line); }
