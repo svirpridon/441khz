@@ -368,6 +368,38 @@ async fn static_file(Path(name): Path<String>) -> Response {
         ),
         "glide.js" => (include_str!("../../web/static/glide.js"), "text/javascript"),
         "app.css" => (include_str!("../../web/static/app.css"), "text/css"),
+        "browser-brave.svg" => (
+            include_str!("../../web/static/browsers/brave.svg"),
+            "image/svg+xml",
+        ),
+        "browser-chrome.svg" => (
+            include_str!("../../web/static/browsers/chrome.svg"),
+            "image/svg+xml",
+        ),
+        "browser-edge.svg" => (
+            include_str!("../../web/static/browsers/edge.svg"),
+            "image/svg+xml",
+        ),
+        "browser-firefox.svg" => (
+            include_str!("../../web/static/browsers/firefox.svg"),
+            "image/svg+xml",
+        ),
+        "browser-opera.svg" => (
+            include_str!("../../web/static/browsers/opera.svg"),
+            "image/svg+xml",
+        ),
+        "browser-safari.svg" => (
+            include_str!("../../web/static/browsers/safari.svg"),
+            "image/svg+xml",
+        ),
+        "browser-samsung-internet.svg" => (
+            include_str!("../../web/static/browsers/samsung-internet.svg"),
+            "image/svg+xml",
+        ),
+        "browser-vivaldi.svg" => (
+            include_str!("../../web/static/browsers/vivaldi.svg"),
+            "image/svg+xml",
+        ),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     (

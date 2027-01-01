@@ -431,23 +431,32 @@
       if (r.ok && !audio.paused) audio.pause(); // the music moved to the speakers
     } catch (e) { why(e, `Couldn't start it in ${group.name}; try again.`); }
   }
-  // Pictures for the menu: this device drawn (pages can't get at the browser's own icon),
-  // and each speaker's own, or a drawn one when it has none.
+  // Pictures for the menu: this browser's logo, going by its user agent, and each
+  // speaker's own; drawn ones (a computer or phone, a speaker) where there's none.
   const drawn = (shapes) => {
     const t = document.createElement("template");
     t.innerHTML = `<svg class="pic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${shapes}</svg>`;
     return t.content.firstChild;
   };
+  const picture = (src, other) => {
+    const img = document.createElement("img");
+    img.className = "pic"; img.alt = "";
+    img.onerror = () => img.replaceWith(other());
+    img.src = src;
+    return img;
+  };
+  // In this order: most of them also claim to be Chrome, and Chrome to be Safari.
+  const BROWSERS = [["firefox", /Firefox|FxiOS/], ["edge", /Edg(e|A|iOS)?\//], ["opera", /OPR|OPT|Opera/],
+    ["samsung-internet", /SamsungBrowser/], ["vivaldi", /Vivaldi/], ["chrome", /Chrome|CriOS/], ["safari", /Version\/.*Safari/]];
+  function browserIcon() {
+    // Brave's user agent is Chrome's, but it says so here.
+    const name = navigator.brave ? "brave" : BROWSERS.find(([, is]) => is.test(navigator.userAgent))?.[0];
+    return name ? picture(`/static/browser-${name}.svg`, deviceIcon) : deviceIcon();
+  }
   const deviceIcon = () => drawn(matchMedia("(hover: none)").matches
     ? '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2"/>'
     : '<rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M12 17v3.5M8 20.5h8"/>');
-  function speakerIcon(uuid) {
-    const img = document.createElement("img");
-    img.className = "pic"; img.alt = "";
-    img.onerror = () => img.replaceWith(drawn('<rect x="6" y="2.5" width="12" height="19" rx="3"/><circle cx="12" cy="14" r="3.2"/><circle cx="12" cy="7" r=".6"/>'));
-    img.src = `/speakers/icon/${encodeURIComponent(uuid)}`;
-    return img;
-  }
+  const speakerIcon = (uuid) => picture(`/speakers/icon/${encodeURIComponent(uuid)}`, () => drawn('<rect x="6" y="2.5" width="12" height="19" rx="3"/><circle cx="12" cy="14" r="3.2"/><circle cx="12" cy="7" r=".6"/>'));
   async function openWhere(btn) {
     const acts = [...btn.closest(".split").querySelectorAll("[data-act]")];
     const title = btn.dataset.title;
@@ -476,7 +485,7 @@
       row.append(...modes);
       el.append(row);
     }
-    const here = entry("menuitem", "This browser", "", () => { closeWhere(true); act.click(); }, deviceIcon());
+    const here = entry("menuitem", "This browser", "", () => { closeWhere(true); act.click(); }, browserIcon());
     const note = document.createElement("p");
     note.className = "hint"; note.textContent = "Looking for speakers…";
     el.append(here, note);
