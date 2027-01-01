@@ -1,12 +1,11 @@
-//! Searching inside a page's music: artists, albums and tracks within the Library, the
-//! Catalog, one collection, every collection, or the playlists. One query shape; the
-//! scope is which tracks count.
+//! Searching inside a page's music. On the Catalog or one collection: the artists, albums
+//! and tracks that match (`find`). On the Collections and Playlists listings: which lists
+//! hold something that matches, and what (`Hits`), so the cards filter as you type.
 
-use super::auth::User;
 use super::lists::Item;
 use rusqlite::{Connection, params_from_iter, types::Value};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Which tracks a search looks through.
 pub enum Scope {
@@ -14,10 +13,6 @@ pub enum Scope {
     Catalog,
     /// What one collection plays (its picks, when it has some).
     Collection(i64),
-    /// What every collection plays.
-    Collections,
-    /// These tracks (a playlist's), each with where it's from.
-    Tracks(HashMap<String, Vec<String>>),
 }
 
 #[derive(Serialize)]
@@ -41,8 +36,6 @@ pub struct Track {
     #[serde(flatten)]
     pub item: Item,
     pub album_key: String,
-    /// The collections or playlists it's in, for a search across several.
-    pub r#in: Vec<String>,
 }
 
 #[derive(Serialize, Default)]
@@ -56,37 +49,23 @@ pub struct Found {
 const TRACKS_SHOWN: usize = 200;
 
 /// SQL limiting track `t` to the scope, and its arguments.
-fn scope_sql(conn: &Connection, scope: &Scope) -> rusqlite::Result<(String, Vec<Value>)> {
-    Ok(match scope {
+fn scope_sql(scope: &Scope) -> (String, Vec<Value>) {
+    match scope {
         Scope::Catalog => ("1".into(), vec![]),
         Scope::Collection(id) => (
             "t.id IN (SELECT track_id FROM collection_track WHERE collection_id = ?)".into(),
             vec![(*id).into()],
         ),
-        Scope::Collections => (
-            "t.id IN (SELECT track_id FROM collection_track)".into(),
-            vec![],
-        ),
-        Scope::Tracks(ids) => {
-            conn.execute_batch(
-                "CREATE TEMP TABLE IF NOT EXISTS find_scope (id TEXT PRIMARY KEY); DELETE FROM find_scope;",
-            )?;
-            let mut stmt = conn.prepare("INSERT OR IGNORE INTO find_scope (id) VALUES (?)")?;
-            for id in ids.keys() {
-                stmt.execute([id])?;
-            }
-            ("t.id IN (SELECT id FROM find_scope)".into(), vec![])
-        }
-    })
+    }
 }
 
 /// Artists, albums and tracks in `scope` matching `q` (in a name or title).
-pub fn find(conn: &Connection, user: &User, scope: &Scope, q: &str) -> anyhow::Result<Found> {
+pub fn find(conn: &Connection, scope: &Scope, q: &str) -> anyhow::Result<Found> {
     let q = q.trim();
     if q.is_empty() {
         return Ok(Found::default());
     }
-    let (within, args) = scope_sql(conn, scope)?;
+    let (within, args) = scope_sql(scope);
     let with_q = |extra: &[Value]| -> Vec<Value> {
         let mut v = args.clone();
         v.extend_from_slice(extra);
@@ -157,40 +136,104 @@ pub fn find(conn: &Connection, user: &User, scope: &Scope, q: &str) -> anyhow::R
                     cover: r.get(5)?,
                     seconds: r.get(6)?,
                 },
-                r#in: Vec::new(),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
     let more = tracks.len() > TRACKS_SHOWN;
     tracks.truncate(TRACKS_SHOWN);
-    // Say where each track is from when a search spans several lists.
-    match scope {
-        Scope::Collections => {
-            // Your own main collection reads as "your library"; others' by name.
-            let mut stmt = conn.prepare_cached(
-                "SELECT CASE WHEN c.main = 1 AND c.owner = ?2 THEN 'your library' ELSE c.name END
-                 FROM collection_track ct JOIN collection c ON c.id = ct.collection_id
-                 WHERE ct.track_id = ?1 ORDER BY c.main = 1 AND c.owner = ?2 DESC, lower(c.name)",
-            )?;
-            for t in &mut tracks {
-                t.r#in = stmt
-                    .query_map(rusqlite::params![t.item.id, user.id], |r| r.get(0))?
-                    .collect::<rusqlite::Result<_>>()?;
-            }
-        }
-        Scope::Tracks(from) => {
-            for t in &mut tracks {
-                t.r#in = from.get(&t.item.id).cloned().unwrap_or_default();
-            }
-        }
-        _ => {}
-    }
     Ok(Found {
         artists,
         albums,
         tracks,
         more,
     })
+}
+
+/// What matched a search inside one list: a few names of each kind, and how many more.
+#[derive(Serialize, Default, Debug, PartialEq)]
+pub struct Hits {
+    pub artists: Vec<String>,
+    pub albums: Vec<String>,
+    pub tracks: Vec<String>,
+    pub more: usize,
+}
+
+const HITS_SHOWN: usize = 3;
+
+/// Gathers matches for one list, each name once (ignoring case).
+#[derive(Default)]
+struct Gather([BTreeMap<String, String>; 3]);
+
+impl Gather {
+    fn add(&mut self, q: &str, artist: &str, album: &str, title: &str) {
+        for (i, v) in [artist, album, title].into_iter().enumerate() {
+            let low = v.to_lowercase();
+            if !v.is_empty() && low.contains(q) {
+                self.0[i].entry(low).or_insert_with(|| v.to_string());
+            }
+        }
+    }
+
+    fn done(self) -> Option<Hits> {
+        let mut more = 0;
+        let [artists, albums, tracks] = self.0.map(|m| {
+            more += m.len().saturating_sub(HITS_SHOWN);
+            m.into_values().take(HITS_SHOWN).collect::<Vec<_>>()
+        });
+        (!artists.is_empty() || !albums.is_empty() || !tracks.is_empty()).then_some(Hits {
+            artists,
+            albums,
+            tracks,
+            more,
+        })
+    }
+}
+
+/// For each collection holding something that matches `q` (an artist, an album or a track
+/// it plays), what matched.
+pub fn in_collections(conn: &Connection, q: &str) -> rusqlite::Result<HashMap<i64, Hits>> {
+    let q = q.trim().to_lowercase();
+    let mut by: HashMap<i64, Gather> = HashMap::new();
+    if q.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut stmt = conn.prepare(
+        "SELECT ct.collection_id, coalesce(d.albumartist, ''), coalesce(d.album, ''), coalesce(t.title, ''), coalesce(t.artist, '')
+         FROM collection_track ct JOIN track t ON t.id = ct.track_id JOIN disc d ON d.folder = t.folder
+         WHERE instr(lower(d.albumartist), ?1) > 0 OR instr(lower(d.album), ?1) > 0
+            OR instr(lower(t.title), ?1) > 0 OR instr(lower(t.artist), ?1) > 0",
+    )?;
+    let mut rows = stmt.query([&q])?;
+    while let Some(r) = rows.next()? {
+        let (artist, track_artist): (String, String) = (r.get(1)?, r.get(4)?);
+        let g = by.entry(r.get(0)?).or_default();
+        g.add(
+            &q,
+            &artist,
+            &r.get::<_, String>(2)?,
+            &r.get::<_, String>(3)?,
+        );
+        if track_artist != artist {
+            g.add(&q, &track_artist, "", "");
+        }
+    }
+    Ok(by
+        .into_iter()
+        .filter_map(|(id, g)| Some((id, g.done()?)))
+        .collect())
+}
+
+/// What in these tracks (a playlist's) matches `q`, if anything.
+pub fn in_items(items: &[Item], q: &str) -> Option<Hits> {
+    let q = q.trim().to_lowercase();
+    if q.is_empty() {
+        return None;
+    }
+    let mut g = Gather::default();
+    for i in items {
+        g.add(&q, &i.artist, &i.album, &i.title);
+    }
+    g.done()
 }
 
 #[cfg(test)]
@@ -214,14 +257,9 @@ mod tests {
              INSERT INTO collection_pick VALUES (2, 'R', 'a/02');",
         )
         .unwrap();
-        let user = User {
-            id: 1,
-            name: "u".into(),
-            admin: false,
-        };
-        let all = find(&conn, &user, &Scope::Catalog, "blue").unwrap();
+        let all = find(&conn, &Scope::Catalog, "blue").unwrap();
         assert_eq!(all.albums.len(), 2);
-        let road = find(&conn, &user, &Scope::Collection(2), "blue").unwrap();
+        let road = find(&conn, &Scope::Collection(2), "blue").unwrap();
         assert_eq!(
             road.albums
                 .iter()
@@ -231,24 +269,34 @@ mod tests {
         );
         // Only the picked track of the album counts.
         assert!(
-            find(&conn, &user, &Scope::Collection(2), "buddy")
+            find(&conn, &Scope::Collection(2), "buddy")
                 .unwrap()
                 .tracks
                 .is_empty()
         );
-        let colls = find(&conn, &user, &Scope::Collections, "say").unwrap();
-        assert_eq!(colls.tracks[0].r#in, ["Road"]);
-        // Your own Library is one of them, called that.
-        let lib = find(&conn, &user, &Scope::Collections, "train").unwrap();
-        assert_eq!(lib.albums.len(), 1);
-        assert_eq!(lib.tracks[0].r#in, ["your library"]);
-        let mut from = HashMap::new();
-        from.insert("b/01".to_string(), vec!["Jazz mix".to_string()]);
-        let pl = find(&conn, &user, &Scope::Tracks(from.clone()), "train").unwrap();
-        assert_eq!(pl.tracks[0].r#in, ["Jazz mix"]);
-        let pl = find(&conn, &user, &Scope::Tracks(from), "coltrane").unwrap();
-        assert_eq!(pl.artists[0].name, "Coltrane");
-        assert!(pl.albums.iter().all(|a| a.key == "b"));
+        // The listing: which collections hold a match, and what.
+        let hits = in_collections(&conn, "BLUE").unwrap();
+        assert_eq!(hits[&1].albums, ["Blue Train"]);
+        assert_eq!(hits[&1].tracks, ["Blue Train"]);
+        assert_eq!(hits[&2].albums, ["Blue Album"]);
+        assert!(!in_collections(&conn, "buddy").unwrap().contains_key(&2));
+        assert_eq!(
+            in_collections(&conn, "john").unwrap()[&1].artists,
+            ["John Coltrane"]
+        );
+        let items = [Item {
+            id: "b/01".into(),
+            title: "Blue Train".into(),
+            artist: "John Coltrane".into(),
+            album: "Blue Train".into(),
+            cover: None,
+            seconds: 1.0,
+        }];
+        assert_eq!(
+            in_items(&items, "coltrane").unwrap().artists,
+            ["John Coltrane"]
+        );
+        assert_eq!(in_items(&items, "weezer"), None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

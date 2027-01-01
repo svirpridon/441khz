@@ -148,9 +148,14 @@ pub async fn list(
         strips.insert(c.id.to_string(), super::strips::collection(&conn, c.id)?);
     }
     let q = lq.q.unwrap_or_default().trim().to_string();
-    let found = super::find::find(&conn, &user, &super::find::Scope::Collections, &q)?;
+    // Searching: the collections whose name matches or that hold a match, and what it is.
+    let hits: std::collections::HashMap<String, super::find::Hits> =
+        super::find::in_collections(&conn, &q)?
+            .into_iter()
+            .map(|(id, h)| (id.to_string(), h))
+            .collect();
     let ctx = minijinja::context! { section => "collections", user => Serde(&user), collections => Serde(&colls), sources => Serde(&colls), sorting => Serde(&sorting), strips => Serde(&strips),
-    q, found => Serde(&found), artist_base => "/catalog?artist=", msg => lq.msg, err => lq.err };
+    q, hits => Serde(&hits), msg => lq.msg, err => lq.err };
     Ok(app.render("collections.html", ctx)?.into_response())
 }
 
@@ -574,6 +579,8 @@ struct PlaylistCard {
     tracks: usize,
     mine: bool,
     strip: Vec<String>,
+    /// What in it matches the search.
+    hits: Option<super::find::Hits>,
 }
 
 pub async fn playlists(
@@ -583,9 +590,8 @@ pub async fn playlists(
 ) -> Result<Response, AppError> {
     let lib = &app.cfg.library;
     let conn = app.db()?;
+    let q = lq.q.unwrap_or_default().trim().to_string();
     let mut cards = Vec::new();
-    // Each track, with the playlists it's in, for searching inside them.
-    let mut from: std::collections::HashMap<String, Vec<String>> = Default::default();
     for owner in playlist::owners(lib)? {
         for name in playlist::list(lib, &owner)? {
             let entries = playlist::read(lib, &owner, &name).unwrap_or_default();
@@ -596,13 +602,8 @@ pub async fn playlists(
                 .into_iter()
                 .flatten()
                 .collect();
-            for i in &items {
-                let names = from.entry(i.id.clone()).or_default();
-                if !names.contains(&name) {
-                    names.push(name.clone());
-                }
-            }
             cards.push(PlaylistCard {
+                hits: super::find::in_items(&items, &q),
                 mine: owner == user.name,
                 owner: owner.clone(),
                 name,
@@ -612,10 +613,7 @@ pub async fn playlists(
         }
     }
     cards.sort_by_key(|c| (!c.mine, c.owner.to_lowercase(), c.name.to_lowercase()));
-    let q = lq.q.unwrap_or_default().trim().to_string();
-    let found = super::find::find(&conn, &user, &super::find::Scope::Tracks(from), &q)?;
-    let ctx = minijinja::context! { section => "playlists", user => Serde(&user), playlists => Serde(&cards),
-    q, found => Serde(&found), artist_base => "/catalog?artist=" };
+    let ctx = minijinja::context! { section => "playlists", user => Serde(&user), playlists => Serde(&cards), q };
     Ok(app.render("playlists.html", ctx)?.into_response())
 }
 

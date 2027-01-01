@@ -82,6 +82,13 @@
       target: "#speakers", select: "#speakers", swap: "outerHTML",
     });
   });
+  // A click anywhere on a group (its speakers' names and icons included) opens it; the
+  // link underneath is for the keyboard.
+  document.addEventListener("click", (e) => {
+    const g = e.target.closest(".spk-group");
+    if (!g || e.defaultPrevented || e.target.closest("a, form, button")) return;
+    g.querySelector(".spk-open")?.click();
+  });
   document.addEventListener("pointercancel", end);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") end(); });
   // Touch-and-hold would otherwise open the browser's menu over the speaker.

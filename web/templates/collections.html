@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "card.html" import strip, add_button, search_box %}
+{% from "card.html" import strip, add_button, search_box, hits_line %}
 {% block title %}Collections · 441khz{% endblock %}
 {% block main %}
 {% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
@@ -22,22 +22,22 @@
     <div class="dlg-actions"><button type="button" data-close>Cancel</button><button type="submit" class="primary">Create</button></div>
   </form>
 </dialog>
-<ul class="lcards">
-  {% for c in collections if not q or q|lower in c.name|lower %}
+<ul class="lcards" id="cards">
+  {% for c in collections if not q or q|lower in c.name|lower or hits[c.id|string] %}
   <li class="lcard" data-tracks-url="/api/collection/{{ c.id }}/tracks" data-scope="{% if not c.main %}collection:{{ c.id }}{% endif %}">
     <div class="lcard-head">
-      <a class="lcard-name" href="/collection/{{ c.id }}">{{ c.name }}</a>
+      <a class="lcard-name" href="/collection/{{ c.id }}{% if hits[c.id|string] %}?q={{ q|q }}{% endif %}">{{ c.name }}</a>
       <span class="lcard-facts">{% if c.mine %}yours{% elif not c.owner %}public{% else %}{{ c.owner }}'s{% endif %} · {{ c.albums }} album{% if c.albums != 1 %}s{% endif %}
         {% set st = sorting[c.id|string] %}
         {% if st %}· <a href="/guide/{{ c.id }}" class="guide-link">{% if st.left + st.later %}{% if st.new %}{{ st.new }} new · {% endif %}{{ st.left + st.later }} to sort{% else %}guide: caught up{% endif %}</a>
         {% elif c.editable %}· <a href="/guide/{{ c.id }}" class="guide-link">start a guide</a>{% endif %}</span>
+      {% if hits[c.id|string] %}{{ hits_line(hits[c.id|string]) }}{% endif %}
       <button type="button" class="small lcard-play" data-act="play-url" aria-label="Play {{ c.name }}">&#9654; Play</button>
     </div>
     {{ strip(strips[c.id|string]) }}
   </li>
   {% else %}
-  {% if not q %}<li class="empty">No collections yet.</li>{% endif %}
+  <li class="empty">{% if q %}No collection’s name, artists, albums or tracks match “{{ q }}”.{% else %}No collections yet.{% endif %}</li>
   {% endfor %}
 </ul>
-{% if q %}{% include "results.html" %}{% endif %}
 {% endblock %}

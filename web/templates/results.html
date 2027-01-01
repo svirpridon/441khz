@@ -27,7 +27,7 @@
     {% for t in found.tracks %}
     <li>
       <button type="button" class="row" data-act="play-one" data-i="{{ loop.index0 }}" data-id="{{ t.id }}">
-        <span class="tt">{{ t.title or "(untitled)" }}<span class="ta"> · {{ t.artist }}</span>{% if t.in %}<span class="in"> · in {{ t.in|join(", ") }}</span>{% endif %}</span>
+        <span class="tt">{{ t.title or "(untitled)" }}<span class="ta"> · {{ t.artist }}</span></span>
         <span class="d">{{ t.seconds|dur }}</span>
       </button>
       <a class="from" href="/album/{{ t.album_key }}">{{ t.album }}</a>

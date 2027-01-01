@@ -253,7 +253,7 @@ fn browse(app: Shared, user: User, mut f: AlbumFilter, scope: Scope) -> Result<R
         Some(c) => super::find::Scope::Collection(c),
         None => super::find::Scope::Catalog,
     };
-    let found = super::find::find(&conn, &user, &find_scope, &q)?;
+    let found = super::find::find(&conn, &find_scope, &q)?;
     let filters = minijinja::context! { artist => f.artist.clone().filter(|a| !a.is_empty()), genre => f.genre.clone().filter(|g| !g.is_empty()) };
     let artist_base = format!("{path}?artist=");
     let ctx = minijinja::context! {

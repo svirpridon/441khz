@@ -414,8 +414,7 @@ kbd { font: inherit; font-size: .75em; border: 1px solid currentColor; border-ra
 .spk-group.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .spk-group.spk-drop { border-color: var(--accent); border-style: dashed; background: var(--hover); }
 .spk-open { position: absolute; inset: 0; border-radius: inherit; }
-.spk { position: relative; display: flex; align-items: center; gap: .6rem; padding: .3rem .4rem; border-radius: 6px; cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; pointer-events: none; }
-.spk > * { pointer-events: auto; }
+.spk { position: relative; display: flex; align-items: center; gap: .6rem; padding: .3rem .4rem; border-radius: 6px; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .spk img, .spk-generic { flex: none; width: 32px; height: 32px; object-fit: contain; color: var(--muted); }
 .spk-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spk-group .spk + .spk { border-top: 1px solid var(--line); border-radius: 0; }
@@ -505,6 +504,8 @@ body.spk-dragging, body.spk-dragging * { cursor: grabbing !important; }
 .lcard-name { font-weight: 700; font-size: 1.1rem; text-decoration: none; overflow-wrap: anywhere; }
 a.lcard-name::after { content: ""; position: absolute; inset: 0; }
 .lcard-facts { color: var(--muted); font-size: .88rem; }
+.lcard-hits { margin: 0; font-size: .88rem; max-width: 100%; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.lcard-hits .more { color: var(--muted); }
 .lcard-facts a, .lcard-play { position: relative; z-index: 1; }
 .strip { display: flex; overflow: hidden; height: 96px; min-width: 0; }
 .strip img { width: 96px; height: 96px; flex: none; object-fit: cover; border-radius: 4px; background: var(--hover); box-shadow: 0 1px 4px rgb(0 0 0 / .25); }
