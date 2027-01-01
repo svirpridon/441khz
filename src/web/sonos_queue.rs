@@ -22,6 +22,8 @@ use std::collections::HashMap;
 /// Songs kept behind the one playing, and the most the speaker gets ahead.
 const KEEP_PLAYED: i64 = 20;
 const AHEAD_MAX: usize = 20;
+/// Songs the DJ keeps queued after the one playing.
+const AHEAD: usize = 10;
 const CONTEXT_VERSION: &str = "CV:1";
 
 /// What a cloud queue plays.
@@ -236,6 +238,65 @@ fn append(conn: &Connection, queue: i64, tracks: &[String]) -> rusqlite::Result<
     Ok(())
 }
 
+/// Top up a DJ queue (`list`, playing its `at`th) so `ahead` songs follow the one playing;
+/// `pick(n, upcoming)` chooses them. Whether any were added.
+fn refill(
+    conn: &Connection,
+    queue: i64,
+    list: &[(i64, String)],
+    at: usize,
+    ahead: usize,
+    pick: impl FnOnce(usize, Vec<String>) -> anyhow::Result<Vec<String>>,
+) -> anyhow::Result<bool> {
+    // An empty queue also needs the song to play now.
+    let want = (at + 1 + ahead).saturating_sub(list.len());
+    if want == 0 {
+        return Ok(false);
+    }
+    let upcoming = list.iter().skip(at).map(|(_, t)| t.clone()).collect();
+    let tracks = pick(want, upcoming)?;
+    append(conn, queue, &tracks)?;
+    Ok(!tracks.is_empty())
+}
+
+fn dj_songs(
+    cx: &Ctx,
+    program: Program,
+    n: usize,
+    upcoming: Vec<String>,
+) -> anyhow::Result<Vec<String>> {
+    Ok(match program.dj(n, upcoming) {
+        Some(req) => cx.dj_track_ids(&req)?.unwrap_or_default(),
+        None => Vec::new(),
+    })
+}
+
+/// The speaker went on to another song: top the DJ's queue up now, and bump its version so
+/// the speaker fetches the new songs at its next check, rather than wait until it asks.
+fn keep_filled(cx: &Ctx, player: &str, container: &str, program: Program) -> anyhow::Result<()> {
+    let conn = cx.conn();
+    let Some(q) = queue(conn, player)?.filter(|q| q.container == container) else {
+        return Ok(());
+    };
+    let list = items(conn, q.id)?;
+    let Some(at) = q
+        .current
+        .and_then(|c| list.iter().position(|(i, _)| *i == c))
+    else {
+        return Ok(());
+    };
+    if refill(conn, q.id, &list, at, AHEAD, |n, up| {
+        dj_songs(cx, program, n, up)
+    })? {
+        conn.execute(
+            "UPDATE sonos_queue SET version = version + 1 WHERE id = ?",
+            [q.id],
+        )?;
+        eprintln!("smapi radio refill {player} {container}: back to {AHEAD} ahead");
+    }
+    Ok(())
+}
+
 /// `q12` → 12.
 pub(super) fn item_number(id: &str) -> Option<i64> {
     id.strip_prefix('q')?.parse().ok()
@@ -351,6 +412,7 @@ pub async fn handle(
                 // Items are ours: map each back to its track and the program it came from.
                 let mut v: Value = serde_json::from_str(&body).unwrap_or(json!({"items": []}));
                 let q = queue(&conn, &player)?;
+                let mut moved_on = false;
                 if let Some(arr) = v["items"].as_array_mut() {
                     for it in arr.iter_mut() {
                         let Some(n) = it["id"].as_str().and_then(item_number) else {
@@ -367,6 +429,7 @@ pub async fn handle(
                         if it["type"] == "update"
                             && let Some(q) = &q
                         {
+                            moved_on = true;
                             conn.execute(
                                 "UPDATE sonos_queue SET current = ?, updated_at = datetime('now')
                                  WHERE id = ? AND EXISTS (SELECT 1 FROM sonos_queue_item WHERE id = ?1 AND queue_id = ?2)",
@@ -383,6 +446,17 @@ pub async fn handle(
                 let summary =
                     super::sonos_reports::ingest(&mut conn, user, &v.to_string(), now_ms())?;
                 eprintln!("smapi radio report {summary}");
+                if moved_on {
+                    // After the report is stored, so the DJ knows what just played. The report
+                    // itself stands if this fails; the speaker's own request fills up too.
+                    let tx =
+                        conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                    let cx = Ctx::new(&tx, &app, &speakers, &images, user);
+                    match keep_filled(&cx, &player, &container, program) {
+                        Ok(()) => tx.commit()?,
+                        Err(e) => eprintln!("smapi radio refill {player}: {e:#}"),
+                    }
+                }
                 Ok(json_reply(StatusCode::OK, json!({"reports": reports()})))
             }
             ("POST", r) if r.starts_with("item/") && r.ends_with("/rating") => {
@@ -445,7 +519,7 @@ fn window(
     let item_id = query.get("itemId").cloned().unwrap_or_default();
     let size = |k: &str, d: usize| query.get(k).and_then(|v| v.parse().ok()).unwrap_or(d);
     let prev = size("previousWindowSize", 5).min(KEEP_PLAYED as usize);
-    let ahead = size("upcomingWindowSize", 10).clamp(1, AHEAD_MAX);
+    let ahead = size("upcomingWindowSize", AHEAD).clamp(1, AHEAD_MAX);
 
     // A load with no item is a fresh start from the Sonos app; so is a different program.
     let fresh = reason.split('+').any(|r| r == "load") && item_id.is_empty();
@@ -472,19 +546,11 @@ fn window(
         }
         list = items(conn, q.id)?;
     }
-    // Top up so `ahead` songs follow the one playing.
-    let have = list.len().saturating_sub(at + 1);
-    if !fixed && (list.is_empty() || have < ahead) {
-        let upcoming: Vec<String> = list[at.min(list.len())..]
-            .iter()
-            .map(|(_, t)| t.clone())
-            .collect();
-        let n = (ahead + 1 - have.min(ahead)).max(10);
-        if let Some(req) = program.dj(n, upcoming)
-            && let Some(tracks) = cx.dj_track_ids(&req)?
-        {
-            append(conn, q.id, &tracks)?;
-        }
+    if !fixed
+        && refill(conn, q.id, &list, at, ahead, |n, up| {
+            dj_songs(cx, program, n, up)
+        })?
+    {
         list = items(conn, q.id)?;
     }
     // Forget what's long played.
@@ -580,6 +646,35 @@ mod tests {
             parse("radio/v2.3/v2.3/smapicontainer:1/context"),
             Some(("smapicontainer:1".into(), "context".into()))
         );
+    }
+
+    #[test]
+    fn refilling_keeps_ten_ahead() {
+        let dir = std::env::temp_dir().join(format!("khz-refill-test-{}", std::process::id()));
+        let conn = crate::db::open(&dir.join("t.db")).unwrap();
+        conn.execute(
+            "INSERT INTO user (id, name, password_hash) VALUES (1, 'a', 'x')",
+            [],
+        )
+        .unwrap();
+        let q = start(&conn, "RINCON_X:1", 1, "smapicontainer:1").unwrap();
+        let pick = |n: usize, _: Vec<String>| Ok((0..n).map(|i| format!("t{i}")).collect());
+        // Empty: one to play and ten after it.
+        assert!(refill(&conn, q.id, &[], 0, AHEAD, pick).unwrap());
+        let list = items(&conn, q.id).unwrap();
+        assert_eq!(list.len(), 11);
+        assert!(!refill(&conn, q.id, &list, 0, AHEAD, pick).unwrap());
+        // On the 4th song: three more, told what's still to come.
+        let added = refill(&conn, q.id, &list, 3, AHEAD, |n, up| {
+            assert_eq!((n, up.len()), (3, 8));
+            pick(n, up)
+        });
+        assert!(added.unwrap());
+        assert_eq!(items(&conn, q.id).unwrap().len(), 14);
+        // Nothing to pick from: nothing changes.
+        let list = items(&conn, q.id).unwrap();
+        assert!(!refill(&conn, q.id, &list, 13, AHEAD, |_, _| Ok(vec![])).unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
