@@ -669,7 +669,28 @@ pub async fn act(
             let lead = room.clone();
             match f.action.as_str() {
                 "play" => {
-                    upnp::play(&ip)?;
+                    // The speaker can refuse (UPnP 501) when what's loaded won't start,
+                    // typically another service's stream it can't reach: say so plainly.
+                    if let Err(e) = upnp::play(&ip) {
+                        let what = before
+                            .as_ref()
+                            .map(|n| n.title.trim().to_string())
+                            .filter(|t| !t.is_empty())
+                            .or_else(|| upnp::source_title(&ip))
+                            .map_or("what's loaded".to_string(), |t| format!("“{t}”"));
+                        let code = e.to_string();
+                        let code = code.rsplit_once("(UPnP").map_or("", |(_, c)| c.trim_end_matches(')'));
+                        let theirs = before.as_ref().is_some_and(|n| n.item.is_none());
+                        anyhow::bail!(
+                            "{} wouldn't play {what}: the speaker turned it down (UPnP{code}).{}",
+                            g.name(),
+                            if theirs {
+                                " It's from another service in the Sonos app, which the speaker may not be able to reach right now. Start it again from the Sonos app, or start a 441khz station here."
+                            } else {
+                                ""
+                            }
+                        );
+                    }
                     expect = Some(Box::new(move |_, now| {
                         now(&lead).is_some_and(|n| n.state == "PLAYING" || n.state == "TRANSITIONING")
                     }));

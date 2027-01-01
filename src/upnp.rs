@@ -356,6 +356,19 @@ pub fn seconds(hms: &str) -> u32 {
         .fold(0, |a, p| a * 60 + p)
 }
 
+/// The name of what the room was started with (a station, a playlist), when it gives one.
+pub fn source_title(ip: &str) -> Option<String> {
+    let m = call(
+        ip,
+        AV,
+        "AVTransport",
+        "GetMediaInfo",
+        &[("InstanceID", "0")],
+    )
+    .ok()?;
+    tag(&tag(&m, "CurrentURIMetaData")?, "title").filter(|t| !t.trim().is_empty())
+}
+
 pub fn now_playing(ip: &str) -> Result<NowPlaying> {
     let inst = [("InstanceID", "0")];
     let t = call(ip, AV, "AVTransport", "GetTransportInfo", &inst)?;
