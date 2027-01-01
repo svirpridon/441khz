@@ -21,10 +21,10 @@
 {% macro album_item(a, partial={}) -%}
     <li>
       <input type="checkbox" name="album" value="{{ a.key }}" class="pick" aria-label="Select {{ a.album }}">
-      <a href="/album/{{ a.key }}" class="card">
+      <a href="/album/{{ a.key }}" class="card" title="{{ a.album }}{% if a.artist %} · {{ a.artist }}{% endif %}">
         {% if a.cover %}<img src="{{ a.cover }}" alt="" loading="lazy" width="160" height="160" draggable="false">{% else %}<div class="nocover" aria-hidden="true">{{ a.album[:1] }}</div>{% endif %}
         <span class="t">{{ a.album }}</span>
-        <span class="a">{{ a.artist }}{% if a.year %} · {{ a.year }}{% endif %}{% if a.discs > 1 %} · {{ a.discs }} discs{% endif %}</span>
+        <span class="a"><span class="who">{{ a.artist }}</span><span class="when">{% if a.year %} · {{ a.year }}{% endif %}{% if a.discs > 1 %} · {{ a.discs }} discs{% endif %}</span></span>
         {% if partial[a.key] %}<span class="part" title="Only some tracks are in this collection">{{ partial[a.key] }} tracks</span>{% endif %}
       </a>
     </li>
