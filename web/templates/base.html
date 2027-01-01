@@ -18,10 +18,10 @@
   <a href="/" class="brand" title="441khz {{ version }}">441<span>khz</span></a>
   <nav>
     <a href="/" data-section="stations"{% if section == "stations" %} aria-current="page"{% endif %}>Stations</a>
-    <a href="/speakers" data-section="sonos"{% if section == "sonos" %} aria-current="page"{% endif %}>Sonos</a>
     <a href="/collections" data-section="collections"{% if section == "collections" %} aria-current="page"{% endif %}>Collections</a>
     <a href="/playlists" data-section="playlists"{% if section == "playlists" %} aria-current="page"{% endif %}>Playlists</a>
     <a href="/catalog" data-section="catalog"{% if section == "catalog" %} aria-current="page"{% endif %}>Catalog</a>
+    <a href="/speakers" data-section="sonos"{% if section == "sonos" %} aria-current="page"{% endif %}>Sonos</a>
   </nav>
   {#- What it searches follows the page (player.js, from the page's [data-search]). #}
   <form id="search" class="search" role="search" method="get" action="/catalog" hx-boost="false" hx-params="none" hx-sync="this:replace">
