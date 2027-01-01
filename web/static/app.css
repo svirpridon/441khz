@@ -324,6 +324,7 @@ kbd { font: inherit; font-size: .75em; border: 1px solid currentColor; border-ra
 .g-info h2 { font-size: 1.9rem; margin: 0 0 .2rem; line-height: 1.15; } .g-info h2 a { text-decoration: none; }
 .g-info .artist { font-size: 1.2rem; margin: 0; } .g-info .meta { color: var(--muted); margin: .3rem 0 .6rem; }
 .chips span { font-size: .82rem; border: 1px solid var(--line); border-radius: 999px; padding: .1rem .6rem; color: var(--muted); }
+.g-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .8rem; } .g-info .g-head > * { margin: 0; }
 .g-decide { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; margin: .8rem 0 1rem; }
 .g-decide form { display: contents; }
 .g-decide button { font-size: 1rem; padding: .55em .9em; border-radius: 6px; }
@@ -354,7 +355,6 @@ kbd { font: inherit; font-size: .75em; border: 1px solid currentColor; border-ra
 .guide-pill a { text-decoration: none; color: var(--accent); }
 .guide-pill a:hover { text-decoration: underline; }
 .guide-pill form { display: inline; } .guide-pill button { background: none; border: 0; color: var(--muted); padding: 0 .4rem; }
-.badge.new { font-size: .55em; vertical-align: middle; background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
 @media (max-width: 900px) { .guide-pill a { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; } }
 .users td form { display: inline-flex; gap: .3rem; align-items: center; }
 .users .pw input, .newuser input:not([type=checkbox]) { font: inherit; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: 5px; background: var(--card); color: var(--fg); }

@@ -41,11 +41,13 @@
   <article class="g-album" data-tracks='{{ queue|tojson }}'>
     {% if album.cover %}<img src="{{ album.cover }}" alt="Cover of {{ album.title }}" class="g-cover">{% else %}<div class="g-cover nocover" aria-hidden="true">{{ album.title[:1] }}</div>{% endif %}
     <div class="g-info">
-      <h2>{% if album.new %}<span class="badge new">New</span> {% endif %}<a href="/album/{{ album.key }}">{{ album.title }}</a></h2>
-      <p class="artist">{{ album.artist }}</p>
-      <p class="meta">{% if album.date %}{{ album.date[:4] }} · {% endif %}{{ queue|length }} tracks{% if album.discs > 1 %} · {{ album.discs }} discs{% endif %}
-        {% if album.status != "undecided" %} · <strong>{% if album.status == "in" %}{% if ticked < marks|length %}{{ ticked }} of {{ marks|length }} tracks {% endif %}in {{ guide.name }}{% elif album.status == "no" %}not for {{ guide.name }}{% else %}put off{% endif %}</strong>{% endif %}</p>
-      {% if album.genres %}<p class="chips">{% for g in album.genres %}<span>{{ g }}</span>{% endfor %}</p>{% endif %}
+      <div class="g-head">
+        <h2><a href="/album/{{ album.key }}">{{ album.title }}</a></h2>
+        <span class="artist">{{ album.artist }}</span>
+        <span class="meta">{% if album.date %}{{ album.date[:4] }} · {% endif %}{{ queue|length }} tracks{% if album.discs > 1 %} · {{ album.discs }} discs{% endif %}
+        {%- if album.status != "undecided" %} · <strong>{% if album.status == "in" %}{% if ticked < marks|length %}{{ ticked }} of {{ marks|length }} tracks {% endif %}in {{ guide.name }}{% elif album.status == "no" %}not for {{ guide.name }}{% else %}put off{% endif %}</strong>{% endif %}</span>
+        {% if album.genres %}<span class="chips">{% for g in album.genres %}<span>{{ g }}</span>{% endfor %}</span>{% endif %}
+      </div>
       <div class="g-decide">
         <span class="split"><button type="button" data-act="play-all" id="g-play">&#9654; Play <kbd>Space</kbd></button>{{ where(album.title) }}</span>
         <form method="post" action="/guide/{{ guide.id }}" id="g-form">
