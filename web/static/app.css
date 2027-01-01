@@ -543,7 +543,6 @@ a.lcard-name::after { content: ""; position: absolute; inset: 0; }
 .coll-title { margin: 0 0 .6rem; font-size: 1.5rem; }
 .results { margin-bottom: 1.6rem; }
 .results h2 { font-size: 1.1rem; display: flex; gap: .6rem; align-items: baseline; }
-.hits .in { color: var(--muted); font-size: .85em; }
 .spk-foot { padding: .3rem .4rem; font-size: .85rem; list-style: none; }
 
 /* A collection's controls at the start of its toolbar, and its ⋯ menu at the end. */
