@@ -47,6 +47,7 @@
         {% if album.status != "undecided" %} · <strong>{% if album.status == "in" %}{% if ticked < marks|length %}{{ ticked }} of {{ marks|length }} tracks {% endif %}in {{ guide.name }}{% elif album.status == "no" %}not for {{ guide.name }}{% else %}put off{% endif %}</strong>{% endif %}</p>
       {% if album.genres %}<p class="chips">{% for g in album.genres %}<span>{{ g }}</span>{% endfor %}</p>{% endif %}
       <div class="g-decide">
+        <span class="split"><button type="button" data-act="play-all" id="g-play">&#9654; Play <kbd>Space</kbd></button>{{ where(album.title) }}</span>
         <form method="post" action="/guide/{{ guide.id }}" id="g-form">
           <input type="hidden" name="album" value="{{ album.key }}">
           <button name="decision" value="yes" class="primary" data-key="y" title="The whole album, whatever is selected">Add CD <kbd>Y</kbd></button>
@@ -55,10 +56,9 @@
           <button name="decision" value="no" data-key="x">Not mine <kbd>X</kbd></button>
           <button name="decision" value="later" data-key="l">Later <kbd>L</kbd></button>
         </form>
-        <span class="split"><button type="button" data-act="play-all" id="g-play">&#9654; Play <kbd>Space</kbd></button>{{ where(album.title) }}</span>
-        <span class="hint g-keys">&#8593; / &#8595; and Enter: select tracks · N / P: play next / previous</span>
         {% if prev %}<a href="/guide/{{ guide.id }}?album={{ prev|q }}" class="button" data-key="u">Back <kbd>U</kbd></a>{% endif %}
       </div>
+      <p class="hint g-keys">&#8593; &#8595; and Enter select tracks</p>
       <ol class="g-tracks">
         {% for t in queue %}{% set m = marks[loop.index0] %}<li tabindex="-1"><input type="checkbox" name="track" value="{{ t.id }}" form="g-form" autocomplete="off"{% if m.on %} checked{% endif %} aria-label="Select track {{ m.n }}, {{ t.title or 'untitled' }}"><button type="button" class="row" data-act="play-from" data-i="{{ loop.index0 }}" data-id="{{ t.id }}">
           <span class="n">{{ m.n }}</span><span class="tt">{{ t.title or "(untitled)" }}{% if t.artist and t.artist != album.artist %}<span class="ta"> · {{ t.artist }}</span>{% endif %}</span><span class="d">{{ t.seconds|dur }}</span></button></li>{% endfor %}

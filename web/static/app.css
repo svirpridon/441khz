@@ -319,13 +319,14 @@ kbd { font: inherit; font-size: .75em; border: 1px solid currentColor; border-ra
 .g-album { display: flex; gap: 1.8rem; align-items: flex-start; flex-wrap: wrap; }
 .g-cover { width: min(340px, 100%); height: auto; aspect-ratio: 1; object-fit: cover; border-radius: 6px; box-shadow: 0 2px 12px rgb(0 0 0 / .25); }
 .g-cover.nocover { font-size: 6rem; }
-.g-info { flex: 1; min-width: min(300px, 100%); max-width: 700px; }
+.g-info { flex: 1; min-width: min(300px, 100%); max-width: 1000px; }
+.g-tracks { max-width: 700px; } .g-keys { margin: 0 0 .3rem .4rem; }
 .g-info h2 { font-size: 1.9rem; margin: 0 0 .2rem; line-height: 1.15; } .g-info h2 a { text-decoration: none; }
 .g-info .artist { font-size: 1.2rem; margin: 0; } .g-info .meta { color: var(--muted); margin: .3rem 0 .6rem; }
 .chips span { font-size: .82rem; border: 1px solid var(--line); border-radius: 999px; padding: .1rem .6rem; color: var(--muted); }
 .g-decide { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; margin: .8rem 0 1rem; }
-.g-decide form { display: flex; flex-wrap: wrap; gap: .6rem; }
-.g-decide button { font-size: 1.05rem; padding: .55em 1.2em; border-radius: 6px; }
+.g-decide form { display: contents; }
+.g-decide button { font-size: 1rem; padding: .55em .9em; border-radius: 6px; }
 .g-decide button:not(.primary) { background: none; border: 1px solid var(--line); }
 .g-tracks { list-style: none; padding: 0; margin: 0; columns: 2 18rem; column-gap: 1.5rem; }
 .g-tracks li { break-inside: avoid; display: flex; align-items: center; border-radius: 4px; scroll-margin: 5rem 0 calc(var(--player-h) + 2rem); }
