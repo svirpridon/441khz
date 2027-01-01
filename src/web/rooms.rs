@@ -680,7 +680,9 @@ pub async fn act(
                             .map_or("what's loaded".to_string(), |t| format!("“{t}”"));
                         let code = e.to_string();
                         let code = code.rsplit_once("(UPnP").map_or("", |(_, c)| c.trim_end_matches(')'));
-                        let theirs = before.as_ref().is_some_and(|n| n.item.is_none());
+                        let theirs = before
+                            .as_ref()
+                            .is_some_and(|n| n.item.is_none() && program_of(&n.source_uri).is_none());
                         anyhow::bail!(
                             "{} wouldn't play {what}: the speaker turned it down (UPnP{code}).{}",
                             g.name(),
