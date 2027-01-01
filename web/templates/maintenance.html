@@ -39,6 +39,23 @@
   {% include "users.html" %}
 </section>
 
+<section class="maint" id="sign-in">
+  <h2>Signing in</h2>
+  {% if connected %}
+  <p>People sign in through <a href="{{ gateway }}" target="_blank" rel="noreferrer">{{ gateway }}</a>, which knows this server as <strong>{{ connected }}</strong> and sends them back only to these addresses:</p>
+  <ul class="addresses">
+    {% for a in addresses %}<li><form method="post" action="/addresses"><input type="hidden" name="address" value="{{ a }}"><code>{{ a }}</code>
+      {% if a != here %}<button type="submit" name="action" value="remove" class="small">Remove</button>{% else %}<span class="hint">this one</span>{% endif %}</form></li>{% endfor %}
+  </ul>
+  <form method="post" action="/addresses" class="newuser"><input type="hidden" name="action" value="add">
+    <input name="address" type="url" required placeholder="http://music.local:4410" aria-label="Another address for this server" autocomplete="off">
+    <button type="submit" class="small">Add</button></form>
+  {% else %}
+  <p>This server isn't connected to {{ gateway }}, so nobody new can sign in and Sonos can't reach it.</p>
+  <p><a href="/setup" class="button" hx-boost="false">Connect it</a></p>
+  {% endif %}
+</section>
+
 {# While a cover search runs, its task refreshes itself (not while a control has focus). #}
 <section class="maint" id="tasks"{% if search.running %} hx-get="/maintenance" hx-trigger="every 3s [!this.contains(document.activeElement)]" hx-select="#tasks" hx-target="this" hx-swap="outerHTML ignoreTitle:true"{% endif %}>
   <h2>Maintenance tasks</h2>

@@ -971,7 +971,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("khz-picks-{tag}-{}", std::process::id()));
         let conn = crate::db::open(&dir.join("t.db")).unwrap();
         conn.execute_batch(
-            "INSERT INTO user (name, password_hash) VALUES ('u', 'x');
+            "INSERT INTO user (name) VALUES ('u');
              INSERT INTO collection (id, name, owner) VALUES (1, 'C', 1), (2, 'D', 1);
              INSERT INTO disc (folder, media, release_id, medium, fingerprint) VALUES
                ('a', 'cd', 'R', 1, ''), ('b', 'cd', 'R', 2, ''), ('x', 'cd', NULL, 1, '');

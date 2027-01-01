@@ -1,6 +1,6 @@
-{#- Accounts, on Maintenance (admins). Needs `accounts`. -#}
+{#- Accounts, on Maintenance (admins). Needs `accounts`, `connected`. -#}
 <table class="cmp users">
-  <thead><tr><th>Name</th><th>Role</th><th>Last active</th><th>New password</th><th></th></tr></thead>
+  <thead><tr><th>Name</th><th>Role</th><th>Signs in as</th><th>Last active</th><th></th></tr></thead>
   <tbody>
   {% for a in accounts %}
   <tr>
@@ -9,13 +9,15 @@
       <form method="post" action="/users/{{ a.id }}"><input type="hidden" name="action" value="admin">
         <button type="submit" class="small" title="Toggle admin">{% if a.admin %}admin{% else %}user{% endif %}</button></form>
     </td>
-    <td class="hint">{{ a.last_seen or "never" }}</td>
     <td>
-      <form method="post" action="/users/{{ a.id }}" class="pw"><input type="hidden" name="action" value="password">
-        <input type="password" name="password" minlength="8" placeholder="at least 8 characters" autocomplete="new-password" aria-label="New password for {{ a.name }}" required>
-        <button type="submit" class="small">Set</button></form>
+      {% if a.email %}{{ a.email }}{% elif a.invite %}<label class="invite">Send them this link, good for a week:
+        <input readonly value="{{ a.invite }}" aria-label="Invite link for {{ a.name }}" onfocus="this.select()"></label>
+      {% elif a.invited %}<span class="hint">invited</span>{% else %}<span class="hint">nobody yet</span>{% endif %}
     </td>
-    <td>{% if not a.me %}
+    <td class="hint">{{ a.last_seen or "never" }}</td>
+    <td class="user-acts">{% if not a.me %}
+      {% if connected %}<form method="post" action="/users/{{ a.id }}"{% if a.email %} hx-confirm="Make a new invite for {{ a.name }}? {{ a.email }} is signed out and can't sign in as {{ a.name }} any more."{% endif %}>
+        <input type="hidden" name="action" value="invite"><button type="submit" class="small">{% if a.email or a.invited %}New invite{% else %}Invite{% endif %}</button></form>{% endif %}
       <form method="post" action="/users/{{ a.id }}" hx-confirm="Delete {{ a.name }}? Their ratings and listening history go with the account; their collections become public.">
         <input type="hidden" name="action" value="delete"><button type="submit" class="small">Delete</button></form>{% endif %}
     </td>
@@ -23,12 +25,13 @@
   {% endfor %}
   </tbody>
 </table>
+{% if connected %}
 <h3>Add someone</h3>
 <form method="post" action="/users" class="newuser">
   <input name="name" required placeholder="Name" aria-label="Name" autocomplete="off">
-  <input type="password" name="password" required minlength="8" placeholder="Password (at least 8 characters)" aria-label="Password" autocomplete="new-password">
   <label><input type="checkbox" name="admin" value="1"> Admin</label>
-  <button type="submit" class="primary">Add</button>
+  <button type="submit" class="primary">Make an invite link</button>
 </form>
+{% endif %}
 <p class="hint">Everyone can browse, play, rate, and keep their own collections and playlists. Admins also review imports,
   edit tags and covers, split tracks and manage users.</p>

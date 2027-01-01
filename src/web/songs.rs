@@ -184,7 +184,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("khz-songs-{}", std::process::id()));
         let conn = crate::db::open(&dir.join("t.db")).unwrap();
         conn.execute_batch(
-            "INSERT INTO user (name, password_hash) VALUES ('u', 'x');
+            "INSERT INTO user (name) VALUES ('u');
              INSERT INTO collection (id, name, owner, songs) VALUES (1, 'C', 1, 1);
              INSERT INTO disc (folder, media, medium, album, fingerprint) VALUES
                ('a', 'cd', 1, 'Hits', ''), ('b', 'cd', 1, 'Other', '');

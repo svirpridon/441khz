@@ -296,11 +296,8 @@ mod tests {
     fn batches_are_idempotent_and_bad_events_are_dropped() {
         let dir = std::env::temp_dir().join(format!("khz-events-test-{}", std::process::id()));
         let mut conn = crate::db::open(&dir.join("t.db")).unwrap();
-        conn.execute(
-            "INSERT INTO user (name, password_hash) VALUES ('a', 'x')",
-            [],
-        )
-        .unwrap();
+        conn.execute("INSERT INTO user (name) VALUES ('a')", [])
+            .unwrap();
         let (n, bad) = record(
             &mut conn,
             1,

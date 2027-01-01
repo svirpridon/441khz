@@ -509,6 +509,35 @@ const MIGRATIONS: &[&str] = &[
     // 33: a collection made of single songs: it opens as a list of songs, not albums. What
     // it holds is stored the same way (albums, with picks).
     "ALTER TABLE collection ADD COLUMN songs INTEGER NOT NULL DEFAULT 0;",
+    // 34: signing in through the gateway: no passwords here any more, nor a provider of
+    // our own. A user is whoever the gateway says has `account`. Sonos tokens from before
+    // start with an ID the gateway no longer knows, so those systems link again.
+    r#"
+    ALTER TABLE user DROP COLUMN password_hash;
+    DROP INDEX user_oidc_subject;
+    ALTER TABLE user DROP COLUMN oidc_subject;
+    DROP TABLE oidc_pending;
+    ALTER TABLE user ADD COLUMN account TEXT;               -- their account at the gateway
+    ALTER TABLE user ADD COLUMN email TEXT;                 -- what they sign in with there
+    ALTER TABLE user ADD COLUMN invited INTEGER NOT NULL DEFAULT 0; -- waiting for someone
+    CREATE UNIQUE INDEX user_account ON user(account) WHERE account IS NOT NULL;
+    CREATE TABLE gateway (                   -- this server, as each gateway knows it
+        url    TEXT PRIMARY KEY,
+        server TEXT NOT NULL,                -- its ID there; Sonos tokens start with it
+        key    TEXT NOT NULL,
+        name   TEXT NOT NULL
+    );
+    CREATE TABLE sign_in_address (           -- where the gateway may send people back to
+        origin TEXT PRIMARY KEY
+    );
+    CREATE TABLE signin_link (               -- `khz user signin-link`: in without the gateway
+        hash    TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+        expires INTEGER NOT NULL
+    );
+    DELETE FROM sonos_link;
+    DELETE FROM sonos_link_code;
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

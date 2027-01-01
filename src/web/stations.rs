@@ -523,7 +523,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("khz-dj-test-{}", std::process::id()));
         let conn = crate::db::open(&dir.join("t.db")).unwrap();
         conn.execute_batch(
-            "INSERT INTO user (name, password_hash) VALUES ('a', 'x');
+            "INSERT INTO user (name) VALUES ('a');
              INSERT INTO collection (id, name, owner) VALUES (1, 'Top', 1), (2, 'Rest', 1);
              INSERT INTO station (id, name, owner) VALUES (1, 'Evening', 1);
              INSERT INTO station_source VALUES (1, 1), (1, 2);",

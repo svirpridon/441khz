@@ -83,7 +83,7 @@ enum Command {
         #[arg(long)]
         listen: Option<String>,
     },
-    /// Manage web logins.
+    /// Signing in from the server itself, and API tokens. Users are managed on the gear's page.
     #[command(subcommand)]
     User(UserCommand),
     /// Look for covers for albums without one (Cover Art Archive: the release, its release
@@ -97,9 +97,6 @@ enum Command {
         #[arg(long)]
         again: bool,
     },
-    /// Make a key that lets servers use the gateway (docs/deploy.md). Prints the key, for
-    /// KHZ_GATEWAY_KEY, and the entry for the gateway's HOME_KEYS secret.
-    GatewayKey,
     /// One-off: rename library folders to the current layout (`diskid-<discid>`), then rescan.
     Relayout,
     /// Undo Repair placements today's rules reject (a whole CD imported in part), so
@@ -123,13 +120,8 @@ enum Command {
 
 #[derive(Subcommand)]
 enum UserCommand {
-    /// Create a user, or reset their password. Reads the password from stdin.
-    Add {
-        name: String,
-        /// Make the user an admin.
-        #[arg(long)]
-        admin: bool,
-    },
+    /// Print a link that signs a user in once, within 15 minutes, without the gateway.
+    SigninLink { name: String },
     /// Make an API token for an admin, for the MCP endpoint (/mcp). Printed once; only a
     /// hash is kept.
     Token {
@@ -301,11 +293,12 @@ fn main() -> Result<()> {
         }
         Command::Serve { listen } => {
             drop(conn);
-            let listen = listen.unwrap_or_else(|| cfg.listen.clone());
+            let mut cfg = cfg;
+            cfg.listen = listen.unwrap_or(cfg.listen);
             if let Some(f) = &cfg.file {
                 eprintln!("settings from {}", f.display());
             }
-            tokio::runtime::Runtime::new()?.block_on(web::serve(cfg, &listen))?;
+            tokio::runtime::Runtime::new()?.block_on(web::serve(cfg))?;
         }
         Command::Covers { limit, again } => {
             let mut albums = covers::todo(&conn, again)?;
@@ -325,22 +318,8 @@ fn main() -> Result<()> {
                 mb.requests
             );
         }
-        Command::GatewayKey => {
-            let (key, hash) = web::new_gateway_key()?;
-            println!("KHZ_GATEWAY_KEY={key}");
-            println!("HOME_KEYS entry (the gateway's secret): {hash}");
-        }
-        Command::User(UserCommand::Add { name, admin }) => {
-            let password = read_password()?;
-            let created = web::set_password(&conn, &name, &password, admin.then_some(true))?;
-            println!(
-                "{} {name}",
-                if created {
-                    "created"
-                } else {
-                    "password reset for"
-                }
-            );
+        Command::User(UserCommand::SigninLink { name }) => {
+            println!("{}{}", web::base(&cfg), web::new_signin_link(&conn, &name)?);
         }
         Command::User(UserCommand::Token { name, label }) => {
             let token = web::new_token(&conn, &name, &label)?;
@@ -404,23 +383,6 @@ fn main() -> Result<()> {
 }
 
 /// One line from stdin; echo is turned off when it's a terminal.
-fn read_password() -> Result<String> {
-    use std::io::IsTerminal;
-    let tty = std::io::stdin().is_terminal();
-    if tty {
-        eprint!("Password: ");
-        let _ = std::process::Command::new("stty").arg("-echo").status();
-    }
-    let mut line = String::new();
-    let read = std::io::stdin().read_line(&mut line);
-    if tty {
-        let _ = std::process::Command::new("stty").arg("echo").status();
-        eprintln!();
-    }
-    read?;
-    Ok(line.trim_end_matches(['\r', '\n']).to_string())
-}
-
 fn read_folders(path: Option<std::path::PathBuf>) -> Result<Option<Vec<String>>> {
     Ok(match path {
         Some(p) => Some(

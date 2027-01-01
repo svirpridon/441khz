@@ -2,7 +2,7 @@
 //! played, and for admins the accounts, library tasks and how to connect an assistant.
 
 use super::auth::User;
-use super::{AppError, Shared, covers, events, guide, mcp, users};
+use super::{AppError, Shared, auth, covers, events, gateway, guide, mcp, setup, users};
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
@@ -45,7 +45,9 @@ pub async fn page(
         ctx = minijinja::context! {
             review => Serde(covers::counts(&conn)?), kinds => Serde(covers::kinds(&conn)?),
             search => Serde(covers::search_state(&conn)?),
-            accounts => Serde(users::accounts(&conn, &user)?),
+            accounts => Serde(users::accounts(&app, &conn, &user)?),
+            connected => setup::connected_as(&app, &conn)?, gateway => app.cfg.gateway.clone(),
+            addresses => gateway::addresses(&conn)?, here => auth::origin(&headers).ok(),
             server, tokens => Serde(&tokens), ..ctx
         };
     }

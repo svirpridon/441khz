@@ -1,6 +1,6 @@
 # The web server:      podman-compose up -d
 # Any CLI command:     podman-compose run --rm khz <command>   (e.g. status, scan, import)
-# A login:             podman-compose run --rm khz user add <name> --admin
+# First sign-in:       open the setup link in its log
 # See docs/deploy.md.
 services:
   khz:
@@ -23,9 +23,8 @@ services:
       # Sonos: this server's LAN address, which speakers stream from (e.g.
       # http://192.168.1.10:4410). Leave empty to turn Sonos off.
       KHZ_SPEAKER_URL: ${KHZ_SPEAKER_URL:-}
-      # The gateway (docs/deploy.md): wss:// address and this home's key.
+      # Where people sign in and Sonos reaches this server; the public gateway if empty.
       KHZ_GATEWAY_URL: ${KHZ_GATEWAY_URL:-}
-      KHZ_GATEWAY_KEY: ${KHZ_GATEWAY_KEY:-}
     volumes:
       # Source rips and library share one btrfs mount so imports can reflink.
       - ${KHZ_MUSIC:-/srv/music}:/music

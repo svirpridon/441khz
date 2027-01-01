@@ -242,7 +242,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("khz-rating-test-{}", std::process::id()));
         let conn = crate::db::open(&dir.join("t.db")).unwrap();
         conn.execute_batch(
-            "INSERT INTO user (name, password_hash) VALUES ('a', 'x'), ('b', 'x');
+            "INSERT INTO user (name) VALUES ('a'), ('b');
              INSERT INTO disc (folder, media, fingerprint) VALUES ('cd/1', 'cd', ''), ('cd/2', 'cd', '');
              INSERT INTO track (id, folder, position, file, recording_id, tags) VALUES
                ('cd/1/01', 'cd/1', 1, 'cd/1/01.flac', 'rec-x', '{}'),

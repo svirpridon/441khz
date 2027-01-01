@@ -9,7 +9,7 @@
 //! (migration 20). The DJ tops it up; the web UI finds a room's queue from the item the
 //! room is playing, and can change it, bumping its version so the speaker refetches.
 
-use super::smapi::{Ctx, anonymous_user, public_base, token_user};
+use super::smapi::{Ctx, public_base, token_user};
 use super::stations::DjRequest;
 use super::{AppError, Shared};
 use axum::extract::{Path, Query, State};
@@ -360,12 +360,7 @@ pub async fn handle(
     let images = public_base(&headers).unwrap_or_else(|| speakers.clone());
     let res = tokio::task::spawn_blocking(move || -> anyhow::Result<Response> {
         let mut conn = app.db()?;
-        let user = if token.is_empty() {
-            anonymous_user(&conn)?
-        } else {
-            token_user(&conn, &token)?
-        };
-        let Some(user) = user else {
+        let Some(user) = token_user(&conn, &token)? else {
             return Ok(error(StatusCode::UNAUTHORIZED, "authError"));
         };
         let player = player_of(&playback, user, &container);
@@ -652,11 +647,8 @@ mod tests {
     fn refilling_keeps_ten_ahead() {
         let dir = std::env::temp_dir().join(format!("khz-refill-test-{}", std::process::id()));
         let conn = crate::db::open(&dir.join("t.db")).unwrap();
-        conn.execute(
-            "INSERT INTO user (id, name, password_hash) VALUES (1, 'a', 'x')",
-            [],
-        )
-        .unwrap();
+        conn.execute("INSERT INTO user (id, name) VALUES (1, 'a')", [])
+            .unwrap();
         let q = start(&conn, "RINCON_X:1", 1, "smapicontainer:1").unwrap();
         let pick = |n: usize, _: Vec<String>| Ok((0..n).map(|i| format!("t{i}")).collect());
         // Empty: one to play and ten after it.
@@ -704,7 +696,7 @@ mod tests {
     fn a_room_keeps_one_queue_that_moves_on() {
         let dir = std::env::temp_dir().join(format!("khz-queue-test-{}", std::process::id()));
         let conn = crate::db::open(&dir.join("t.db")).unwrap();
-        conn.execute_batch("INSERT INTO user (name, password_hash) VALUES ('a', 'x');")
+        conn.execute_batch("INSERT INTO user (name) VALUES ('a');")
             .unwrap();
         let q = start(&conn, "RINCON_X", 1, "smapicontainer:1").unwrap();
         append(&conn, q.id, &["a".into(), "b".into(), "c".into()]).unwrap();

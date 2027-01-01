@@ -246,12 +246,7 @@ pub async fn post(
     let now = now_ms();
     let summary = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
         let mut conn = app.db()?;
-        let user = if token.is_empty() {
-            super::smapi::anonymous_user(&conn)?
-        } else {
-            super::smapi::token_user(&conn, &token)?
-        };
-        let Some(user) = user else {
+        let Some(user) = super::smapi::token_user(&conn, &token)? else {
             return Ok("no account for this token".into());
         };
         ingest(&mut conn, user, &body, now)
@@ -275,7 +270,7 @@ mod tests {
             std::env::temp_dir().join(format!("khz-sonos-report-test-{}", std::process::id()));
         let mut conn = crate::db::open(&dir.join("t.db")).unwrap();
         conn.execute_batch(
-            "INSERT INTO user (name, password_hash) VALUES ('a', 'x');
+            "INSERT INTO user (name) VALUES ('a');
              INSERT INTO disc (folder, media, fingerprint) VALUES ('cd/1', 'cd', '');
              INSERT INTO track (id, folder, position, file, tags, samples, sample_rate) VALUES
                ('cd/1/01', 'cd/1', 1, 'cd/1/01.flac', '{}', 44100 * 200, 44100);",
@@ -339,11 +334,8 @@ mod tests {
         assert_eq!(outcome(&v23, Some(200_000)), Some("skip"));
         let dir = std::env::temp_dir().join(format!("khz-context-test-{}", std::process::id()));
         let conn = crate::db::open(&dir.join("t.db")).unwrap();
-        conn.execute(
-            "INSERT INTO user (id, name, password_hash) VALUES (1, 'a', 'x')",
-            [],
-        )
-        .unwrap();
+        conn.execute("INSERT INTO user (id, name) VALUES (1, 'a')", [])
+            .unwrap();
         // A list sent from a Play button counts as played from the page it was sent from.
         let list = super::super::sonos_queue::SentList {
             title: "Road mix".into(),

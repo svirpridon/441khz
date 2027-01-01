@@ -3,50 +3,7 @@
 {% block main %}
 <div class="bar"><h1>Sonos</h1></div>
 {% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
-{% if code is not none %}
-<section class="sonos-link">
-  {% if state == "fresh" %}
-  <p>Link the Sonos system that asked for code <strong class="code">{{ code }}</strong> to your account,
-    <strong>{{ user.name }}</strong>? It will play your music, stations and ratings as you.</p>
-  <form method="post" action="/sonos/link"><input type="hidden" name="code" value="{{ code }}">
-    <button type="submit" class="primary">Link to {{ user.name }}</button></form>
-  <form method="post" action="/logout" hx-boost="false" class="hint">Not you?
-    <button type="submit" class="link">Sign out</button>, sign in as yourself, and open the link from the Sonos app again.</form>
-  {% elif state == "done" %}
-  <p class="note ok" role="status">Linked. Go back to the Sonos app: it finishes adding 441khz by itself in a few seconds.</p>
-  {% elif state == "claimed" %}
-  <p class="note">That code has already been confirmed. Go back to the Sonos app.</p>
-  {% else %}
-  <p class="note bad" role="alert">That link code isn't known or has expired (codes last an hour). Start adding 441khz in the Sonos app again.</p>
-  {% endif %}
-</section>
-{% else %}
-{% if waiting %}
-<section class="sonos-link">
-  <h2>Waiting to link</h2>
-  <p class="hint">Sonos systems that started adding 441khz in the last 10 minutes. Linking one
-    lets it play your music, stations and ratings as <strong>{{ user.name }}</strong>.</p>
-  <table class="cmp">
-    <tbody>
-    {% for w in waiting %}
-    <tr><td class="hint">{{ w.household }}</td><td class="hint">{{ w.created_at }}</td>
-      <td>{% if not w.known %}<span class="note bad">Unrecognised Sonos home: only link it if you just started adding 441khz on a new system.</span>{% endif %}</td>
-      <td><form method="post" action="/sonos/link"><input type="hidden" name="code" value="{{ w.code }}">
-        <button type="submit" class="{% if w.known %}primary{% else %}small{% endif %}">Link to {{ user.name }}</button></form></td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
-</section>
-{% else %}
-<p class="hint">Adding 441khz in the Sonos app? Start it there (Continue, then leave it spinning), then reload this page: it shows up here to link.</p>
-{% endif %}
-<form method="get" action="/sonos/link" class="sonos-code">
-  <label>Sonos link code <input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false"
-    maxlength="8" size="10" placeholder="e.g. 2T8S3V5X" required></label>
-  <button type="submit">Continue</button>
-  <span class="hint">If you have a link code.</span>
-</form>
-{% endif %}
+<p class="hint">To add one: in the Sonos app, open Settings → Services and add 441khz. It opens a page to sign in and choose this server.</p>
 <h2>Linked Sonos systems</h2>
 <table class="cmp">
   <thead><tr>{% if user.admin %}<th>Account</th>{% endif %}<th>Sonos household</th><th>Linked</th><th>Last used</th><th></th></tr></thead>
@@ -57,7 +14,7 @@
     <td><form method="post" action="/sonos/unlink/{{ l.id }}" hx-confirm="Unlink this Sonos system? It will ask to sign in again.">
       <button type="submit" class="small">Unlink</button></form></td></tr>
   {% else %}
-  <tr><td colspan="5" class="hint">None yet. In the Sonos app: Settings → Services → add 441khz, then link it here.</td></tr>
+  <tr><td colspan="5" class="hint">None yet.</td></tr>
   {% endfor %}
   </tbody>
 </table>

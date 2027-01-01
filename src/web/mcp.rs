@@ -102,7 +102,7 @@ fn caller(conn: &Connection, headers: &HeaderMap) -> Result<Option<Caller>> {
         .query_row(
             "SELECT t.id, u.name FROM api_token t JOIN user u ON u.id = t.user_id
              WHERE t.token_hash = ? AND u.admin = 1",
-            [super::gateway::key_hash(token.trim())],
+            [super::gateway::hash(token.trim())],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
@@ -976,7 +976,7 @@ pub fn new_token(conn: &Connection, user: &str, label: &str) -> Result<String> {
     let token = format!("khz_{}", super::random_token()?);
     conn.execute(
         "INSERT INTO api_token (token_hash, user_id, label) VALUES (?, ?, ?)",
-        params![super::gateway::key_hash(&token), id, label],
+        params![super::gateway::hash(&token), id, label],
     )?;
     Ok(token)
 }
@@ -1024,7 +1024,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let conn = crate::db::open(&dir.join("t.db")).unwrap();
         conn.execute_batch(
-            "INSERT INTO user (id, name, password_hash, admin) VALUES (1, 'ann', 'x', 1), (2, 'bob', 'x', 0);
+            "INSERT INTO user (id, name, admin) VALUES (1, 'ann', 1), (2, 'bob', 0);
              INSERT INTO source_folder (path, fingerprint) VALUES ('rips/A', ''), ('rips/B', '');
              INSERT INTO source_disc (id, folder, disc_in_folder, toc, discid, album, artist)
                VALUES (10, 'rips/A', 1, '1+2+1000+150+500', 'abc-', 'Alpha', 'Ann'),

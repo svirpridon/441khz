@@ -1,8 +1,9 @@
-//! Managing accounts from the browser (admins). The CLI's `khz user add` does the same.
+//! Managing users from the browser (admins). Someone new gets an invite link from the
+//! gateway: whoever signs in there with it becomes that user.
 
-use super::auth::{User, set_password};
+use super::auth::User;
 use super::library::encode;
-use super::{AppError, Shared};
+use super::{AppError, Shared, gateway};
 use axum::Form;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -17,6 +18,11 @@ pub(super) struct Account {
     admin: bool,
     last_seen: Option<String>,
     me: bool,
+    /// What they sign in with.
+    email: Option<String>,
+    invited: bool,
+    /// Their invite link, if it was made since the server started.
+    invite: Option<String>,
 }
 
 fn forbidden() -> Response {
@@ -32,9 +38,15 @@ fn back(msg: Result<String, String>) -> Response {
 }
 
 /// Everyone with an account, for Maintenance.
-pub(super) fn accounts(conn: &Connection, user: &User) -> rusqlite::Result<Vec<Account>> {
+pub(super) fn accounts(
+    app: &Shared,
+    conn: &Connection,
+    user: &User,
+) -> rusqlite::Result<Vec<Account>> {
+    let invites = app.link.invites.lock().unwrap_or_else(|p| p.into_inner());
     conn.prepare(
-        "SELECT u.id, u.name, u.admin, (SELECT max(last_seen) FROM session s WHERE s.user_id = u.id)
+        "SELECT u.id, u.name, u.admin, (SELECT max(last_seen) FROM session s WHERE s.user_id = u.id),
+                u.email, u.invited
          FROM user u ORDER BY lower(u.name)",
     )?
     .query_map([], |r| {
@@ -45,15 +57,54 @@ pub(super) fn accounts(conn: &Connection, user: &User) -> rusqlite::Result<Vec<A
             admin: r.get(2)?,
             last_seen: r.get(3)?,
             me: id == user.id,
+            email: r.get(4)?,
+            invited: r.get(5)?,
+            invite: invites.get(&id).filter(|_| r.get(5) == Ok(true)).cloned(),
         })
     })?
     .collect()
 }
 
+/// A new user, with their own Library (main collection), guided from the whole library.
+pub(super) fn add(
+    conn: &Connection,
+    name: &str,
+    admin: bool,
+    invited: bool,
+) -> rusqlite::Result<i64> {
+    conn.execute(
+        "INSERT INTO user (name, admin, invited) VALUES (?, ?, ?)",
+        params![name, admin, invited],
+    )?;
+    let id = conn.last_insert_rowid();
+    conn.execute(
+        "INSERT INTO collection (name, owner, main, guided, guide_since)
+         VALUES ('Library', ?, 1, 1, datetime('now'))",
+        [id],
+    )?;
+    Ok(id)
+}
+
+/// Make the invite link for a user waiting for someone, and keep it to show.
+async fn invite(app: &Shared, id: i64, name: &str) -> Result<Response, AppError> {
+    let a = app.clone();
+    Ok(
+        match tokio::task::spawn_blocking(move || gateway::invite(&a, id)).await? {
+            Ok(url) => {
+                let mut links = app.link.invites.lock().unwrap_or_else(|p| p.into_inner());
+                links.insert(id, url);
+                back(Ok(format!(
+                    "{name}'s invite link is under Users: send it to them."
+                )))
+            }
+            Err(e) => back(Err(format!("No invite link for {name} yet: {e:#}"))),
+        },
+    )
+}
+
 #[derive(Deserialize)]
 pub struct CreateForm {
     name: String,
-    password: String,
     admin: Option<String>,
 }
 
@@ -74,7 +125,7 @@ pub async fn create(
     )?;
     if exists {
         return Ok(back(Err(format!(
-            "{name} already exists; use Reset password."
+            "{name} already exists; use Invite beside their name."
         ))));
     }
     // Playlists live in a folder named after the user, so the same rules apply.
@@ -83,16 +134,14 @@ pub async fn create(
             format!("{e:#}").replace("playlist name", "user name")
         )));
     }
-    match set_password(&conn, name, &f.password, Some(f.admin.is_some())) {
-        Ok(_) => Ok(back(Ok(format!("Created {name}.")))),
-        Err(e) => Ok(back(Err(format!("{e:#}")))),
-    }
+    let id = add(&conn, name, f.admin.is_some(), true)?;
+    drop(conn);
+    invite(&app, id, name).await
 }
 
 #[derive(Deserialize)]
 pub struct ManageForm {
     action: String,
-    password: Option<String>,
 }
 
 pub async fn manage(
@@ -117,17 +166,25 @@ pub async fn manage(
         r.get(0)
     })?;
     match f.action.as_str() {
-        "password" => match set_password(&conn, &name, f.password.as_deref().unwrap_or(""), None) {
-            Ok(_) => Ok(back(Ok(format!(
-                "New password set for {name}; their old sessions are signed out."
-            )))),
-            Err(e) => Ok(back(Err(format!("{e:#}")))),
-        },
+        "invite" => {
+            if id == user.id {
+                return Ok(back(Err("That's you, and you're signed in.".into())));
+            }
+            // Whoever they were signs out, and can't sign in as them again.
+            conn.execute(
+                "UPDATE user SET account = NULL, email = NULL, invited = 1 WHERE id = ?",
+                [id],
+            )?;
+            conn.execute("DELETE FROM session WHERE user_id = ?", [id])?;
+            drop(conn);
+            invite(&app, id, &name).await
+        }
         "admin" => {
             if admin && admins <= 1 {
                 return Ok(back(Err("There must be at least one admin.".into())));
             }
             conn.execute("UPDATE user SET admin = NOT admin WHERE id = ?", [id])?;
+            app.link.changed.notify_one();
             Ok(back(Ok(format!(
                 "{name} is {} an admin.",
                 if admin { "no longer" } else { "now" }
@@ -143,6 +200,7 @@ pub async fn manage(
             // Their collections become public rather than vanishing (ON DELETE SET NULL);
             // sessions and personal data go with the account.
             conn.execute("DELETE FROM user WHERE id = ?", params![id])?;
+            app.link.changed.notify_one();
             Ok(back(Ok(format!(
                 "Deleted {name}. Their collections are now public."
             ))))

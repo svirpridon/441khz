@@ -941,7 +941,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("khz-rooms-test-{}", std::process::id()));
         let mut conn = crate::db::open(&dir.join("t.db")).unwrap();
         conn.execute_batch(
-            "INSERT INTO user (name, password_hash) VALUES ('a', 'x');
+            "INSERT INTO user (name) VALUES ('a');
              INSERT INTO sonos_queue (id, player, user_id, container) VALUES
                (1, 'RINCON_X:1', 1, 'smapicontainer:1'), (2, 'RINCON_X:2', 1, 'smapicontainer:2');
              INSERT INTO sonos_queue_item (id, queue_id, pos, track_id) VALUES

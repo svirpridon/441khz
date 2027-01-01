@@ -817,16 +817,6 @@ fn mime(segment: bool, file: &str) -> &'static str {
     }
 }
 
-/// Before anyone has linked an account, requests act as the first admin (the anonymous
-/// spike setup). Once someone links, every request needs a token.
-pub(super) fn anonymous_user(conn: &Connection) -> rusqlite::Result<Option<i64>> {
-    conn.query_row(
-        "SELECT CASE WHEN EXISTS (SELECT 1 FROM sonos_link) THEN NULL ELSE (SELECT min(id) FROM user WHERE admin = 1) END",
-        [],
-        |r| r.get(0),
-    )
-}
-
 pub fn token_hash(token: &str) -> String {
     use sha1::{Digest, Sha1};
     Sha1::digest(token.as_bytes())
@@ -868,39 +858,6 @@ fn fault_detail(code: &str, text: &str, sonos_error: u32) -> Response {
     )
 }
 
-const LINK_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I
-
-/// `getAppLink`: a fresh link code and the page (on our side) where you confirm it.
-fn app_link(conn: &Connection, household: &str, base: &str) -> anyhow::Result<String> {
-    conn.execute(
-        "DELETE FROM sonos_link_code WHERE created_at < datetime('now', '-1 hour')",
-        [],
-    )?;
-    let raw = super::random_token()?;
-    let code: String = raw
-        .as_bytes()
-        .chunks(2)
-        .take(8)
-        .map(|b| {
-            LINK_ALPHABET[(u8::from_str_radix(std::str::from_utf8(b).unwrap_or("0"), 16)
-                .unwrap_or(0)
-                % 32) as usize] as char
-        })
-        .collect();
-    let device = super::random_token()?;
-    conn.execute(
-        "INSERT INTO sonos_link_code (code, device, household) VALUES (?, ?, ?)",
-        params![code, device, household],
-    )?;
-    let url = format!("{base}/sonos/link?code={code}");
-    Ok(format!(
-        "<getAppLinkResult><authorizeAccount><appUrl>{0}</appUrl><appUrlStringId>SIGN_IN</appUrlStringId><deviceLink>\
-         <regUrl>{0}</regUrl><linkCode>{code}</linkCode><showLinkCode>true</showLinkCode>\
-         <linkDeviceId>{device}</linkDeviceId></deviceLink></authorizeAccount></getAppLinkResult>",
-        esc(&url)
-    ))
-}
-
 enum Linked {
     Token(String),
     Waiting,
@@ -908,15 +865,14 @@ enum Linked {
 }
 
 /// `getDeviceAuthToken`: once the code is confirmed, issue the account's token (once).
-/// The token starts with this server's gateway ID when it's on the gateway, so the
-/// gateway can send everything Sonos asks with it here (one Sonos integration for every
-/// server).
+/// The token starts with this server's ID at the gateway, which sends everything Sonos
+/// asks with it here (one Sonos integration for every server).
 fn device_token(
     conn: &Connection,
     household: &str,
     code: &str,
     device: &str,
-    home: Option<&str>,
+    server: &str,
 ) -> anyhow::Result<Linked> {
     let row: Option<(String, String, Option<i64>)> = conn
         .query_row(
@@ -929,16 +885,13 @@ fn device_token(
     let Some((want_device, want_household, user)) = row else {
         return Ok(Linked::Failed);
     };
-    if want_household != household || (!device.is_empty() && want_device != device) {
+    if want_household != household || want_device != device {
         return Ok(Linked::Failed);
     }
     let Some(user) = user else {
         return Ok(Linked::Waiting);
     };
-    let token = match home {
-        Some(h) => format!("{h}.{}", super::random_token()?),
-        None => super::random_token()?,
-    };
+    let token = format!("{server}.{}", super::random_token()?);
     conn.execute(
         "INSERT INTO sonos_link (token_hash, user_id, household) VALUES (?, ?, ?)",
         params![token_hash(&token), user, household],
@@ -1024,15 +977,13 @@ pub async fn post(
         let household = field(&body, "householdId").unwrap_or_default();
         // Linking needs no account yet.
         match m.as_str() {
-            "getAppLink" => {
-                let x = app_link(&conn, &household, &images)?;
-                return Ok(reply(&m, &x));
-            }
             "getDeviceAuthToken" => {
                 let code = field(&body, "linkCode").unwrap_or_default();
                 let device = field(&body, "linkDeviceId").unwrap_or_default();
-                let home = super::gateway::server_id();
-                return Ok(match device_token(&conn, &household, &code, &device, home)? {
+                let Some(place) = super::gateway::place(&conn, &app.cfg.gateway)? else {
+                    return Ok(fault("Server", "this server isn't connected to the gateway"));
+                };
+                return Ok(match device_token(&conn, &household, &code, &device, &place.server)? {
                     Linked::Token(t) => {
                         let user = token_user(&conn, &t)?.unwrap_or(0);
                         let x = token_result(&conn, user, &t)?;
@@ -1047,7 +998,7 @@ pub async fn post(
         }
         let user = match &token {
             Some(t) => token_user(&conn, t)?,
-            None => anonymous_user(&conn)?,
+            None => None,
         };
         let Some(user) = user else {
             // A revoked or unknown token asks you to sign in again where Sonos allows it.
@@ -1162,7 +1113,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("khz-smapi-picks-{}", std::process::id()));
         let conn = crate::db::open(&dir.join("t.db")).unwrap();
         conn.execute_batch(
-            "INSERT INTO user (name, password_hash) VALUES ('u', 'x');
+            "INSERT INTO user (name) VALUES ('u');
              INSERT INTO collection (id, name, owner) VALUES (5, 'C', 1);
              INSERT INTO disc (folder, media, release_id, medium, album, fingerprint) VALUES
                ('a', 'cd', 'R', 1, 'Picked', ''), ('x', 'cd', NULL, 1, 'Whole', '');

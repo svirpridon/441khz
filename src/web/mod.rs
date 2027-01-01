@@ -12,11 +12,11 @@ mod library;
 mod lists;
 mod maintenance;
 mod mcp;
-mod oidc;
 mod previews;
 mod ratings;
 mod review;
 mod rooms;
+mod setup;
 mod signed;
 mod smapi;
 mod songs;
@@ -31,9 +31,9 @@ mod stream;
 mod strips;
 mod users;
 
-pub use auth::set_password;
-pub use gateway::new_key as new_gateway_key;
+pub use auth::new_signin_link;
 pub use mcp::{new_token, revoke_token, tokens};
+pub use setup::base;
 
 use crate::config::Config;
 use crate::db;
@@ -54,13 +54,14 @@ pub struct App {
     pub writer: std::sync::Mutex<()>,
     /// Signs links for speakers (see signed.rs).
     pub sign_key: Vec<u8>,
+    /// This server and the gateway (setup.rs).
+    pub link: setup::Link,
 }
 
 pub type Shared = Arc<App>;
 
-/// Where this server answers on the gateway (`/Sonos_…/1`), for URLs it hands out that
-/// the gateway doesn't rewrite (Sonos's XML, the sign-in provider's callback); "" when
-/// not reached through it.
+/// Where this server's covers are on the gateway (`/s/<server ID>`), for URLs in Sonos's
+/// XML; "" when not reached through it.
 pub fn forwarded_prefix(headers: &axum::http::HeaderMap) -> &str {
     let p = headers
         .get("x-forwarded-prefix")
@@ -85,7 +86,8 @@ impl App {
     }
 }
 
-pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
+pub async fn serve(cfg: Config) -> Result<()> {
+    let listen = cfg.listen.clone();
     db::open(&cfg.db_path())?; // apply migrations once, up front
     let mut env = templates()?;
     // Collections to sort, for the gear's dot, looked up when a page renders.
@@ -123,6 +125,7 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         env,
         writer: std::sync::Mutex::new(()),
         sign_key,
+        link: setup::Link::new()?,
     });
     let router = Router::new()
         .route("/", get(stations::list))
@@ -209,13 +212,16 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
             get(sonos_queue::get).post(sonos_reports::post),
         )
         .route("/sonos", get(sonos::page))
-        .route("/sonos/link", get(sonos::link_page).post(sonos::link))
         .route("/sonos/unlink/{id}", post(sonos::unlink))
         .route("/mcp", post(mcp::post).get(mcp::other).delete(mcp::other))
         .route("/healthz", get(healthz))
-        .route("/login", get(auth::login_page).post(auth::login))
-        .route("/auth/oidc", get(oidc::start))
-        .route("/auth/callback", get(oidc::callback))
+        .route("/login", get(auth::login_page))
+        .route("/auth/start", get(auth::start))
+        .route("/auth/callback", get(auth::callback))
+        .route("/signin-link", get(auth::link_page).post(auth::use_link))
+        .route("/setup", get(setup::page).post(setup::begin))
+        .route("/setup/done", get(setup::done))
+        .route("/addresses", post(setup::address))
         .route("/logout", post(auth::logout))
         .route("/static/{name}", get(static_file))
         .layer(axum::middleware::map_response(no_store_html))
@@ -225,15 +231,13 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
     if let Some(url) = &app.cfg.speaker_url {
         sonos_live::start(url);
     }
-    if let Some((url, key)) = app.cfg.gateway.clone() {
-        gateway::load_server_id(&app.cfg.data)?;
-        tokio::spawn(gateway::run(router.clone(), url.clone(), key.clone()));
-        if app.cfg.speaker_url.is_some() {
-            tokio::spawn(gateway::households(app.clone(), url, key));
-        }
-    }
-    let listener = tokio::net::TcpListener::bind(listen).await?;
+    tokio::spawn(gateway::run(app.clone(), router.clone()));
+    tokio::spawn(gateway::keep_synced(app.clone()));
+    let listener = tokio::net::TcpListener::bind(&listen).await?;
     eprintln!("441khz listening on http://{listen}");
+    if setup::needed(&app)? {
+        setup::announce(&app);
+    }
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown())
         .await?;
@@ -303,6 +307,7 @@ fn templates() -> Result<Environment<'static>> {
         env,
         "base.html",
         "login.html",
+        "setup.html",
         "albums.html",
         "album.html",
         "artists.html",

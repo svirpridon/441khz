@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Set up · 441khz</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="login-page">
+<main id="main" class="login">
+  <h1 class="brand">441<span>khz</span></h1>
+  {% if problem %}
+  <p class="error" role="alert">{{ problem }}</p>
+  {% elif code %}
+  <p>The next page should show this code. If it doesn't, don't go on.</p>
+  <p class="setup-code">{{ code }}</p>
+  <a class="button primary login-provider" href="{{ url }}">Sign in and connect {{ name }}</a>
+  {% else %}
+  <p>Connect this 441khz to <strong>{{ gateway }}</strong>, where you'll sign in and where Sonos finds it. Your music stays here.</p>
+  <form method="post" action="/setup">
+    <input type="hidden" name="key" value="{{ key }}">
+    <label>Name for this server <input name="name" value="{{ name }}" maxlength="60" required></label>
+    {% if not admins %}<label>Your name <input name="user_name" autocomplete="given-name" required autofocus></label>
+    {% elif admins|length == 1 %}<input type="hidden" name="user" value="{{ admins[0].id }}"><p class="hint">You'll sign in as {{ admins[0].name }}.</p>
+    {% else %}<label>You are <select name="user">{% for a in admins %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}</select></label>{% endif %}
+    <button type="submit">Continue</button>
+  </form>
+  {% endif %}
+</main>
+</body>
+</html>
