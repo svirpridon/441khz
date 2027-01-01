@@ -80,6 +80,7 @@
     else if (how === "back") report("back", t, pos);
   }
 
+  let pageTitle = document.title, songTitle = ""; // the page's own title, for when nothing plays
   function show() {
     const t = queue[cur];
     $("p-title").textContent = t ? t.title || "(untitled)" : "Nothing playing";
@@ -87,7 +88,11 @@
     const img = $("p-cover");
     if (t && t.cover) { img.src = t.cover; img.hidden = false; } else { img.hidden = true; }
     const title = t && `${t.title} · 441khz`;
-    if (title && document.title !== title) document.title = title; // setting it flags a background tab
+    if (document.title !== songTitle) pageTitle = document.title;
+    songTitle = title || "";
+    const want = title || pageTitle;
+    if (document.title !== want) document.title = want; // setting it flags a background tab
+    document.body.classList.toggle("no-player", !queue.length); // nothing to play: no bar
     $("p-dj").hidden = !dj;
     $("p-dj-name").textContent = dj ? dj.label : "";
     $("p-play").innerHTML = audio.paused ? ICON_PLAY : ICON_PAUSE;
@@ -264,7 +269,10 @@
     box.hidden = !box.hidden;
     $("p-qbtn").setAttribute("aria-expanded", String(!box.hidden));
   };
-  $("p-qclear").onclick = () => { dj = null; queue = []; stop(); show(); save(); };
+  // ✕ stops, empties the queue and so closes the bar; playing something brings it back.
+  const clear = () => { dj = null; queue = []; stop(); box.hidden = true; $("p-qbtn").setAttribute("aria-expanded", "false"); show(); save(); };
+  $("p-qclear").onclick = clear;
+  $("p-close").onclick = clear;
   $("p-qsave").onclick = () => savePlaylist(queue.map((q) => q.id));
 
   function toast(text, bad) {
@@ -456,7 +464,7 @@
     btn.setAttribute("aria-expanded", "true");
     const place = () => {
       const r = btn.getBoundingClientRect(), m = el.getBoundingClientRect();
-      const floor = ($("player")?.getBoundingClientRect().top ?? innerHeight) - 8;
+      const floor = innerHeight - $("player").offsetHeight - 8;
       el.style.left = `${Math.max(8, Math.min(r.right - m.width, innerWidth - m.width - 8))}px`;
       el.style.top = `${Math.max(8, r.bottom + 4 + m.height > floor ? Math.min(r.top - m.height - 4, floor - m.height) : r.bottom + 4)}px`;
     };

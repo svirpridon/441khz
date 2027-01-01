@@ -1,0 +1,7 @@
+{#- The ⋯ menu's actions post these forms (they can't sit inside the toolbar's form). -#}
+{% if coll and coll.editable %}
+<form id="coll-rename" method="post" action="/collection/{{ coll.id }}" hidden><input type="hidden" name="action" value="rename"></form>
+<form id="coll-view" method="post" action="/collection/{{ coll.id }}" hidden><input type="hidden" name="action" value="{% if coll.songs %}by_album{% else %}by_song{% endif %}"></form>
+{% if coll.mine and not coll.main %}<form id="coll-public" method="post" action="/collection/{{ coll.id }}" hx-confirm="Make {{ coll.name }} public? Anyone will be able to edit it." hidden><input type="hidden" name="action" value="public"></form>{% endif %}
+<form id="coll-delete" method="post" action="/collection/{{ coll.id }}" hx-confirm="Delete the collection {{ coll.name }}? The albums stay in the catalog." hidden><input type="hidden" name="action" value="delete"></form>
+{% endif %}

@@ -1,12 +1,12 @@
 {#- One line over an album list: what to show (Albums / Artists / Genres), how to sort,
     search inside it, Select, and the count on the right; on a collection, also Play,
-    Shuffle, DJ and a ⋯ menu. Set before including: `page` (albums | artists | genres),
+    Shuffle, DJ and a ⋯ menu. Set before including: `page` (albums | artists | genres | songs),
     `root` (the scope's address: /catalog or /collection/3), `count_label`,
     `search_label`, and for albums `sort`, `filters` ({artist, genre}) and `here_path`. -#}
 {% from "card.html" import where %}
 {% set views = true %}
 <form method="get" action="{{ here_path or root }}" class="toolbar" data-toolbar{% if coll %} data-tracks-url="/api/collection/{{ coll.id }}/tracks" data-scope="{% if not coll.main %}collection:{{ coll.id }}{% endif %}"{% endif %}>
-  {% if coll and page == "albums" %}
+  {% if coll and page in ["albums", "songs"] %}
   <span class="tb-play split">
     <button type="button" class="primary" data-act="play-url" data-mode="In order" title="Play {{ coll.name }} in order"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M7 4v16l13-8z"/></svg> Play</button>
     <button type="button" class="tb-icon" data-act="play-url" data-mode="Shuffle" data-shuffle="1" aria-label="Shuffle" title="Shuffle"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
@@ -16,9 +16,10 @@
   {% endif %}
   {% if views %}
   <select data-view aria-label="Show">
-    <option value="{{ root }}"{% if page == "albums" %} selected{% endif %}>Albums</option>
+    <option value="{{ root }}{% if coll and coll.songs %}?sort=artist{% endif %}"{% if page == "albums" %} selected{% endif %}>Albums</option>
     <option value="{{ root }}/artists"{% if page == "artists" %} selected{% endif %}>Artists</option>
     <option value="{{ root }}/genres"{% if page == "genres" %} selected{% endif %}>Genres</option>
+    {% if coll %}<option value="{{ root }}/songs"{% if page == "songs" %} selected{% endif %}>Songs</option>{% endif %}
   </select>
   {% endif %}
   {% if page == "albums" and not q %}
@@ -32,14 +33,16 @@
   <input type="hidden" name="{{ k }}" value="{{ v }}">
   <a class="filter-chip" href="{{ here_path or root }}{% if sort and sort != 'artist' %}?sort={{ sort }}{% endif %}" title="Show all">{{ "Artist" if k == "artist" else "Genre" }}: {{ v }} <span aria-hidden="true">&#215;</span></a>
   {% endif %}{% endfor %}{% endif %}
-  <input type="search" name="q" value="{{ q or '' }}" placeholder="Search {{ search_label }}" aria-label="Search {{ search_label }}" class="tb-search">
-  {% if page == "albums" and not q %}<button type="button" class="small" data-select-toggle aria-pressed="false">Select</button>{% endif %}
-  <span class="tb-count">{{ count_label }}</span>
-  {% if coll and coll.editable and page == "albums" %}
+  <input type="search" name="q" value="{{ q or '' }}" placeholder="Search {{ search_label }}" aria-label="Search {{ search_label }}" class="tb-search"{% if page == "songs" %} autocomplete="off"
+    hx-get="{{ here_path }}" hx-trigger="input delay:200ms, search" hx-target="#songs" hx-select="#songs" hx-select-oob="#tb-count" hx-swap="outerHTML" hx-replace-url="true" hx-sync="this:replace"{% endif %}>
+  {% if page == "songs" or (page == "albums" and not q) %}<button type="button" class="small" data-select-toggle aria-pressed="false">Select</button>{% endif %}
+  <span class="tb-count" id="tb-count">{{ count_label }}</span>
+  {% if coll and coll.editable and page in ["albums", "songs"] %}
   <details class="menu tb-more">
     <summary aria-label="More for {{ coll.name }}" title="More"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg></summary>
     <div class="menu-list">
       <a href="/guide/{{ coll.id }}">Build with the guide</a>
+      <button type="submit" form="coll-view" class="link">{% if coll.songs %}Open as albums{% else %}Open as songs{% endif %}</button>
       <span class="menu-rename"><input name="name" form="coll-rename" value="{{ coll.name }}" aria-label="Collection name"><button type="submit" form="coll-rename" class="small">Rename</button></span>
       {% if coll.mine and not coll.main %}<button type="submit" form="coll-public" class="link">Make public</button>{% endif %}
       <button type="submit" form="coll-delete" class="link danger">Delete collection</button>

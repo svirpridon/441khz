@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% from "pick.html" import picker %}
+{% block title %}{{ coll.name }} · 441khz{% endblock %}
+{% macro change(action, t, label, icon) -%}
+<button type="button" class="st-btn{% if action == 'remove' %} out{% endif %}" aria-label="{{ label }}" title="{{ label }}"
+  hx-post="{{ here_path }}" hx-vals='{{ {"action": action, "song": t.id, "q": q, "page": page_no}|tojson }}' hx-params="action,song,q,page"
+  hx-target="#songs" hx-select="#songs" hx-select-oob="#tb-count" hx-swap="outerHTML" hx-disabled-elt="this"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="{{ icon }}" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
+{%- endmacro %}
+{% block main %}
+<h1 class="coll-title" title="{% if coll.owner %}{{ coll.owner }}'s collection{% else %}Public: anyone can edit it{% endif %}">{{ coll.name }}</h1>
+{% include "collforms.html" %}
+{% set page = "songs" %}
+{% set search_label = (coll.name ~ ", or find songs to add") if coll.editable else coll.name %}
+{% set count_label = total ~ (" song" if total == 1 else " songs") ~ (" found" if q else "") %}
+{% include "scopenav.html" %}
+{% if msg %}<p class="note ok" role="status">{{ msg }}</p>{% endif %}
+{% if err %}<p class="note bad" role="alert">{{ err }}</p>{% endif %}
+<div id="songs">
+  <form method="post" action="/collections/add" class="pickform" id="pick" data-tracks='{{ songs|tojson }}'>
+    <input type="hidden" name="back" value="{{ here }}">
+    {{ picker(targets, coll) }}
+    <ol class="tracks hits">
+      {% for t in songs %}
+      <li>
+        <input type="checkbox" name="track" value="{{ t.id }}" class="pick" aria-label="Select {{ t.title or 'untitled' }}">
+        <button type="button" class="row" data-act="play-from" data-i="{{ loop.index0 }}" data-id="{{ t.id }}">
+          <span class="tt">{{ t.title or "(untitled)" }}<span class="ta"> · {{ t.artist }}</span></span>
+          <span class="d">{{ t.seconds|dur }}</span>
+        </button>
+        <a class="from" href="/album/{{ t.album_key }}">{{ t.album }}</a>
+        {% if coll.editable %}{{ change("remove", t, "Take " ~ (t.title or "it") ~ " out of " ~ coll.name, "M6 6l12 12M18 6L6 18") }}{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    {% if not songs %}<p class="empty">{% if q %}Nothing in {{ coll.name }} matches “{{ q }}”.{% elif coll.editable %}No songs yet. Search above for songs in the catalog and add them with +.{% else %}No songs yet.{% endif %}</p>{% endif %}
+  </form>
+  {% if pages > 1 %}
+  <nav class="pager" aria-label="Pages">{% if prev %}<a class="button" href="{{ prev }}">Previous</a>{% endif %} <span class="hint">Page {{ page_no }} of {{ pages }}</span> {% if next %}<a class="button" href="{{ next }}">Next</a>{% endif %}</nav>
+  {% endif %}
+  {% if others %}
+  <section class="results" data-tracks='{{ others|tojson }}'>
+    <h2>Not in {{ coll.name }} <span class="count">{{ others|length }}{% if more %}+{% endif %}</span></h2>
+    <ol class="tracks hits">
+      {% for t in others %}
+      <li>
+        <button type="button" class="row" data-act="play-one" data-i="{{ loop.index0 }}" data-id="{{ t.id }}">
+          <span class="tt">{{ t.title or "(untitled)" }}<span class="ta"> · {{ t.artist }}</span></span>
+          <span class="d">{{ t.seconds|dur }}</span>
+        </button>
+        <a class="from" href="/album/{{ t.album_key }}">{{ t.album }}</a>
+        {{ change("add", t, "Add " ~ (t.title or "it") ~ " to " ~ coll.name, "M12 5v14M5 12h14") }}
+      </li>
+      {% endfor %}
+    </ol>
+    {% if more %}<p class="hint">Only the first {{ others|length }} are shown; add another word to narrow it.</p>{% endif %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

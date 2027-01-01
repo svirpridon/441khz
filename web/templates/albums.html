@@ -3,12 +3,7 @@
 {% block title %}{{ heading }} · 441khz{% endblock %}
 {% block main %}
 {% if coll and section == "collections" %}<h1 class="coll-title" title="{% if coll.owner %}{{ coll.owner }}'s collection{% else %}Public: anyone can edit it{% endif %}">{{ coll.name }}</h1>{% endif %}
-{% if coll and coll.editable %}
-{#- The ⋯ menu's actions post these forms (they can't sit inside the toolbar's form). -#}
-<form id="coll-rename" method="post" action="/collection/{{ coll.id }}" hidden><input type="hidden" name="action" value="rename"></form>
-{% if coll.mine and not coll.main %}<form id="coll-public" method="post" action="/collection/{{ coll.id }}" hx-confirm="Make {{ coll.name }} public? Anyone will be able to edit it." hidden><input type="hidden" name="action" value="public"></form>{% endif %}
-<form id="coll-delete" method="post" action="/collection/{{ coll.id }}" hx-confirm="Delete the collection {{ coll.name }}? The albums stay in the catalog." hidden><input type="hidden" name="action" value="delete"></form>
-{% endif %}
+{% include "collforms.html" %}
 {% set page = "albums" %}{% set here_path = path %}
 {% set search_label = coll.name if coll else "the catalog" %}
 {% set count_label = (found.albums|length ~ " albums found") if q else (albums|length ~ (" album" if albums|length == 1 else " albums")) %}

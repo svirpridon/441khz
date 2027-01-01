@@ -18,6 +18,7 @@ mod review;
 mod rooms;
 mod signed;
 mod smapi;
+mod songs;
 mod sonos;
 mod sonos_live;
 mod sonos_queue;
@@ -145,6 +146,10 @@ pub async fn serve(cfg: Config, listen: &str) -> Result<()> {
         )
         .route("/collection/{id}/artists", get(library::collection_artists))
         .route("/collection/{id}/genres", get(library::collection_genres))
+        .route(
+            "/collection/{id}/songs",
+            get(songs::page).post(songs::change),
+        )
         .route("/api/collection/{id}/tracks", get(lists::collection_tracks))
         .route("/speakers", get(rooms::page))
         .route("/speakers/{id}", post(rooms::act))
@@ -319,6 +324,8 @@ fn templates() -> Result<Environment<'static>> {
         "station.html",
         "card.html",
         "pick.html",
+        "collforms.html",
+        "songs.html",
         "results.html",
         "sonos.html",
         "rooms.html"

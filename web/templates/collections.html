@@ -12,9 +12,13 @@
   <form method="post" action="/collections">
     <h2>New collection</h2>
     <label>Name <input name="name" required placeholder="e.g. 80s"></label>
+    <fieldset class="kind"><legend>Made of</legend>
+      <label class="check"><input type="radio" name="songs" value="" checked> Whole CDs</label>
+      <label class="check"><input type="radio" name="songs" value="1"> Single songs</label>
+    </fieldset>
     <label>Fill it with a guide, one album at a time, from
       <select name="source">
-        <option value="">no guide (I'll add albums myself)</option>
+        <option value="">no guide (I'll add to it myself)</option>
         <option value="library">the whole catalog</option>
         {% for c in sources %}<option value="{{ c.id }}">{{ c.name }}{% if not c.owner %} (public){% elif not c.mine %} ({{ c.owner }}){% endif %}</option>{% endfor %}
       </select></label>
@@ -26,8 +30,8 @@
   {% for c in collections if not q or q|lower in c.name|lower or hits[c.id|string] %}
   <li class="lcard" data-tracks-url="/api/collection/{{ c.id }}/tracks" data-scope="{% if not c.main %}collection:{{ c.id }}{% endif %}">
     <div class="lcard-head">
-      <a class="lcard-name" href="/collection/{{ c.id }}{% if hits[c.id|string] %}?q={{ q|q }}{% endif %}">{{ c.name }}</a>
-      <span class="lcard-facts">{% if c.mine %}yours{% elif not c.owner %}public{% else %}{{ c.owner }}'s{% endif %} · {{ c.albums }} album{% if c.albums != 1 %}s{% endif %}
+      <a class="lcard-name" href="/collection/{{ c.id }}{% if c.songs and hits[c.id|string] %}/songs{% endif %}{% if hits[c.id|string] %}?q={{ q|q }}{% endif %}">{{ c.name }}</a>
+      <span class="lcard-facts">{% if c.mine %}yours{% elif not c.owner %}public{% else %}{{ c.owner }}'s{% endif %} · {% if c.songs %}{{ c.tracks }} song{% if c.tracks != 1 %}s{% endif %}{% else %}{{ c.albums }} album{% if c.albums != 1 %}s{% endif %}{% endif %}
         {% set st = sorting[c.id|string] %}
         {% if st %}· <a href="/guide/{{ c.id }}" class="guide-link">{% if st.left + st.later %}{% if st.new %}{{ st.new }} new · {% endif %}{{ st.left + st.later }} to sort{% else %}guide: caught up{% endif %}</a>
         {% elif c.editable %}· <a href="/guide/{{ c.id }}" class="guide-link">start a guide</a>{% endif %}</span>

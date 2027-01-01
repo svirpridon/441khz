@@ -303,6 +303,39 @@ fn feeds(conn: &Connection, a: i64, b: i64) -> anyhow::Result<bool> {
     Ok(true)
 }
 
+/// A track's number as printed on the page, and whether it's ticked: every track, or the
+/// ones the collection holds when it holds only some.
+#[derive(Serialize)]
+struct Mark {
+    n: String,
+    on: bool,
+}
+
+/// One per track, in `lists::album_items` order.
+fn marks(conn: &Connection, into: i64, a: &Album) -> anyhow::Result<Vec<Mark>> {
+    let st = lists::album_state(conn, into, &a.key)?;
+    Ok(conn
+        .prepare(
+            "SELECT t.id, t.position, t.segment, d.medium FROM track t JOIN disc d ON d.folder = t.folder
+             WHERE coalesce(d.release_id, d.folder) = ? ORDER BY d.medium, d.folder, t.position, t.segment",
+        )?
+        .query_map([&a.key], |r| {
+            let id: String = r.get(0)?;
+            let mut n = r.get::<_, i64>(1)?.to_string();
+            if let Some(s) = r.get::<_, Option<i64>>(2)?.filter(|s| *s > 1) {
+                n += &format!(".{s}");
+            }
+            if let Some(m) = r.get::<_, Option<i64>>(3)?.filter(|_| a.discs > 1) {
+                n = format!("{m}-{n}");
+            }
+            Ok(Mark {
+                n,
+                on: !st.leaves_out(&id),
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 #[derive(Deserialize)]
 pub struct GuideQuery {
     album: Option<String>,
@@ -346,6 +379,11 @@ pub async fn page(
         Some(a) => lists::album_items(&conn, &a.key)?,
         None => Vec::new(),
     };
+    let marks = match &current {
+        Some(a) => marks(&conn, id, a)?,
+        None => Vec::new(),
+    };
+    let ticked = marks.iter().filter(|m| m.on).count();
     // Possible sources: the library, or any other collection that wouldn't make a loop.
     let sources: Vec<lists::Coll> = lists::collections(&conn, &user)?
         .into_iter()
@@ -358,26 +396,25 @@ pub async fn page(
     let ctx = minijinja::context! { section => "collections",
         user => Serde(&user), guide => Serde(&g), sources => Serde(&sources),
         counts => Serde(&guide_counts(&conn, &g)?), album => Serde(&current), related => Serde(&rel),
-        queue => Serde(&queue), prev => q.prev, downstream => Serde(&down),
+        queue => Serde(&queue), marks => Serde(&marks), ticked, prev => q.prev, downstream => Serde(&down),
     };
     Ok(app.render("guide.html", ctx)?.into_response())
 }
 
-#[derive(Deserialize)]
-pub struct DecideForm {
-    album: String,
-    decision: String,
-    /// Stay on this album afterwards (a related album was decided), instead of moving on.
-    stay: Option<String>,
-}
-
+/// `album`, `decision`, `track` (repeated, for "tracks") and `stay`: stay on that album
+/// afterwards (a related album was decided), instead of moving on.
 pub async fn decide(
     State(app): State<Shared>,
     user: User,
     Path(id): Path<i64>,
-    Form(f): Form<DecideForm>,
+    Form(fields): Form<Vec<(String, String)>>,
 ) -> Result<Response, AppError> {
-    let conn = app.db()?;
+    let get = |k: &str| fields.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+    let (Some(key), Some(decision)) = (get("album"), get("decision")) else {
+        return Ok(StatusCode::BAD_REQUEST.into_response());
+    };
+    let mut db = app.db()?;
+    let conn = db.transaction()?;
     let Some(g) = load(&conn, &user, id)? else {
         return Ok(not_found());
     };
@@ -395,12 +432,28 @@ pub async fn decide(
         )?;
         Ok(())
     };
-    match f.decision.as_str() {
-        "yes" => add(&f.album)?,
+    // The whole album, even if only some of its tracks were in.
+    let add_whole = |k: &str| -> rusqlite::Result<()> {
+        add(k)?;
+        lists::set_picks(&conn, id, k, &[])
+    };
+    match decision {
+        "yes" => add_whole(key)?,
+        "tracks" => {
+            let want: Vec<&str> = fields
+                .iter()
+                .filter(|(k, _)| k == "track")
+                .map(|(_, v)| v.as_str())
+                .collect();
+            if !lists::set_tracks(&conn, id, key, &want)? {
+                return Ok((StatusCode::BAD_REQUEST, "Select a track first.").into_response());
+            }
+            add(key)?;
+        }
         // This album and its related ones, except any already marked "not mine".
         "yes_all" => {
-            add(&f.album)?;
-            if let Some(a) = album(&conn, &g, &f.album)? {
+            add_whole(key)?;
+            if let Some(a) = album(&conn, &g, key)? {
                 for r in related(&conn, &g, &a)?
                     .into_iter()
                     .filter(|r| r.status != "no")
@@ -412,29 +465,30 @@ pub async fn decide(
         "no" | "later" => {
             conn.execute(
                 "DELETE FROM collection_album WHERE collection_id = ? AND album_key = ?",
-                params![id, f.album],
+                params![id, key],
             )?;
             conn.execute(
                 "INSERT INTO collection_review (collection_id, album_key, decision) VALUES (?1, ?2, ?3)
                  ON CONFLICT (collection_id, album_key) DO UPDATE SET decision = ?3, decided_at = datetime('now')",
-                params![id, f.album, f.decision],
+                params![id, key, decision],
             )?;
         }
         "clear" => {
             conn.execute(
                 "DELETE FROM collection_album WHERE collection_id = ? AND album_key = ?",
-                params![id, f.album],
+                params![id, key],
             )?;
             conn.execute(
                 "DELETE FROM collection_review WHERE collection_id = ? AND album_key = ?",
-                params![id, f.album],
+                params![id, key],
             )?;
         }
         _ => return Ok(StatusCode::BAD_REQUEST.into_response()),
     }
-    let q = match f.stay.filter(|s| !s.is_empty()) {
-        Some(stay) => format!("album={}", encode(&stay)),
-        None => format!("prev={}", encode(&f.album)),
+    conn.commit()?;
+    let q = match get("stay").filter(|s| !s.is_empty()) {
+        Some(stay) => format!("album={}", encode(stay)),
+        None => format!("prev={}", encode(key)),
     };
     Ok(Redirect::to(&format!("/guide/{id}?{q}")).into_response())
 }

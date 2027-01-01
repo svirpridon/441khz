@@ -78,6 +78,10 @@ pub struct Coll {
     pub name: String,
     pub owner: Option<String>,
     pub albums: i64,
+    /// Opens as a list of songs rather than albums.
+    pub songs: bool,
+    /// How many songs, for those.
+    pub tracks: i64,
     pub editable: bool,
     pub mine: bool,
     /// The user's own "My music": rating while playing it is general.
@@ -88,7 +92,8 @@ pub struct Coll {
 pub fn collections(conn: &Connection, user: &User) -> anyhow::Result<Vec<Coll>> {
     Ok(conn
         .prepare(
-            "SELECT c.id, c.name, u.name, c.owner, (SELECT count(*) FROM collection_album a WHERE a.collection_id = c.id), c.main
+            "SELECT c.id, c.name, u.name, c.owner, (SELECT count(*) FROM collection_album a WHERE a.collection_id = c.id), c.main, c.songs,
+                    CASE WHEN c.songs THEN (SELECT count(*) FROM collection_track ct WHERE ct.collection_id = c.id) ELSE 0 END
              FROM collection c LEFT JOIN user u ON u.id = c.owner
              ORDER BY CASE WHEN c.owner = ?1 THEN 0 WHEN c.owner IS NULL THEN 1 ELSE 2 END, lower(c.name)",
         )?
@@ -99,6 +104,8 @@ pub fn collections(conn: &Connection, user: &User) -> anyhow::Result<Vec<Coll>> 
                 name: r.get(1)?,
                 owner: r.get(2)?,
                 albums: r.get(4)?,
+                songs: r.get(6)?,
+                tracks: r.get(7)?,
                 editable: user.admin || owner_id.is_none() || owner_id == Some(user.id),
                 mine: owner_id == Some(user.id),
                 main: owner_id == Some(user.id) && r.get::<_, i64>(5)? == 1,
@@ -163,6 +170,8 @@ pub async fn list(
 pub struct CreateForm {
     name: String,
     public: Option<String>,
+    /// Made of single songs.
+    songs: Option<String>,
     /// Fill it with a guide from: `library` (the whole catalog) or a collection id.
     source: Option<String>,
 }
@@ -172,14 +181,15 @@ fn create_collection(
     user: &User,
     name: &str,
     public: bool,
+    songs: bool,
 ) -> anyhow::Result<i64> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 100 {
         anyhow::bail!("a collection name must be 1–100 characters");
     }
     conn.execute(
-        "INSERT INTO collection (name, owner) VALUES (?, ?)",
-        params![name, (!public).then_some(user.id)],
+        "INSERT INTO collection (name, owner, songs) VALUES (?, ?, ?)",
+        params![name, (!public).then_some(user.id), songs],
     )?;
     Ok(conn.last_insert_rowid())
 }
@@ -207,7 +217,13 @@ pub async fn create(
             }
         },
     };
-    match create_collection(&conn, &user, &f.name, f.public.is_some()) {
+    match create_collection(
+        &conn,
+        &user,
+        &f.name,
+        f.public.is_some(),
+        f.songs.as_deref() == Some("1"),
+    ) {
         // A guide from a source: start sorting it right away.
         Ok(id) if source.is_some() => {
             conn.execute(
@@ -232,14 +248,47 @@ fn covered(track: &str, picks: &[String]) -> bool {
 }
 
 /// An album's tracks, its collection state: in it at all, and its picks (empty = all).
-struct AlbumState {
+pub struct AlbumState {
     key: String,
     tracks: Vec<String>,
     member: bool,
     picks: Vec<String>,
 }
 
-fn album_state(conn: &Connection, coll: i64, key: &str) -> rusqlite::Result<AlbumState> {
+impl AlbumState {
+    /// Holding only some of the album: does it play this track?
+    pub fn leaves_out(&self, track: &str) -> bool {
+        self.member && !self.picks.is_empty() && !covered(track, &self.picks)
+    }
+}
+
+/// Put the album in the collection holding exactly these of its tracks (all of them: the
+/// whole album). `false` if none of them is on it.
+pub fn set_tracks(
+    conn: &Connection,
+    coll: i64,
+    key: &str,
+    want: &[&str],
+) -> rusqlite::Result<bool> {
+    let st = album_state(conn, coll, key)?;
+    let picks: Vec<&String> = st
+        .tracks
+        .iter()
+        .filter(|t| want.contains(&t.as_str()))
+        .collect();
+    if picks.is_empty() {
+        return Ok(false);
+    }
+    conn.execute(
+        "INSERT OR IGNORE INTO collection_album (collection_id, album_key) VALUES (?, ?)",
+        params![coll, key],
+    )?;
+    let whole = picks.len() == st.tracks.len();
+    set_picks(conn, coll, key, if whole { &[] } else { &picks })?;
+    Ok(true)
+}
+
+pub fn album_state(conn: &Connection, coll: i64, key: &str) -> rusqlite::Result<AlbumState> {
     let tracks: Vec<String> = conn
         .prepare(
             "SELECT t.id FROM track t JOIN disc d ON d.folder = t.folder
@@ -270,7 +319,12 @@ fn album_state(conn: &Connection, coll: i64, key: &str) -> rusqlite::Result<Albu
 }
 
 /// Make the album's picks exactly `picks` (empty: the whole album).
-fn set_picks(conn: &Connection, coll: i64, key: &str, picks: &[&String]) -> rusqlite::Result<()> {
+pub fn set_picks(
+    conn: &Connection,
+    coll: i64,
+    key: &str,
+    picks: &[&String],
+) -> rusqlite::Result<()> {
     conn.execute(
         "DELETE FROM collection_pick WHERE collection_id = ? AND album_key = ?",
         params![coll, key],
@@ -307,7 +361,11 @@ fn by_album(conn: &Connection, tracks: &[&str]) -> rusqlite::Result<Vec<(String,
 /// Add some tracks of albums to a collection. An album not in it joins with those
 /// tracks only; one with picks gains them; one that's whole stays whole. Ticking every
 /// track makes it whole. Returns (tracks added, albums already whole).
-fn add_tracks(conn: &Connection, coll: i64, tracks: &[&str]) -> rusqlite::Result<(usize, usize)> {
+pub fn add_tracks(
+    conn: &Connection,
+    coll: i64,
+    tracks: &[&str],
+) -> rusqlite::Result<(usize, usize)> {
     let (mut added, mut whole) = (0, 0);
     for (key, ticked) in by_album(conn, tracks)? {
         let st = album_state(conn, coll, &key)?;
@@ -341,7 +399,7 @@ fn add_tracks(conn: &Connection, coll: i64, tracks: &[&str]) -> rusqlite::Result
 
 /// Take some tracks of albums out of a collection: a whole album keeps the other
 /// tracks; with none left, the album leaves. Returns the number of tracks taken out.
-fn remove_tracks(conn: &Connection, coll: i64, tracks: &[&str]) -> rusqlite::Result<usize> {
+pub fn remove_tracks(conn: &Connection, coll: i64, tracks: &[&str]) -> rusqlite::Result<usize> {
     let mut removed = 0;
     for (key, ticked) in by_album(conn, tracks)? {
         let st = album_state(conn, coll, &key)?;
@@ -395,7 +453,13 @@ pub async fn add(
     let conn = app.db()?;
     let id = match get("collection") {
         Some("new") => {
-            match create_collection(&conn, &user, get("new_name").unwrap_or(""), false) {
+            match create_collection(
+                &conn,
+                &user,
+                get("new_name").unwrap_or(""),
+                false,
+                !tracks.is_empty(),
+            ) {
                 Ok(id) => id,
                 Err(e) => return Ok(back(back_to, Err(format!("{e:#}")))),
             }
@@ -523,6 +587,13 @@ pub async fn manage(
                 Ok("Renamed.".into()),
             ))
         }
+        "by_song" | "by_album" => {
+            conn.execute(
+                "UPDATE collection SET songs = ? WHERE id = ?",
+                params![f.action == "by_song", id],
+            )?;
+            Ok(Redirect::to(&format!("/collection/{id}")).into_response())
+        }
         // Only the owner (or an admin) may change who owns it.
         "public" if c.mine || user.admin => {
             conn.execute("UPDATE collection SET owner = NULL WHERE id = ?", [id])?;
@@ -547,7 +618,8 @@ pub struct TracksQuery {
     shuffle: Option<String>,
 }
 
-/// The tracks of a collection, for the player. Albums in artist order, or shuffled.
+/// The tracks of a collection, for the player: albums in artist order (a collection of
+/// songs: by title), or shuffled.
 pub async fn collection_tracks(
     State(app): State<Shared>,
     _user: User,
@@ -555,8 +627,16 @@ pub async fn collection_tracks(
     Query(q): Query<TracksQuery>,
 ) -> Result<Response, AppError> {
     let conn = app.db()?;
+    let by_song: bool = conn
+        .query_row("SELECT songs FROM collection WHERE id = ?", [id], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .unwrap_or(false);
     let order = if q.shuffle.is_some() {
         "random()"
+    } else if by_song {
+        super::songs::BY_TITLE
     } else {
         "lower(coalesce(d.albumartistsort, d.albumartist, '')), d.date, coalesce(d.release_id, d.folder), d.medium, t.position, t.segment"
     };
@@ -948,6 +1028,13 @@ mod tests {
             .query_row("SELECT count(*) FROM collection_album", [], |r| r.get(0))
             .unwrap();
         assert_eq!(member, 0);
+        // Exactly these tracks, whatever was there; all of them is the whole album.
+        assert!(set_tracks(&conn, 1, "R", &["a/03", "b/01", "x/01"]).unwrap());
+        assert_eq!(plays(&conn, 1), ["a/03", "b/01"]);
+        assert!(set_tracks(&conn, 1, "R", &["a/01"]).unwrap());
+        assert_eq!(plays(&conn, 1), ["a/01"]);
+        assert!(!set_tracks(&conn, 1, "R", &["x/01"]).unwrap());
+        remove_tracks(&conn, 1, &["a/01"]).unwrap();
         // Tracks of an album not in the collection: nothing happens.
         assert_eq!(remove_tracks(&conn, 1, &["x/01"]).unwrap(), 0);
         // The DJ draws only picked tracks.

@@ -506,6 +506,9 @@ const MIGRATIONS: &[&str] = &[
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     "#,
+    // 33: a collection made of single songs: it opens as a list of songs, not albums. What
+    // it holds is stored the same way (albums, with picks).
+    "ALTER TABLE collection ADD COLUMN songs INTEGER NOT NULL DEFAULT 0;",
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

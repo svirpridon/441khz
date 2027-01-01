@@ -44,23 +44,24 @@
       <h2>{% if album.new %}<span class="badge new">New</span> {% endif %}<a href="/album/{{ album.key }}">{{ album.title }}</a></h2>
       <p class="artist">{{ album.artist }}</p>
       <p class="meta">{% if album.date %}{{ album.date[:4] }} · {% endif %}{{ queue|length }} tracks{% if album.discs > 1 %} · {{ album.discs }} discs{% endif %}
-        {% if album.status != "undecided" %} · <strong>{% if album.status == "in" %}in {{ guide.name }}{% elif album.status == "no" %}not for {{ guide.name }}{% else %}put off{% endif %}</strong>{% endif %}</p>
+        {% if album.status != "undecided" %} · <strong>{% if album.status == "in" %}{% if ticked < marks|length %}{{ ticked }} of {{ marks|length }} tracks {% endif %}in {{ guide.name }}{% elif album.status == "no" %}not for {{ guide.name }}{% else %}put off{% endif %}</strong>{% endif %}</p>
       {% if album.genres %}<p class="chips">{% for g in album.genres %}<span>{{ g }}</span>{% endfor %}</p>{% endif %}
       <div class="g-decide">
-        <form method="post" action="/guide/{{ guide.id }}">
+        <form method="post" action="/guide/{{ guide.id }}" id="g-form">
           <input type="hidden" name="album" value="{{ album.key }}">
-          <button name="decision" value="yes" class="primary" data-key="y">Add <kbd>Y</kbd></button>
+          <button name="decision" value="yes" class="primary" data-key="y" title="The whole album, whatever is selected">Add CD <kbd>Y</kbd></button>
+          <button name="decision" value="tracks" data-key="t" id="g-some"{% if ticked in [0, marks|length] %} disabled{% endif %} title="Only the tracks selected below">Add selected tracks <kbd>T</kbd></button>
           {% if related %}<button name="decision" value="yes_all" data-key="a" title="Add this and the related albums below, except ones you marked not mine">Add with related <kbd>A</kbd></button>{% endif %}
           <button name="decision" value="no" data-key="x">Not mine <kbd>X</kbd></button>
           <button name="decision" value="later" data-key="l">Later <kbd>L</kbd></button>
         </form>
         <span class="split"><button type="button" data-act="play-all" id="g-play">&#9654; Play <kbd>Space</kbd></button>{{ where(album.title) }}</span>
-        <span class="hint g-keys">N / P: next / previous track</span>
+        <span class="hint g-keys">&#8593; / &#8595; and Enter: select tracks · N / P: play next / previous</span>
         {% if prev %}<a href="/guide/{{ guide.id }}?album={{ prev|q }}" class="button" data-key="u">Back <kbd>U</kbd></a>{% endif %}
       </div>
       <ol class="g-tracks">
-        {% for t in queue %}<li><button type="button" class="row" data-act="play-from" data-i="{{ loop.index0 }}" data-id="{{ t.id }}">
-          <span class="tt">{{ t.title or "(untitled)" }}{% if t.artist and t.artist != album.artist %}<span class="ta"> · {{ t.artist }}</span>{% endif %}</span><span class="d">{{ t.seconds|dur }}</span></button></li>{% endfor %}
+        {% for t in queue %}{% set m = marks[loop.index0] %}<li tabindex="-1"><input type="checkbox" name="track" value="{{ t.id }}" form="g-form" autocomplete="off"{% if m.on %} checked{% endif %} aria-label="Select track {{ m.n }}, {{ t.title or 'untitled' }}"><button type="button" class="row" data-act="play-from" data-i="{{ loop.index0 }}" data-id="{{ t.id }}">
+          <span class="n">{{ m.n }}</span><span class="tt">{{ t.title or "(untitled)" }}{% if t.artist and t.artist != album.artist %}<span class="ta"> · {{ t.artist }}</span>{% endif %}</span><span class="d">{{ t.seconds|dur }}</span></button></li>{% endfor %}
       </ol>
     </div>
   </article>
@@ -90,14 +91,29 @@
   {% endif %}
 </div>
 <script>
-  // Y / A / X / L / U click the buttons marked data-key. Space plays this album, or
+  // ↑ / ↓ move between the tracks, Enter selects or deselects one. Y / T / A / X / L / U click the buttons marked data-key. Space plays this album, or
   // pauses/resumes once it's the one playing; N / P are the next / previous track. One listener per session.
   if (!window.__khzGuideKeys) {
     window.__khzGuideKeys = true;
     document.addEventListener("keydown", (e) => {
       const g = document.getElementById("guide");
-      if (!g || e.target.closest("input, textarea, select") || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!g || e.target.closest("input:not([type=checkbox]), textarea, select") || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (document.querySelector(".where-menu")) return; // it has its own keys
       const key = e.key.toLowerCase(), p = window.khzPlayer;
+      if (key === "arrowdown" || key === "arrowup") {
+        const all = [...g.querySelectorAll(".g-tracks li")];
+        if (!all.length) return;
+        e.preventDefault();
+        const at = all.indexOf(document.activeElement?.closest(".g-tracks li")), down = key === "arrowdown";
+        const to = at < 0 ? (down ? 0 : all.length - 1) : Math.min(all.length - 1, Math.max(0, at + (down ? 1 : -1)));
+        all[to].focus();
+        return;
+      }
+      if (key === "enter") {
+        const li = e.target.matches(".g-tracks li, .g-tracks input") && e.target.closest("li");
+        if (li) { e.preventDefault(); li.querySelector("input").click(); }
+        return;
+      }
       if (key === " ") {
         e.preventDefault();
         const box = g.querySelector("[data-tracks]");
@@ -111,6 +127,23 @@
       const b = g.querySelector(`[data-key="${CSS.escape(key)}"]`);
       if (b) { e.preventDefault(); b.click(); }
     });
+    // "Add selected tracks" is for some of them: with all (or none) selected it's off.
+    const sync = () => {
+      const some = document.getElementById("g-some");
+      if (!some) return;
+      const all = [...document.querySelectorAll(".g-tracks input")], n = all.filter((c) => c.checked).length;
+      some.disabled = n === 0 || n === all.length;
+    };
+    document.addEventListener("change", (e) => {
+      if (!e.target.matches(".g-tracks input")) return;
+      sync();
+      e.target.closest("li").focus(); // the keys go on from here
+    });
+    document.addEventListener("click", (e) => {
+      if (e.detail) e.target.closest(".g-tracks .row")?.closest("li").focus();
+    });
+    document.addEventListener("htmx:load", sync);
+    document.addEventListener("htmx:historyRestore", sync);
   }
 </script>
 {% endblock %}

@@ -185,6 +185,19 @@ pub async fn collection_albums(
     Path(id): Path<i64>,
     Query(f): Query<AlbumFilter>,
 ) -> Result<Response, AppError> {
+    // A collection of songs opens as songs; its albums have `sort` in the address.
+    if f.sort.is_none() && f.base_query().is_empty() {
+        let conn = app.db()?;
+        if super::lists::collection(&conn, &user, id)?.is_some_and(|c| c.songs) {
+            let note = match (&f.msg, &f.err) {
+                (_, Some(e)) => format!("?err={}", encode(e)),
+                (Some(m), _) => format!("?msg={}", encode(m)),
+                _ => String::new(),
+            };
+            let to = format!("/collection/{id}/songs{note}");
+            return Ok(axum::response::Redirect::to(&to).into_response());
+        }
+    }
     browse(app, user, f, Scope::Collection(id))
 }
 
