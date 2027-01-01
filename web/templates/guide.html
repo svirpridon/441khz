@@ -70,7 +70,7 @@
 
   {% if related %}
   <section class="g-related">
-    <h2>Also by {{ album.artist or "this artist" }}, and other editions <span class="count">{{ related|length }}</span></h2>
+    <h2>Also by {{ album.artist or "this artist" }}</h2>
     <ul class="g-rel">
       {% for r in related %}
       <li class="st-{{ r.status }}">
