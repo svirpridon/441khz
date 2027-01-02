@@ -3,7 +3,8 @@
 //!
 //! Signing in happens at the gateway (gateway.rs): the browser goes there with a state
 //! only it knows, and comes back with a one-time code, which this server trades with the
-//! gateway for whose account it is. `khz user signin-link` is the way in without it.
+//! gateway for whose account it is. A provider of your own works beside it (oidc.rs), and
+//! `khz user signin-link` is the way in without either.
 
 use super::{AppError, Shared, gateway, random_token};
 use anyhow::{Context, Result, bail};
@@ -136,9 +137,11 @@ pub struct NextQuery {
     next: Option<String>,
 }
 
-fn page(app: &Shared, next: &str, problem: Option<&str>) -> Result<Response, AppError> {
+/// The login page, perhaps with what went wrong.
+pub(super) fn page(app: &Shared, next: &str, problem: Option<&str>) -> Result<Response, AppError> {
     let connected = gateway::place(&app.db()?, &app.cfg.gateway)?.is_some();
-    let ctx = minijinja::context! { next, problem, connected };
+    let ctx = minijinja::context! { next, problem, connected,
+    oidc => app.cfg.oidc.as_ref().map(|o| o.name.clone()) };
     let status = match problem {
         Some(_) => StatusCode::FORBIDDEN,
         None => StatusCode::OK,
@@ -233,7 +236,7 @@ pub async fn callback(
 }
 
 /// `%41` → `A`, for what `encode` made.
-fn decode(s: &str) -> String {
+pub(super) fn decode(s: &str) -> String {
     let mut out = Vec::with_capacity(s.len());
     let mut b = s.bytes();
     while let Some(c) = b.next() {

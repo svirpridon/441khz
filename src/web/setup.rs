@@ -73,8 +73,13 @@ pub(super) fn needed(app: &Shared) -> Result<bool> {
 /// Put the setup link in the log.
 pub fn announce(app: &Shared) {
     eprintln!(
-        "441khz isn't connected to {} yet, which signing in and Sonos need. To set it up, open:\n    {}/setup?key={}",
+        "441khz isn't connected to {} yet, which {} need. To set it up, open:\n    {}/setup?key={}",
         app.cfg.gateway,
+        if app.cfg.oidc.is_some() {
+            "signing in with Google and Sonos"
+        } else {
+            "signing in and Sonos"
+        },
         base(&app.cfg),
         app.link.setup_key
     );
@@ -426,6 +431,7 @@ mod tests {
             data: dir.clone(),
             listen: "0.0.0.0:4410".into(),
             speaker_url: None,
+            oidc: None,
             gateway: "https://g".into(),
             musicbrainz_contact: None,
             file: None,

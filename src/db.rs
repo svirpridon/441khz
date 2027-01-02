@@ -538,6 +538,12 @@ const MIGRATIONS: &[&str] = &[
     DELETE FROM sonos_link;
     DELETE FROM sonos_link_code;
     "#,
+    // 35: a provider of our own again (`[oidc]` in the settings), beside the gateway: who
+    // each user is there, as `<issuer> <subject>`.
+    r#"
+    ALTER TABLE user ADD COLUMN oidc TEXT;
+    CREATE UNIQUE INDEX user_oidc ON user(oidc) WHERE oidc IS NOT NULL;
+    "#,
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

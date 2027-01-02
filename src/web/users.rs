@@ -20,6 +20,8 @@ pub(super) struct Account {
     me: bool,
     /// What they sign in with.
     email: Option<String>,
+    /// Signs in through the provider in `[oidc]`.
+    oidc: bool,
     invited: bool,
     /// Their invite link, if it was made since the server started.
     invite: Option<String>,
@@ -46,7 +48,7 @@ pub(super) fn accounts(
     let invites = app.link.invites.lock().unwrap_or_else(|p| p.into_inner());
     conn.prepare(
         "SELECT u.id, u.name, u.admin, (SELECT max(last_seen) FROM session s WHERE s.user_id = u.id),
-                u.email, u.invited
+                u.email, u.invited, u.oidc IS NOT NULL
          FROM user u ORDER BY lower(u.name)",
     )?
     .query_map([], |r| {
@@ -59,6 +61,7 @@ pub(super) fn accounts(
             me: id == user.id,
             email: r.get(4)?,
             invited: r.get(5)?,
+            oidc: r.get(6)?,
             invite: invites.get(&id).filter(|_| r.get(5) == Ok(true)).cloned(),
         })
     })?
@@ -170,12 +173,16 @@ pub async fn manage(
             if id == user.id {
                 return Ok(back(Err("That's you, and you're signed in.".into())));
             }
-            // Whoever they were signs out, and can't sign in as them again.
-            conn.execute(
-                "UPDATE user SET account = NULL, email = NULL, invited = 1 WHERE id = ?",
+            // Whoever had their account signs out, and can't sign in as them again. Someone
+            // with none (who signs in through `[oidc]`) is only being given one.
+            let had = conn.execute(
+                "UPDATE user SET account = NULL, email = NULL, oidc = NULL WHERE id = ? AND account IS NOT NULL",
                 [id],
             )?;
-            conn.execute("DELETE FROM session WHERE user_id = ?", [id])?;
+            if had > 0 {
+                conn.execute("DELETE FROM session WHERE user_id = ?", [id])?;
+            }
+            conn.execute("UPDATE user SET invited = 1 WHERE id = ?", [id])?;
             drop(conn);
             invite(&app, id, &name).await
         }

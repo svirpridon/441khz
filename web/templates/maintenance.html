@@ -51,8 +51,11 @@
     <input name="address" type="url" required placeholder="http://music.local:4410" aria-label="Another address for this server" autocomplete="off">
     <button type="submit" class="small">Add</button></form>
   {% else %}
-  <p>This server isn't connected to {{ gateway }}, so nobody new can sign in and Sonos can't reach it.</p>
+  <p>This server isn't connected to {{ gateway }}, so {% if not oidc %}nobody new can sign in and {% endif %}Sonos can't reach it.</p>
   <p><a href="/setup" class="button" hx-boost="false">Connect it</a></p>
+  {% endif %}
+  {% if oidc %}
+  <p>People can sign in with {{ oidc }} too. {% if oidc_linked %}You're linked to it.{% else %}<a href="/auth/oidc?link=1&amp;next=/maintenance" class="button" hx-boost="false">Link your account to {{ oidc }}</a>{% endif %}</p>
   {% endif %}
 </section>
 

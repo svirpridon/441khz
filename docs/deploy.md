@@ -64,6 +64,7 @@ The keys (see the example for each):
 | `musicbrainz_contact` | project URL | MusicBrainz contact (email or URL) in the User-Agent. |
 | `speaker_url` | (none) | Sonos: this server's LAN address, which speakers stream audio and covers from (e.g. `http://192.168.1.10:4410`). Unset = no Sonos. |
 | `gateway` | `https://gateway.441khz.net` | Where people sign in, and where Sonos reaches this server; see below. |
+| `[oidc]` | (none) | Signing in through Authelia as well; see below. Only in the file. |
 
 The database stores paths relative to the music folder and the library, so the same
 `data/` works from the container (`/music`) and from a host binary (`/srv/music`).
@@ -103,6 +104,56 @@ podman-compose run --rm khz user signin-link <name>   # a link, once, within 15 
 **If the server is disconnected** (by an admin, at the gateway), its log has a new setup
 link. Connecting it again makes it a new server there: other people need new invites, and
 Sonos systems are linked again.
+
+### Signing in through Authelia
+
+With an `[oidc]` table in `khz.toml`, the sign-in page also has "Sign in with Authelia"
+(OpenID Connect; other providers work too). It goes straight between your server and
+Authelia, so it works while the gateway is down. Sonos doesn't use it: a Sonos system is
+still linked by the Google account at the gateway, and both belong to the same 441khz user.
+
+```toml
+[oidc]
+issuer = "https://auth.example.net"
+client_id = "441khz"
+client_secret_file = "/data/oidc.secret"
+admin_group = "441khz-admins"   # optional
+```
+
+On Authelia's side, a client like this (`authelia crypto hash generate pbkdf2 --variant
+sha512 --random` makes a secret and its digest; 441khz gets the plain one):
+
+```yaml
+identity_providers:
+  oidc:
+    clients:
+      - client_id: '441khz'
+        client_name: '441khz'
+        client_secret: '$pbkdf2-sha512$…'
+        public: false
+        authorization_policy: 'two_factor'
+        require_pkce: true
+        pkce_challenge_method: 'S256'
+        redirect_uris:
+          - 'https://music.example.net/auth/oidc/callback'   # 441khz as you reach it
+        scopes: ['openid', 'profile', 'email', 'groups']
+        response_types: ['code']
+        grant_types: ['authorization_code']
+        token_endpoint_auth_method: 'client_secret_basic'
+```
+
+**Who's who.** The first sign-in goes to the 441khz user with the same name as in Authelia
+(`username_claim`), exactly as written, and makes a user if there's none (`create_users`).
+If your names differ, don't sign in that way first: sign in as usual at the address
+Authelia sends people back to, and use the gear → Signing in → Link your account. After
+that the names don't matter.
+
+**Who gets in.** `user_group` limits it to a group. `admin_group` makes its members admins,
+and everyone else not, at every sign-in (the last admin stays one). Someone signed in here
+stays signed in after Authelia drops them: delete their user to put them out now.
+
+**Linking Sonos** for someone who only uses Authelia: the gear → Users → Invite beside
+their name gives the same user a Google sign-in, which Sonos needs.
 
 ## MCP (an assistant working through the library)
 
@@ -166,8 +217,20 @@ http:
           interval: 30s
 ```
 
-Everything is LAN/VPN-only. Sonos, which calls from its cloud, reaches the server
-through the gateway instead (next section), so nothing needs to be open to the internet.
+As written it's LAN/VPN-only. Sonos, which calls from its cloud, reaches the server through
+the gateway instead (next section), so Sonos never needs it open to the internet.
+
+**On a public address,** drop `khz-lan-only` and sign in through Authelia as above. Don't
+also put Authelia's forward-auth middleware in front: 441khz signs people in itself, and
+the middleware would turn away MCP clients. These are only for the LAN or a fresh server,
+so keep them off the public name by adding to its rule:
+
+```yaml
+      rule: Host(`music.example.com`) && !PathPrefix(`/setup`) && !PathPrefix(`/smapi`) && !PathPrefix(`/upnp`) && !PathPrefix(`/mcp`)
+```
+
+Leave `/mcp` out of that if an assistant should reach it from outside (it needs a token).
+Speakers keep using `speaker_url` on the LAN, so the server must still listen there.
 
 ## The gateway (Sonos from the internet)
 

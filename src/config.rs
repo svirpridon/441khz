@@ -22,10 +22,99 @@ pub struct Config {
     pub speaker_url: Option<String>,
     /// The gateway people sign in through and Sonos reaches this server by (`https://…`).
     pub gateway: String,
+    /// Signing in through a provider of your own, beside the gateway.
+    pub oidc: Option<Oidc>,
     /// MusicBrainz contact (an email or URL) for the User-Agent; the project URL if unset.
     pub musicbrainz_contact: Option<String>,
     /// The file the settings came from, if there was one.
     pub file: Option<PathBuf>,
+}
+
+/// `[oidc]`: an OpenID Connect provider (Authelia, or any other) for signing in.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Oidc {
+    /// The provider's issuer URL, e.g. `https://auth.example.net`; its configuration is
+    /// read from `<issuer>/.well-known/openid-configuration`.
+    pub issuer: String,
+    pub client_id: String,
+    /// The client secret, or `client_secret_file` naming a file that holds it.
+    pub client_secret: Option<String>,
+    pub client_secret_file: Option<PathBuf>,
+    /// What to call it: "Sign in with Authelia".
+    #[serde(default = "default_name")]
+    pub name: String,
+    /// The claim that becomes the 441khz user name.
+    #[serde(default = "default_username_claim")]
+    pub username_claim: String,
+    /// The claim listing the person's groups.
+    #[serde(default = "default_groups_claim")]
+    pub groups_claim: String,
+    /// Members of this group are admins here (checked at every sign-in); unset = admin
+    /// is managed on the Users page.
+    pub admin_group: Option<String>,
+    /// Only members of this group may sign in; unset = anyone the provider signs in.
+    pub user_group: Option<String>,
+    /// Create a 441khz user the first time someone signs in; otherwise only existing
+    /// users (matched by name) may.
+    #[serde(default = "yes")]
+    pub create_users: bool,
+    /// How the client secret is sent to the token endpoint: `client_secret_basic` (an
+    /// Authorization header, Authelia's default) or `client_secret_post`.
+    #[serde(default = "default_token_auth")]
+    pub token_auth: String,
+}
+
+fn default_name() -> String {
+    "Authelia".into()
+}
+fn default_username_claim() -> String {
+    "preferred_username".into()
+}
+fn default_groups_claim() -> String {
+    "groups".into()
+}
+fn default_token_auth() -> String {
+    "client_secret_basic".into()
+}
+fn yes() -> bool {
+    true
+}
+
+impl Oidc {
+    pub fn secret(&self) -> Result<String> {
+        match (&self.client_secret, &self.client_secret_file) {
+            (Some(s), None) => Ok(s.clone()),
+            (None, Some(f)) => Ok(std::fs::read_to_string(f)
+                .with_context(|| format!("reading {}", f.display()))?
+                .trim()
+                .to_string()),
+            _ => bail!("[oidc] needs one of client_secret or client_secret_file"),
+        }
+    }
+
+    fn check(&self) -> Result<()> {
+        self.secret()?;
+        if !private_enough(&self.issuer) {
+            bail!("[oidc] issuer is an https:// address");
+        }
+        if !["client_secret_basic", "client_secret_post"].contains(&self.token_auth.as_str()) {
+            bail!("[oidc] token_auth is client_secret_basic or client_secret_post");
+        }
+        Ok(())
+    }
+}
+
+/// HTTPS, or this machine: what a provider says is believed because of who we asked.
+pub fn private_enough(url: &str) -> bool {
+    let Ok(u) = url.parse::<axum::http::Uri>() else {
+        return false;
+    };
+    match u.scheme_str() {
+        Some("https") => true,
+        Some("http") => matches!(u.host(), Some("127.0.0.1" | "localhost")),
+        _ => false,
+    }
 }
 
 /// The file as written. Every key is optional.
@@ -38,6 +127,7 @@ struct File {
     speaker_url: Option<String>,
     musicbrainz_contact: Option<String>,
     gateway: Option<String>,
+    oidc: Option<Oidc>,
 }
 
 /// The gateway, unless the settings name another.
@@ -79,6 +169,9 @@ impl Config {
             Some(("http" | "ws", host)) => format!("http://{host}"),
             _ => bail!("gateway is an address like {GATEWAY}"),
         };
+        if let Some(o) = &f.oidc {
+            o.check()?;
+        }
         Ok(Config {
             source: env("KHZ_SOURCE")
                 .map(PathBuf::from)
@@ -97,6 +190,7 @@ impl Config {
                 .map(|u| u.trim().trim_end_matches('/').to_string())
                 .filter(|u| !u.is_empty()),
             gateway,
+            oidc: f.oidc,
             musicbrainz_contact: env("KHZ_MB_CONTACT").or(f.musicbrainz_contact),
             file,
         })
@@ -161,7 +255,21 @@ mod tests {
     fn mistakes_are_caught() {
         assert!(build("libary = \"/x\"", &[]).is_err(), "a misspelled key");
         assert!(build("gateway = \"g\"", &[]).is_err(), "no scheme");
+        let oidc = |issuer: &str, more: &str| {
+            let t = format!("[oidc]\nissuer = \"{issuer}\"\nclient_id = \"c\"\n{more}");
+            build(&t, &[])
+        };
+        let secret = "client_secret = \"s\"";
+        assert!(oidc("https://auth", "").is_err(), "no secret");
+        assert!(oidc("http://auth", secret).is_err(), "not https");
+        assert!(oidc("http://127.0.0.1.evil.example", secret).is_err());
+        let o = oidc("https://auth", secret).unwrap().oidc.unwrap();
+        assert_eq!(
+            (o.name.as_str(), o.username_claim.as_str()),
+            ("Authelia", "preferred_username")
+        );
         let none = build("", &[]).unwrap();
+        assert!(none.oidc.is_none());
         assert_eq!(none.gateway, GATEWAY);
         assert_eq!(none.listen, "0.0.0.0:4410");
     }

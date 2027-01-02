@@ -12,6 +12,7 @@ mod library;
 mod lists;
 mod maintenance;
 mod mcp;
+mod oidc;
 mod previews;
 mod ratings;
 mod review;
@@ -218,6 +219,8 @@ pub async fn serve(cfg: Config) -> Result<()> {
         .route("/login", get(auth::login_page))
         .route("/auth/start", get(auth::start))
         .route("/auth/callback", get(auth::callback))
+        .route("/auth/oidc", get(oidc::start))
+        .route("/auth/oidc/callback", get(oidc::callback))
         .route("/signin-link", get(auth::link_page).post(auth::use_link))
         .route("/setup", get(setup::page).post(setup::begin))
         .route("/setup/done", get(setup::done))

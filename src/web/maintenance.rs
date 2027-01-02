@@ -46,6 +46,8 @@ pub async fn page(
             review => Serde(covers::counts(&conn)?), kinds => Serde(covers::kinds(&conn)?),
             search => Serde(covers::search_state(&conn)?),
             accounts => Serde(users::accounts(&app, &conn, &user)?),
+            oidc => app.cfg.oidc.as_ref().map(|o| o.name.clone()),
+            oidc_linked => conn.query_row("SELECT oidc IS NOT NULL FROM user WHERE id = ?", [user.id], |r| r.get::<_, bool>(0))?,
             connected => setup::connected_as(&app, &conn)?, gateway => app.cfg.gateway.clone(),
             addresses => gateway::addresses(&conn)?, here => auth::origin(&headers).ok(),
             server, tokens => Serde(&tokens), ..ctx

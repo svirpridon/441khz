@@ -15,8 +15,9 @@
     <input type="hidden" name="key" value="{{ key }}">
     <button type="submit">Sign in as {{ name }}</button>
   </form>
-  {% elif connected %}
-  <a class="button primary login-provider" href="/auth/start?next={{ next|q }}">Sign in</a>
+  {% elif oidc or connected %}
+  {% if oidc %}<a class="button primary login-provider" href="/auth/oidc?next={{ next|q }}">Sign in with {{ oidc }}</a>{% endif %}
+  {% if connected %}<a class="button {% if oidc %}login-other{% else %}primary login-provider{% endif %}" href="/auth/start?next={{ next|q }}">Sign in{% if oidc %} with Google{% endif %}</a>{% endif %}
   {% else %}
   <p>This 441khz isn't set up for signing in yet. Its log has a link to set it up.</p>
   {% endif %}
